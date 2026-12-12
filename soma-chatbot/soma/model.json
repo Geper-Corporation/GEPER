@@ -1,0 +1,8 @@
+{
+  "alias": "soma-1:latest",
+  "base_model": "gemma4:26b",
+  "fallback_base_model": "gemma4:e4b",
+  "ollama_version": "0.40.21",
+  "licence": "Apache-2.0",
+  "notes": "Gemma 4 26B A4B is the default. Use the E4B fallback only when the GPU cannot hold 26B beside speech-to-text, the voice and the embedding model. Ollama 0.40.20 is the first release whose notes mention Gemma 4 tool-call changes; 0.40.21 is pinned."
+}

@@ -1,9 +1,14 @@
 # SOMA-1 Windows setup
-# Run from the repository root: .\setup.ps1
+# Run from the soma-chatbot folder:
+#   .\setup.ps1             Gemma 4 26B (soma\model.json)
+#   .\setup.ps1 -Fallback   Gemma 4 E4B, for a GPU too small for 26B
+
+param([switch]$Fallback)
 
 $ErrorActionPreference = "Stop"
-$ModelSource = "gpt-oss:20b"
-$SomaModel = "soma-1:latest"
+$Choice = Get-Content (Join-Path $PSScriptRoot "soma\model.json") -Raw | ConvertFrom-Json
+$ModelSource = if ($Fallback) { $Choice.fallback_base_model } else { $Choice.base_model }
+$SomaModel = $Choice.alias
 $VenvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 
 Write-Host ""
@@ -33,7 +38,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if ($ModelList -notmatch [regex]::Escape($ModelSource)) {
-    Write-Host "Downloading $ModelSource. This is a large download (about 13 GB)." -ForegroundColor Yellow
+    Write-Host "Downloading $ModelSource. This is a large download (about 16 to 19 GB for Gemma 4 26B, 7 to 10 GB for E4B)." -ForegroundColor Yellow
     ollama pull $ModelSource
     if ($LASTEXITCODE -ne 0) { throw "Model download failed." }
 } else {
@@ -48,6 +53,10 @@ Set-Content -Path $Modelfile -Value "FROM $ModelSource" -Encoding ascii
 ollama create $SomaModel -f $Modelfile
 if ($LASTEXITCODE -ne 0) { throw "Could not create $SomaModel." }
 Remove-Item $Modelfile -Force -ErrorAction SilentlyContinue
+$Shown = ollama show $SomaModel | Out-String
+if ($Shown -notmatch "(?m)^\s*tools\s*$") {
+    Write-Host "Ollama does not list tool support for $SomaModel. Update Ollama (Soma pins $($Choice.ollama_version)) and retry." -ForegroundColor Yellow
+}
 
 # 4. Prepare Python environment
 Write-Host ""
@@ -93,4 +102,5 @@ if ($Missing.Count -gt 0) {
     Write-Host "Setup complete. Start SOMA with:" -ForegroundColor Green
     Write-Host "Web interface:  .\.venv\Scripts\python.exe .\soma_web.py" -ForegroundColor Cyan
     Write-Host "Terminal:       .\.venv\Scripts\python.exe .\soma_agent.py" -ForegroundColor Cyan
+    Write-Host "Check the model: .\.venv\Scripts\python.exe .\scripts\check_model.py" -ForegroundColor Cyan
 }

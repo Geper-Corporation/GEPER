@@ -9418,14 +9418,30 @@ class DataAccess:
         "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
         "JOIN genomic_result_documents g ON g.org_id = v.org_id AND g.sequencing_run_id = v.sequencing_run_id "
         "WHERE rep.org_id = %s AND rep.id = %s "
-        "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id) "
+        # QA round 1: once the report is approved, the summary describes the documents the approval seal and the final PDF
+        # cover (live AT approved_at, as REPORT_GENOMIC_LAYERS_SQL), never a document recorded after sign-off.
+        "  AND (rep.approved_at IS NULL OR g.created_at <= rep.approved_at) "
+        "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id "
+        "                   AND (rep.approved_at IS NULL OR n.created_at <= rep.approved_at)) "
         "ORDER BY g.analysis_type"
     )
 
+    # QA round 1: the final PDF applies every UPHELD 'disagree' claim to the small-variant classifications (finalise_report);
+    # the summary's fixed sentences come from the engine's layer state and cannot say what the reviewer changed, so the
+    # small-variant line is withheld (shown as unavailable) rather than contradicting the signed report.
+    _REPORT_HAS_UPHELD_DISAGREEMENT_SQL = (
+        "SELECT 1 FROM reviewer_claims c "
+        "JOIN claim_resolutions r ON r.org_id = c.org_id AND r.claim_id = c.id AND r.action = 'resolved' "
+        "  AND r.outcome = 'claim_upheld' AND r.tombstoned_at IS NULL "
+        "WHERE c.org_id = %s AND c.report_id = %s AND c.claim_type = 'disagree' AND c.tombstoned_at IS NULL LIMIT 1"
+    )
+
     def _build_patient_summary_body(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
-        """The B1 body for one report, from its LIVE result documents' states only. ValueError when there is nothing to summarise."""
+        """The B1 body for one report, from its result documents' states (live at approval once approved) and the signed overrides.
+        ValueError when there is nothing to summarise."""
         rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
-        return _patient_summary.build_summary((r[0], r[1], r[2]) for r in rows)
+        withheld = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
+        return _patient_summary.build_summary(((r[0], r[1], r[2]) for r in rows), withheld=withheld)
 
     PATIENT_SUMMARY_READ_ROLES = ("Interpreter", "Approver")
 

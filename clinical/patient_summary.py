@@ -74,9 +74,12 @@ def _shown_state(analysis_type: str, section_state: str, validation_state: str) 
     return section_state
 
 
-def build_summary(documents: Iterable[Tuple[str, str, str]]) -> Dict[str, Any]:
+def build_summary(documents: Iterable[Tuple[str, str, str]], withheld: Iterable[str] = ()) -> Dict[str, Any]:
     """The sealed-able body for one report. `documents` are (analysis_type, section_state, validation_state) of the report's LIVE result documents.
+    `withheld` names layers whose engine state is not what the signed report says (a reviewer's upheld disagreement changed a
+    classification the fixed sentences cannot describe); each is shown as unavailable, never as the engine's state.
     Raises ValueError on no document, an unknown analysis type, or a duplicate layer: nothing is guessed."""
+    withheld = frozenset(withheld)
     seen: Dict[str, Tuple[str, str]] = {}
     for analysis_type, section_state, validation_state in documents:
         if analysis_type not in gr.ANALYSIS_TYPES:
@@ -90,7 +93,7 @@ def build_summary(documents: Iterable[Tuple[str, str, str]]) -> Dict[str, Any]:
     for analysis_type in gr.ANALYSIS_TYPES:  # fixed order, never the order the database returned
         if analysis_type not in seen:
             continue
-        state = _shown_state(analysis_type, *seen[analysis_type])
+        state = "unavailable" if analysis_type in withheld else _shown_state(analysis_type, *seen[analysis_type])
         items.append({"analysis_type": analysis_type, "title": LAYER_TITLES[analysis_type], "state": state, "text": STATE_TEXT[state]})
     return {"template_version": TEMPLATE_VERSION, "items": items, "next_steps": NEXT_STEPS, "limits": LIMITS}
 

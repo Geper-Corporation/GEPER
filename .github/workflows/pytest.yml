@@ -641,6 +641,19 @@ jobs:
           # above points at the same file.
           pip install -r requirements-dev.lock
 
+      # Some tests (clinical/tests/pg_server_log.py) start their OWN throw-away PostgreSQL from the runner's server binaries
+      # (/usr/lib/postgresql/*/bin) to read its statement log, and build schema.sql there. Since migration 0047 (Soma's knowledge
+      # base) the schema needs the pgvector extension, which the service image above ships but the runner's PostgreSQL does not.
+      # Install the matching pgvector package for every server version the runner has, so those tests see the same schema.
+      - name: Install pgvector for the runner's own PostgreSQL (throw-away servers)
+        working-directory: .
+        run: |
+          sudo apt-get update
+          for bin in /usr/lib/postgresql/*/bin; do
+            v=$(basename "$(dirname "$bin")")
+            sudo apt-get install -y --no-install-recommends "postgresql-$v-pgvector"
+          done
+
       - name: Run pytest (this shard's files)
         run: |
           # whole files, chosen by scripts/ci_shard.py; paths are made relative to this job's working directory (clinical/)

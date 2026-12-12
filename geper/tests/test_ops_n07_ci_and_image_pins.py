@@ -60,7 +60,8 @@ def test_the_job_containers_and_postgres_services_are_pinned_by_digest_to_the_fi
     slim_digest = re.search(rf"^ARG PYTHON_IMAGE=python:3\.12-slim-bookworm@({DIGEST})$", SLIM.read_text(), re.M)
     assert dockerfile_digest and slim_digest and dockerfile_digest.group(1) == slim_digest.group(1)
     compose = yaml.safe_load((REPO / "docker-compose.clinical.yml").read_text(encoding="utf-8"))
-    compose_pg = re.search(rf"postgres:16@({DIGEST})", compose["services"]["clinical-db"]["image"]).group(1)
+    # Migration 0047 (Soma's knowledge base) needs pgvector, so the database image is the pgvector project's PostgreSQL 16 image, pinned by digest.
+    compose_pg = re.search(rf"pgvector/pgvector:0\.8\.1-pg16@({DIGEST})", compose["services"]["clinical-db"]["image"]).group(1)
     containers = [job["container"] for job in workflow["jobs"].values() if "container" in job]
     services = [svc["image"] for job in workflow["jobs"].values() for svc in job.get("services", {}).values()]
     # three postgres services: the geper job, the (sharded) clinical job, and the QA clinical-API job. Every one is still pinned to the digest
@@ -69,7 +70,7 @@ def test_the_job_containers_and_postgres_services_are_pinned_by_digest_to_the_fi
     for image in containers:
         assert image == f"python:3.12-slim-bookworm@{dockerfile_digest.group(1)}", image
     for image in services:
-        assert image == f"postgres:16@{compose_pg}", image
+        assert image == f"pgvector/pgvector:0.8.1-pg16@{compose_pg}", image
 
 
 # ── OPS-N07: the new jobs ───────────────────────────────────────────────────────────────────────────────────────────────

@@ -87,6 +87,7 @@ from clinical.origin_guard import require_same_origin
 from clinical.portal_endpoints import router as portal_router
 from clinical.review_endpoints import router as review_router
 from clinical.workflow_endpoints import router as workflow_router
+from clinical.knowledge_endpoints import router as knowledge_router
 
 _DSN_ENV = "CLINICAL_DSN"
 
@@ -297,6 +298,10 @@ app.include_router(admin_router)
 # that way. See clinical/workflow_endpoints.py for the full measurement and for
 # what this wave STOPPED, release included.
 app.include_router(workflow_router)
+
+# Migration 0047: Soma's knowledge base (prototype). Search for any staff role, upload by an Administrator, approval by an Approver; see
+# clinical/knowledge_endpoints.py. Procedure documents only, never patient data.
+app.include_router(knowledge_router)
 
 # w162. THE ORDERING CLINICIAN'S SURFACE -- patient registration and consent,
 # the two acts that precede an order, and the THIRD prefix this service

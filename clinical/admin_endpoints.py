@@ -1834,13 +1834,13 @@ class SystemUpdateStatus(BaseModel):
     data: Optional[UpdateDataAge] = None
     waiting_to_install: List[UpdateWaiting] = Field(default_factory=list)
     urgent_update_waiting: Optional[bool] = None
-    checked_at: Optional[str] = Field(default=None, description="when the update tool last wrote this status")
+    checked_at: Optional[str] = Field(default=None, description="when the offline updater last wrote this status")
 
 
 @router.get(
     "/system/update-status",
     response_model=SystemUpdateStatus,
-    summary="The offline update status of this installation: installed version, rollback, data age, waiting updates (Administrator)",
+    summary="The status of offline updates on this installation: installed version, rollback, data age, waiting packages (Administrator)",
     responses={
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},

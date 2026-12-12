@@ -1271,6 +1271,8 @@ class TestTheHandlersComposeNoDecoratedCalls:
             # ONB-53 (option C): the retention policy. The read is one call; the PUT is ONE call too (`set_retention_policy_confirmed` returns the policy it wrote).
             "read_retention_policy",
             "put_retention_policy",
+            # ONB-91: the admin version page. One read-only decorated call, same-named as the domain method.
+            "read_system_update_status",
         }, per_handler
         # WP4 / 0024: four handlers wrap the ONBOARDING variant of their domain method. Each is still ONE call on `dao`; the D5 step-up proof is obtained
         # BEFORE it by `_issue_step_up` (one non-decorating-for-success `issue_admin_step_up` call on the AUTHENTICATOR connection, never named `dao`), and

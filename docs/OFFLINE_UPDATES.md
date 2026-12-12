@@ -10,7 +10,7 @@ analyses whose data is more than 45 days old), new models from time to time, and
 | Verify, stage, install, roll back, status (hospital side) | ready; tested in CI with a stand-in for Docker |
 | Download from one approved address (semi-offline sites) | ready; tested with a stand-in download |
 | The production signing key | **not made**: it has to be created in a hardware key or a cloud key service (below) |
-| A page in the clinical web app showing this status | **not built**: it needs a new administrative route, which the route census (Standing Rule 9) makes a decision for you; `status` and `status.json` show the same facts today |
+| The admin version page (`GET /admin/system/update-status`) | ready: Administrator only, read-only, audited; a staff screen that shows it is not in this repository (below) |
 | Run on a real hospital host with real images | not yet: the activation and health-check commands below are examples |
 
 ## What a package holds
@@ -116,7 +116,23 @@ stages the package, and still installs nothing.
 `status` prints the installed version, when it was installed, the data's release date and age against the 45-day limit
 (`GEPER_OFFLINE_MAX_AGE_DAYS`), whether it is getting old (within 14 days of the limit) or too old, any package waiting to
 install, whether one of them is urgent, and whether a rollback is available. `status --json` gives the same as JSON, and
-each run writes it to `$GEPER_UPDATE_ROOT/status.json` for a monitoring tool or a future admin page to read.
+each run writes it to `$GEPER_UPDATE_ROOT/status.json` for a monitoring tool and the admin version page to read.
+
+### The admin version page
+
+`GET /admin/system/update-status` in the clinical service shows an Administrator the last `status.json`: the installed
+version and when, whether a rollback is available, the data's age and state, what is waiting to install, whether any of
+it is urgent, and `checked_at` (when `status` last ran, so an old check is visible). It is read-only: installing and rolling
+back stay the update tool's, run by IT on the host. Every read is audited (`system_update_status_read`), and staff who are
+not Administrators are refused. `GET /auth/me/roles` lists the capability `system.update_status.read` for those who may see it.
+
+To turn it on, mount the update folder into the clinical container **read-only** and set `GEPER_UPDATE_STATUS_FILE` to the
+path of `status.json` inside it (for example `/srv/geper-updates/status.json`). Without the variable the page answers
+`state: not_configured` (a cloud deployment); with it and no file yet, `not_checked_yet`; a damaged or oversized file is
+`unreadable` and shows none of its content. Run `status` from the same timer as the routine below so the page stays fresh.
+
+The route is the backend of the page. No staff web frontend is in this repository; the screen that calls it belongs to
+the staff UI.
 
 ## What this does not do
 

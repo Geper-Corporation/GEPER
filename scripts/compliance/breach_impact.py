@@ -66,7 +66,9 @@ _STAFF = {"user", "role_assignment", "staff_invitation"}
 _NO_PERSON = {
     "organisation", "retention_policy", "test", "database", "caller_approval", "session", "totp", "role", "none", "submission",
     "fastq_set", "notification", "retraction_notification", "retraction", "legal_hold", "patient_session", "guardian_policy", "breach_incident", "breach_report",
+    "system_update",
 }  # fmt: skip
+# system_update: the admin version page (`GET /admin/system/update-status`) reads the installation's offline update status, no person.
 # breach_incident / breach_report: the incident ledger. Its notice worklist lists patient IDENTIFIERS (no name, no contact, no clinical data) to a
 # Legal and Privacy account that is itself recording who was affected; it is not a read of a patient's record.
 # Resource types whose read, with no specific id, returns MANY people (a list, a worklist, a trail of identifiers).

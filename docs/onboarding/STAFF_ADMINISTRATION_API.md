@@ -131,6 +131,14 @@ Roles that exist: `Orderer`, `Lab technician`, `Interpreter`, `Approver`, `Admin
 
 The name, code, status, authorised contact and deployment metadata are operator-only (`ORGANISATION_MANAGEMENT_API.md`).
 
+### 5.0 The admin version page (Administrator; ONB-91)
+
+| Method and path | Request | Success | Errors |
+|---|---|---|---|
+| `GET /admin/system/update-status` | none (the file read is set by `GEPER_UPDATE_STATUS_FILE`, never by the request) | 200 `{state, installed, rollback_available, data, waiting_to_install, urgent_update_waiting, checked_at}`; `state` is `ok`, `not_configured`, `not_checked_yet` or `unreadable` (the last three carry no other facts) | 401; 403 (not an Administrator) |
+
+Read-only and audited (`system_update_status_read`). See `docs/OFFLINE_UPDATES.md`, "The admin version page".
+
 ### 5.1 Retention policy (Administrator; ONB-53, option C)
 
 | Method and path | Request | Success | Errors |

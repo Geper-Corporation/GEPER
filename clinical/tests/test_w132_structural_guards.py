@@ -808,6 +808,8 @@ class TestTheRouteCensus:
             ("/admin/organisation/retention-policy", ("PUT",)),
             ("/admin/staff", ("GET",)),
             ("/admin/activity", ("GET",)),
+            # The admin version page (founder decision, 2026-12-12): the offline update status, read-only, Administrator only.
+            ("/admin/system/update-status", ("GET",)),
         }
     )
 
@@ -860,7 +862,8 @@ class TestTheRouteCensus:
         # 152: 151 + 1 for the read-only staff inbox of waiting Data Principal requests (`GET /review/data-principal-requests/inbox`).
         # 168: 164 + 3 read-only routes for the staff screens (`GET /auth/me/roles`, `GET /review/reports`, `GET /clinic/orders/{order_id}/reports`) + the report document a sign-off reads (`GET /review/reports/{report_id}/document`, staff UI route 3).
         # 171: 168 + 3 for staff UI route 4 (migration 0046: `POST`/`GET /lab/samples/{sample_id}/analysis-requests`, `GET /lab/analysis-requests/{request_id}`).
-        assert len(census) == 171, census
+        # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`, the offline update status; founder decision 2026-12-12).
+        assert len(census) == 172, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

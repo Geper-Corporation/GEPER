@@ -156,8 +156,22 @@ Voice settings:
 | `SOMA_TTS_URL` | Voice service, for example `http://soma-tts:9002` |
 | `SOMA_VOICE_ALLOWED_HOSTS` | Comma-separated hosts the two services may run on |
 | `SOMA_WEB_PUBLIC_HOSTS` | Host names staff use to reach Soma behind GEPER's proxy |
+| `SOMA_REQUIRE_GEPER_SESSION` | `1`: use the staff app's GEPER sign-in (default with `SOMA_LOCAL_ONLY=1`) |
+| `SOMA_USAGE_LOG` | Usage log file in staff sign-in mode |
 
 Without `SOMA_STT_URL` the microphone button is hidden; without `SOMA_TTS_URL` answers are not read aloud.
+
+### Staff sign-in
+
+In hospital mode Soma has no sign-in of its own. It uses the GEPER session the staff member already has in the staff app (`SOMA_REQUIRE_GEPER_SESSION=1`, on by default with `SOMA_LOCAL_ONLY=1`):
+
+- Every `/api/` request needs a live GEPER staff session, which Soma checks with GEPER's `GET /auth/me` (an answer is trusted for one minute). Without one, Soma answers 401 `geper_sign_in_required`, so chat, voice, files and the model switch are closed to anyone who is not signed in.
+- Soma reads the session from GEPER's staff cookie (`clinical_session`). The browser sends that cookie only to GEPER's own host name, so **the proxy must serve Soma on the same host as GEPER and the staff app**: route `/soma`, `/api/`, `/static/` and `/ext/` to Soma, and everything else to GEPER and the staff app. Neither GEPER nor the staff app may use those paths. Staff open Soma at `https://<geper-host>/soma`. Set `SOMA_WEB_PUBLIC_HOSTS` to that host name.
+- Soma's own sign-in and sign-out (`/api/geper/login`, `/api/geper/logout`) answer 409 `sign_in_through_staff_app`. Soma never ends the GEPER session; signing out of the staff app ends Soma's access too.
+- Each staff session gets its own workspace. GEPER decides what that person may read, including which hospital's patients, because Soma calls GEPER with their own session.
+- Each `/api/` request is written to `SOMA_USAGE_LOG` as one JSON line: time (UTC), GEPER user id, organisation id, method, path and result code. The log holds no question text, answer, search text or patient name. The compose file keeps it in `/srv/soma/usage-log`; back it up with GEPER's audit records.
+
+Set `SOMA_REQUIRE_GEPER_SESSION=0` only for a single-user computer, where Soma's own GEPER sign-in form is used instead.
 
 ### Running it
 

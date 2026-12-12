@@ -132,7 +132,8 @@ STAFF_CAPABILITIES = {
     "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
     "user.roles.manage": ("Administrator",),
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
-    "report.amend": ("Approver",),  # start a corrected report (`POST /review/reports/{report_id}/amendment`)
+    "report.amend": ("Approver",),
+    "report.corrected_notice.read": ("Orderer",),  # the ordering clinician's corrected-report notices (`/clinic/corrected-reports`)  # start a corrected report (`POST /review/reports/{report_id}/amendment`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -155,6 +156,7 @@ STAFF_CAPABILITY_GATES = {
     "user.roles.manage": "assign_role",
     "system.update_status.read": "read_system_update_status",
     "report.amend": "create_amendment",
+    "report.corrected_notice.read": "list_corrected_report_notices",
 }
 STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200
@@ -14544,6 +14546,90 @@ class DataAccess:
             }
             for r in rows
         ]
+
+    # ─── corrected reports: the ordering clinician's notice (founder decision D8) ───────────────────────────────────────────────
+    #
+    # D8 (2026-12-12): "the ordering doctor is notified that a corrected report is available". `create_amendment` records the
+    # `amendment_notifications` row when the correction is OPENED; a corrected report is AVAILABLE only once it is released, so
+    # the notice is shown to the clinician who placed the order (`orders.ordered_by`) from that moment, and not before. Read
+    # state is the existing append-only `notification_read_receipts`. Nothing is sent outside GEPER (no e-mail or SMS).
+
+    _CORRECTED_NOTICE_FROM = (
+        "FROM amendment_notifications n "
+        "JOIN amendments am ON am.org_id = n.org_id AND am.amendment_report_id = n.amendment_report_id "
+        "JOIN reports r ON r.org_id = n.org_id AND r.id = n.amendment_report_id "
+        "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id "
+        "JOIN vcfs v ON v.org_id = r.org_id AND v.id = i.vcf_id "
+        "JOIN sequencing_runs q ON q.org_id = r.org_id AND q.id = v.sequencing_run_id "
+        "JOIN samples s ON s.org_id = r.org_id AND s.sample_id = q.sample_id "
+        "JOIN orders o ON o.org_id = r.org_id AND o.order_id = s.order_id "
+    )
+    _CORRECTED_NOTICE_MINE = (
+        "n.org_id = %s AND o.ordered_by = %s AND r.state = 'released' AND n.tombstoned_at IS NULL "
+        "AND am.tombstoned_at IS NULL AND " + "r.tombstoned_at IS NULL AND i.tombstoned_at IS NULL AND v.tombstoned_at IS NULL"
+    )
+
+    @auditable(action="corrected_report_notices_read", resource_type="notification", requires_session=True)
+    @transactional
+    def list_corrected_report_notices(
+        self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None
+    ) -> dict[str, Any]:
+        """The corrected reports now available on the orders the CALLER placed, newest release first. Orderer only. Each item: the
+        notice, its order and patient, the original and the corrected report, the reason for the correction, when the corrected
+        report was released, and whether the caller has marked the notice read. `unread_only=true` keeps the unread ones."""
+        self._require_role(session, "Orderer")
+        lim, off = self._staff_page(limit, offset)
+        unread = self._staff_bool_filter(unread_only, "unread_only")
+        read_sql = (
+            "EXISTS (SELECT 1 FROM notification_read_receipts x WHERE x.org_id = n.org_id AND x.notification_id = n.id "
+            "AND x.read_by = %s AND x.tombstoned_at IS NULL)"
+        )
+        where = self._CORRECTED_NOTICE_MINE + (" AND NOT " + read_sql if unread else "")
+        params: tuple[Any, ...] = (session.org_id, session.user_id) + ((session.user_id,) if unread else ())
+        total = self._query_one("SELECT count(*) " + self._CORRECTED_NOTICE_FROM + "WHERE " + where, params)[0]
+        rows = self._query(
+            "SELECT n.id, o.order_id, o.patient_id, am.original_report_id, n.amendment_report_id, n.reason_for_change, "
+            "(SELECT min(e.released_at) FROM release_events e WHERE e.org_id = r.org_id AND e.report_id = r.id "
+            " AND e.tombstoned_at IS NULL) AS released_at, " + read_sql + " "
+            + self._CORRECTED_NOTICE_FROM
+            + "WHERE " + where
+            + " ORDER BY released_at DESC NULLS LAST, n.id DESC LIMIT %s OFFSET %s",
+            (session.user_id,) + params + (lim, off),
+        )
+        keys = (
+            "notification_id", "order_id", "patient_id", "original_report_id", "corrected_report_id", "reason",
+            "released_at", "read",
+        )  # fmt: skip
+        items = [dict(zip(keys, row)) for row in rows]
+        for item in items:
+            item["read"] = bool(item["read"])
+        return {"items": items, "total": int(total), "limit": lim, "offset": off}
+
+    @auditable(
+        action="corrected_report_notice_marked_read",
+        resource_type="notification",
+        requires_session=True,
+        resource_id_param="notification_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def mark_corrected_report_notice_read(self, session: Session, notification_id: uuid.UUID) -> None:
+        """The caller marks one of THEIR notices read (a `notification_read_receipts` row naming the caller). Orderer only. A notice
+        of an order the caller did not place, of a correction not yet released, of another organisation, or unknown, is
+        NotFoundError (one answer). Marking it read twice records a second receipt, as the table already allows."""
+        self._require_role(session, "Orderer")
+        found = self._query_one(
+            "SELECT n.id " + self._CORRECTED_NOTICE_FROM + "WHERE n.id = %s AND " + self._CORRECTED_NOTICE_MINE,
+            (notification_id, session.org_id, session.user_id),
+        )
+        if found is None:
+            raise NotFoundError("notice not found")
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO notification_read_receipts (org_id, id, notification_id, read_at, read_by, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (session.org_id, uuid.uuid4(), notification_id, now, session.user_id, now),
+        )
 
     # ─── staff UI route 4: analysis requests (migration 0046) ────────────────────────────────────────────────────────────────────
     #

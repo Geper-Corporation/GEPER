@@ -198,3 +198,138 @@ class TestTheAuditRecord:
         denied = _rows("SELECT count(*) FROM audit_log WHERE action = 'amendment_created' AND outcome = 'denied'")
         assert denied[0][0] >= 1
         assert uuid.UUID(flow["report_id"])
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# FOUNDER DECISION D8 (2026-12-12): the clinical sign-off rule for corrected reports
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+def _second_approver(client, world, dao, conn, email="approver2@a.example"):
+    user_id, _ = _account(dao, conn, world["a"]["org_id"], email, ("Approver",))
+    # R10: a released report names its signing clinician, so the second Approver needs a recorded identity.
+    dao.set_clinician_identity(
+        world["a"]["admin"], user_id, full_name="Second Approver", registration_number="MCI-00002", hospital="Org A Hospital"
+    )
+    dao.set_clinician_identity(  # the original's signer, whom the correction's "amends" banner names
+        world["a"]["admin"], world["a"]["approver_id"], full_name="First Approver", registration_number="MCI-00001",
+        hospital="Org A Hospital",
+    )
+    conn.commit()
+    return _c(_staff_cookie(client, world["a"]["org_id"], email))
+
+
+def _released_correction(client, world, reader, tmp_path, dao, conn, reason=REASON):
+    """An original released, then a correction opened, reviewed, approved by a SECOND Approver and released."""
+    flow = _released(client, world, reader, tmp_path)
+    amendment = _amend(client, world, flow["report_id"], reason=reason).json()["amendment_report_id"]
+    amended = {**flow, "report_id": amendment}
+    assert concur(client, world, amended, reason="I read the corrected draft and concur").status_code == 201
+    assert _post(client, _cookie(client, world, "interpreter"), f"/review/reports/{amendment}/submission").status_code == 204
+    second = _second_approver(client, world, dao, conn)
+    assert _post(client, second, f"/review/reports/{amendment}/approval", approval_body(amendment)).status_code == 204
+    assert _post(client, second, f"/review/reports/{amendment}/release").status_code == 201
+    return flow, amendment
+
+
+class TestD8WhoSigns:
+    def test_neither_the_opener_nor_the_reviewer_who_made_the_change_can_approve_it(
+        self, client, world, reader, tmp_path, dao, conn
+    ):
+        flow = approved(client, world, reader, tmp_path)
+        amendment = _amend(client, world, flow["report_id"]).json()["amendment_report_id"]
+        # A person holding both Interpreter and Approver records the review claim on the correction and submits it.
+        both = "both@a.example"
+        _account(dao, conn, world["a"]["org_id"], both, ("Interpreter", "Approver"))
+        conn.commit()
+        both_cookie = _c(_staff_cookie(client, world["a"]["org_id"], both))
+        claim = _post(
+            client,
+            both_cookie,
+            f"/review/reports/{amendment}/concurrence",
+            {"interpretation_id": flow["interpretation_id"], "reason": "I corrected and concur"},
+        )
+        assert claim.status_code == 201, claim.text
+        assert _post(client, both_cookie, f"/review/reports/{amendment}/submission").status_code == 204
+        body = approval_body(amendment)
+        assert _post(client, both_cookie, f"/review/reports/{amendment}/approval", body).status_code == 403  # made the change
+        opener = _cookie(client, world, "approver")
+        assert _post(client, opener, f"/review/reports/{amendment}/approval", body).status_code == 403  # opened it
+        assert _state(amendment) == "under_review"
+        second = _second_approver(client, world, dao, conn)
+        assert _post(client, second, f"/review/reports/{amendment}/approval", body).status_code == 204  # someone else
+
+
+class TestD8TheOriginalIsKeptMarkedAndLinked:
+    def test_the_original_reads_as_replaced_and_points_at_the_correction(self, client, world, reader, tmp_path, dao, conn):
+        flow, amendment = _released_correction(client, world, reader, tmp_path, dao, conn)
+        original = flow["report_id"]
+        assert _state(original) == "released"  # kept, never deleted
+        approver = _cookie(client, world, "approver")
+        revision = client.get(f"/review/reports/{original}/revision", cookies=approver)
+        assert revision.status_code == 200, revision.text
+        assert "superseded_by" in revision.json()["revision"], revision.text
+        assert amendment in revision.text
+        own = client.get(f"/review/reports/{amendment}/revision", cookies=approver)
+        assert own.status_code == 200, own.text
+        assert "amends" in own.json()["revision"], own.text
+        reports = client.get(f"/clinic/orders/{flow['order_id']}/reports", cookies=_cookie(client, world, "orderer"))
+        assert reports.status_code == 200, reports.text
+        by_id = {r["report_id"]: r for r in reports.json()["reports"]}
+        assert by_id[original]["superseded_by"] == amendment
+        assert by_id[amendment]["kind"] == "amendment"
+
+    def test_a_correction_still_in_draft_replaces_nothing(self, client, world, reader, tmp_path):
+        flow = _released(client, world, reader, tmp_path)
+        _amend(client, world, flow["report_id"])
+        revision = client.get(f"/review/reports/{flow['report_id']}/revision", cookies=_cookie(client, world, "approver"))
+        assert "superseded_by" not in revision.json()["revision"]
+
+
+class TestD8TheOrderingDoctorIsTold:
+    def test_the_notice_appears_only_once_the_correction_is_released(self, client, world, reader, tmp_path, dao, conn):
+        orderer = _cookie(client, world, "orderer")
+        flow = _released(client, world, reader, tmp_path)
+        _amend(client, world, flow["report_id"])
+        assert client.get("/clinic/corrected-reports", cookies=orderer).json()["items"] == []  # a draft is not available
+
+        flow2, amendment = _released_correction(client, world, reader, tmp_path, dao, conn)
+        page = client.get("/clinic/corrected-reports", cookies=orderer)
+        assert page.status_code == 200, page.text
+        items = page.json()["items"]
+        assert [i["corrected_report_id"] for i in items] == [amendment]
+        notice = items[0]
+        assert notice["original_report_id"] == flow2["report_id"]
+        assert notice["order_id"] == flow2["order_id"]
+        assert notice["patient_id"] == str(world["a"]["patient"])
+        assert notice["reason"] == REASON
+        assert notice["released_at"] and notice["read"] is False
+
+    def test_marking_it_read(self, client, world, reader, tmp_path, dao, conn):
+        orderer = _cookie(client, world, "orderer")
+        _released_correction(client, world, reader, tmp_path, dao, conn)
+        notice = client.get("/clinic/corrected-reports", cookies=orderer).json()["items"][0]
+        marked = _post(client, orderer, f"/clinic/corrected-reports/{notice['notification_id']}/read")
+        assert marked.status_code == 204, marked.text
+        assert client.get("/clinic/corrected-reports", cookies=orderer).json()["items"][0]["read"] is True
+        assert client.get("/clinic/corrected-reports?unread_only=true", cookies=orderer).json()["items"] == []
+        audit = _rows("SELECT count(*) FROM audit_log WHERE action = 'corrected_report_notice_marked_read' AND outcome = 'success'")
+        assert audit == [(1,)]
+
+    def test_another_clinician_does_not_see_or_mark_it(self, client, world, reader, tmp_path, dao, conn):
+        _released_correction(client, world, reader, tmp_path, dao, conn)
+        notice = client.get("/clinic/corrected-reports", cookies=_cookie(client, world, "orderer")).json()["items"][0]
+        _account(dao, conn, world["a"]["org_id"], "orderer2@a.example", ("Orderer",))
+        conn.commit()
+        other = _c(_staff_cookie(client, world["a"]["org_id"], "orderer2@a.example"))
+        assert client.get("/clinic/corrected-reports", cookies=other).json()["items"] == []
+        refused = _post(client, other, f"/clinic/corrected-reports/{notice['notification_id']}/read")
+        assert refused.status_code == 404 and refused.json()["detail"] == ADMIN_NOT_FOUND
+        for target in (NOWHERE, MALFORMED):
+            assert _post(client, other, f"/clinic/corrected-reports/{target}/read").status_code == 404
+
+    def test_only_an_orderer_reads_the_notices(self, client, world):
+        for who in ("labtech", "admin", "auditor", "interpreter", "approver", "nobody"):
+            assert client.get("/clinic/corrected-reports", cookies=_cookie(client, world, who)).status_code == 403, who
+            assert _post(client, _cookie(client, world, who), f"/clinic/corrected-reports/{NOWHERE}/read").status_code == 403
+        assert client.get("/clinic/corrected-reports").status_code == 401

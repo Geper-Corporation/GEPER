@@ -1344,3 +1344,88 @@ def list_consents_needing_reconsent(
         return jsonable_encoder(dao.list_consents_needing_reconsent(session))
     except AuthorizationError:
         raise _forbidden()
+
+
+# ─── corrected reports: the ordering clinician's notices (founder decision D8) ─────────────────────────────────────────────────
+
+
+class CorrectedReportNotice(BaseModel):
+    notification_id: str
+    order_id: str
+    patient_id: str
+    original_report_id: str
+    corrected_report_id: str
+    reason: str
+    released_at: Optional[str]
+    read: bool
+
+
+class CorrectedReportNoticePage(BaseModel):
+    items: list[CorrectedReportNotice]
+    total: int
+    limit: int
+    offset: int
+
+
+def _iso(value: Any) -> Optional[str]:
+    return value.isoformat() if value is not None else None
+
+
+@router.get(
+    "/corrected-reports",
+    response_model=CorrectedReportNoticePage,
+    summary="Corrected reports now available on the orders the caller placed (Orderer; newest first)",
+    responses=_READ_RESPONSES,
+)
+def list_corrected_report_notices(
+    unread_only: Optional[str] = None,
+    limit: Optional[str] = None,
+    offset: Optional[str] = None,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> CorrectedReportNoticePage:
+    """`DataAccess.list_corrected_report_notices`, and nothing else. A notice appears once the corrected report is RELEASED (D8:
+    the ordering doctor is told when a corrected report is available). `unread_only=true` keeps the ones the caller has not marked
+    read. Nothing is sent outside GEPER."""
+    try:
+        page = dao.list_corrected_report_notices(session, unread_only=unread_only, limit=limit, offset=offset)
+    except AuthorizationError:
+        raise _forbidden()
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    items = [
+        CorrectedReportNotice(
+            notification_id=str(r["notification_id"]),
+            order_id=str(r["order_id"]),
+            patient_id=str(r["patient_id"]),
+            original_report_id=str(r["original_report_id"]),
+            corrected_report_id=str(r["corrected_report_id"]),
+            reason=r["reason"],
+            released_at=_iso(r["released_at"]),
+            read=r["read"],
+        )
+        for r in page["items"]
+    ]
+    return CorrectedReportNoticePage(items=items, total=page["total"], limit=page["limit"], offset=page["offset"])
+
+
+@router.post(
+    "/corrected-reports/{notification_id}/read",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Mark one of the caller's corrected-report notices read (Orderer)",
+    responses=_DETAIL_RESPONSES,
+)
+def mark_corrected_report_notice_read(
+    notification_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> Response:
+    """`DataAccess.mark_corrected_report_notice_read`, and nothing else. Another clinician's notice, an unreleased correction, an
+    unknown or malformed id, or another organisation's notice is the same 404."""
+    try:
+        dao.mark_corrected_report_notice_read(session, _target(notification_id))
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

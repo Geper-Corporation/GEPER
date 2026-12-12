@@ -829,7 +829,7 @@ def create_amendment(
     The original report is never changed. The amendment is a NEW report in `draft`, on the same interpretation, and goes through the
     same sign-off as any report: an Interpreter records a claim on it and submits it (`/concurrence` or `/disagreement`, then
     `/submission`), an Approver approves it (`/approval`) and releases it (`/release`). A second amendment of the same original chains
-    off the current one. The ordering clinician's notification is RECORDED (`amendment_notifications`); no message is sent by this route."""
+    off the current one. The ordering clinician's notice is recorded here (`amendment_notifications`) and shown to them on `GET /clinic/corrected-reports` once the correction is released (founder decision D8); nothing is sent outside GEPER."""
     target = _target(report_id)
     try:
         amendment_report_id, _notification_id = dao.create_amendment(session, target, body.reason)

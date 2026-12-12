@@ -1811,8 +1811,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 168: 164 + 3 read-only routes for the staff screens (`GET /auth/me/roles`, `GET /review/reports`, `GET /clinic/orders/{order_id}/reports`) + the report document a sign-off reads (`GET /review/reports/{report_id}/document`).
         # 171: 168 + 3 for staff UI route 4 (the analysis requests, migration 0046).
         # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`).
-        # 173: 172 + 1 for the corrected-report route (`POST /review/reports/{report_id}/amendment`).
-        assert len(served_routes(app)) == 173, served_routes(app)
+        # 175: 172 + the corrected-report route + the two corrected-report notice routes (D8).
+        assert len(served_routes(app)) == 175, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

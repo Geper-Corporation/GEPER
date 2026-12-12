@@ -98,7 +98,7 @@ REPORT_DOCUMENT_READ_ROLES = ("Interpreter", "Approver")
 STAFF_REPORT_LIST_ROLES = ("Interpreter", "Approver", "Auditor")
 STAFF_REPORT_CLINICAL_ROLES = ("Interpreter", "Approver")
 # Staff UI route 4 (migration 0046): who may ask for a QC-passed sample's VCF to be analysed by the Bij AI service, and who may read those
-# requests. NOT FOR REAL PATIENT DATA YET: where the Bij AI service runs, and who operates it, is an open DPDP processor / transfer decision.
+# requests. Real patient data go only to GEPER's own Bij AI service (decision D7, docs/FOUNDER_ENGINEERING_DECISIONS.md).
 ANALYSIS_REQUEST_ROLES = ("Lab technician", "Interpreter")
 ANALYSIS_REQUEST_READ_ROLES = ("Lab technician", "Interpreter", "Approver", "Auditor")
 ANALYSIS_REQUEST_ASSEMBLIES = ("GRCh37", "GRCh38")
@@ -14525,8 +14525,8 @@ class DataAccess:
     #
     # A Lab technician or Interpreter asks for a QC-passed sample's VCF to be analysed; geper/api/analysis_request_sender.py (a
     # background worker, system principal) hands it to the Bij AI service and records what the service says. Recording a request
-    # sends nothing by itself. NOT FOR REAL PATIENT DATA YET: where the Bij AI service runs, and who operates it, is an open DPDP
-    # processor / transfer decision; until it is recorded, synthetic data only.
+    # sends nothing by itself. Real patient data go only to GEPER's own Bij AI service (decision D7,
+    # docs/FOUNDER_ENGINEERING_DECISIONS.md); the sender enforces it.
 
     _ANALYSIS_REQUEST_COLUMNS = (
         "a.request_id, a.sample_id, a.order_id, a.vcf_path, a.assembly, a.sample_ref, a.status, a.attempts, a.next_attempt_at, "

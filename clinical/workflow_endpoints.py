@@ -667,7 +667,7 @@ def get_sample(
 #
 # A Lab technician or Interpreter asks for a QC-passed sample's VCF to be analysed by the Bij AI service. Recording a request sends
 # nothing: geper/api/analysis_request_sender.py (a background worker) does, and only where it is deployed and configured.
-# NOT FOR REAL PATIENT DATA YET: where the Bij AI service runs, and who operates it, is an open DPDP processor / transfer decision.
+# Real patient data go only to GEPER's own Bij AI service (decision D7, docs/FOUNDER_ENGINEERING_DECISIONS.md).
 
 
 class AnalysisRequestBody(BaseModel):

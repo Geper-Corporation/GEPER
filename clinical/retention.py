@@ -742,7 +742,17 @@ class RetentionPrincipal:
             + self._CALLSET_ANCHOR_SQL
             + " + (LEAST(cs.retention_days, 3650000) * INTERVAL '1 day') <= %s "
             "AND NOT EXISTS (SELECT 1 FROM call_sets s WHERE s.org_id = cs.org_id AND s.supersedes_id = cs.id "
-            "                 AND s.tombstoned_at IS NULL)"
+            "                 AND s.tombstoned_at IS NULL) "
+            # QA round 1 (D-07): a legal hold in force on ANY report of the run suspends deletion of the run's call-set
+            # evidence too. Without this the held report survived while the VCF bytes and parsed document under it were
+            # redacted, which cannot be undone.
+            "AND NOT EXISTS (SELECT 1 FROM vcfs v "
+            "  JOIN interpretations i ON i.org_id = v.org_id AND i.vcf_id = v.id "
+            "  JOIN reports r ON r.org_id = i.org_id AND r.interpretation_id = i.id "
+            "  JOIN report_legal_hold_events hp ON hp.org_id = r.org_id AND hp.report_id = r.id AND hp.event = 'placed' "
+            "  WHERE v.org_id = cs.org_id AND v.sequencing_run_id = cs.sequencing_run_id "
+            "    AND NOT EXISTS (SELECT 1 FROM report_legal_hold_events hr WHERE hr.org_id = hp.org_id "
+            "                    AND hr.hold_id = hp.hold_id AND hr.event = 'released'))"
         )
         # Candidates, in a fixed order (so two purgers lock in the same order and cannot deadlock). Only a CANDIDATE
         # list: eligibility is decided again under the lock below.

@@ -1,0 +1,79 @@
+# SOMA for hospital staff on GEPER's servers in India: chatbot, speech-to-text
+# and voice, all on one machine. The three model services sit on a network with
+# no route out (internal: true), so the model, staff audio and answers cannot
+# reach the internet. Only soma-web is also on the network that the HTTPS proxy
+# and GEPER's API use.
+#
+#   docker compose -f deploy/docker-compose.hospital.yml up -d
+#
+# Before the first start, put on this server (see README.md, "Hospital deployment"):
+#   /srv/soma/ollama          Ollama's model folder with soma-1:latest
+#   /srv/soma/models/whisper  a faster-whisper model, for example large-v3
+#   /srv/soma/models/chatterbox  the Chatterbox Multilingual checkpoint
+#   /srv/soma/voice/sample.wav   the recorded voice sample (never in git)
+
+name: soma-hospital
+
+networks:
+  models:
+    internal: true
+  edge:
+    external: true
+    name: ${SOMA_EDGE_NETWORK:-geper-edge}
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+services:
+  ollama:
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    <<: *gpu
+    networks: [models]
+    volumes:
+      - /srv/soma/ollama:/root/.ollama
+    restart: unless-stopped
+
+  soma-stt:
+    build: { context: .., dockerfile: voice_services/Dockerfile.stt }
+    <<: *gpu
+    networks: [models]
+    environment:
+      SOMA_STT_MODEL: /models/whisper
+    volumes:
+      - /srv/soma/models/whisper:/models/whisper:ro
+    restart: unless-stopped
+
+  soma-tts:
+    build: { context: .., dockerfile: voice_services/Dockerfile.tts }
+    <<: *gpu
+    networks: [models]
+    environment:
+      SOMA_TTS_MODEL_DIR: /models/chatterbox
+      SOMA_TTS_VOICE_SAMPLE: /voice/sample.wav
+    volumes:
+      - /srv/soma/models/chatterbox:/models/chatterbox:ro
+      - /srv/soma/voice:/voice:ro
+    restart: unless-stopped
+
+  soma-web:
+    build: { context: .., dockerfile: Dockerfile }
+    networks: [models, edge]
+    depends_on: [ollama, soma-stt, soma-tts]
+    environment:
+      SOMA_LOCAL_ONLY: "1"
+      SOMA_OLLAMA_URL: http://ollama:11434/api/chat
+      SOMA_ALLOW_REMOTE_OLLAMA: "1"
+      SOMA_STT_URL: http://soma-stt:9001
+      SOMA_TTS_URL: http://soma-tts:9002
+      SOMA_VOICE_ALLOWED_HOSTS: soma-stt,soma-tts
+      SOMA_GEPER_URL: ${SOMA_GEPER_URL:?set SOMA_GEPER_URL to GEPER's API over https}
+      SOMA_WEB_HOST: 0.0.0.0
+      SOMA_WEB_ALLOW_REMOTE: "1"   # reachable only through the hospital's HTTPS proxy on the edge network
+      SOMA_WEB_PUBLIC_HOSTS: ${SOMA_PUBLIC_HOST:?set SOMA_PUBLIC_HOST to the name staff open SOMA at}
+    restart: unless-stopped

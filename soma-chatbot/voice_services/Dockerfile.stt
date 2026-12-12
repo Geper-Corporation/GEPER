@@ -1,0 +1,12 @@
+# SOMA speech-to-text. Build from the soma-chatbot folder:
+#   docker build -f voice_services/Dockerfile.stt -t soma-stt .
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip && rm -rf /var/lib/apt/lists/*
+WORKDIR /srv
+COPY voice_services/requirements-stt.txt .
+RUN pip3 install --no-cache-dir -r requirements-stt.txt
+COPY voice_services/ voice_services/
+ENV HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1
+USER 10001
+EXPOSE 9001
+CMD ["python3", "-m", "uvicorn", "voice_services.stt_server:from_environment", "--factory", "--host", "0.0.0.0", "--port", "9001", "--no-access-log"]

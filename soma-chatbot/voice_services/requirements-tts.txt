@@ -1,0 +1,4 @@
+# SOMA voice service (GPU server)
+fastapi>=0.115
+uvicorn>=0.34
+chatterbox-tts>=0.1.4

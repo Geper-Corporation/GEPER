@@ -1,0 +1,158 @@
+"""Shared pieces every web feature uses: settings, workspaces and request helpers.
+
+A feature's router depends on `get_workspace` or `get_conversation` and never
+builds its own state, so all features see the same user session.
+"""
+import hashlib
+import os
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from fastapi import Depends, Request
+
+SESSION_COOKIE = "soma_session"
+
+
+def _env(name, default=""):
+    return os.environ.get(name, "").strip() or default
+
+
+@dataclass
+class Settings:
+    geper_url: str = "http://127.0.0.1:8000"
+    host: str = "127.0.0.1"
+    port: int = 8765
+    idle_minutes: int = 60
+    absolute_hours: int = 12
+    max_upload_mb: int = 200
+    max_workspaces: int = 10
+    features: list = field(default_factory=list)   # empty means all built-in features
+    extra_features: list = field(default_factory=list)
+    public_hosts: list = field(default_factory=list)  # names the HTTPS proxy serves SOMA under
+    knowledge_base: bool = False
+    prefs_path: Path = None
+    app_name: str = "SOMA-1"
+
+    @property
+    def max_upload_bytes(self):
+        return self.max_upload_mb * 1024 * 1024
+
+    @classmethod
+    def from_env(cls, **values):
+        def number(name, default):
+            try:
+                return int(_env(name, str(default)))
+            except ValueError:
+                raise SystemExit(f"{name} must be a whole number.")
+
+        def listing(name):
+            return [x.strip() for x in _env(name).split(",") if x.strip()]
+
+        settings = cls(**values)
+        settings.host = _env("SOMA_WEB_HOST", settings.host)
+        settings.port = number("SOMA_WEB_PORT", settings.port)
+        settings.idle_minutes = number("SOMA_WEB_IDLE_MINUTES", settings.idle_minutes)
+        settings.max_upload_mb = number("SOMA_WEB_MAX_UPLOAD_MB", settings.max_upload_mb)
+        settings.features = listing("SOMA_WEB_FEATURES") or settings.features
+        settings.extra_features = listing("SOMA_WEB_EXTRA_FEATURES") or settings.extra_features
+        settings.public_hosts = [h.lower() for h in listing("SOMA_WEB_PUBLIC_HOSTS")] or settings.public_hosts
+        return settings
+
+
+class Workspace:
+    """One browser session: a ChatSession plus the Stop switch of running answers."""
+
+    def __init__(self, session):
+        self.session = session
+        self.created = self.seen = time.time()
+        self.stops = {}   # conversation id -> threading.Event
+
+    def stop_event(self, conversation_id):
+        event = threading.Event()
+        self.stops[conversation_id] = event
+        return event
+
+
+class WorkspaceStore:
+    """In-memory only: patient data never reaches disk, and ends with the session."""
+
+    def __init__(self, factory, idle_seconds, absolute_seconds, limit):
+        self._factory = factory
+        self._idle = idle_seconds
+        self._absolute = absolute_seconds
+        self._limit = limit
+        self._items = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def _expired(self, workspace, now):
+        return now - workspace.seen > self._idle or now - workspace.created > self._absolute
+
+    def _discard(self, key):
+        workspace = self._items.pop(key, None)
+        if workspace:
+            for event in workspace.stops.values():
+                event.set()
+            try:
+                workspace.session.client.logout()
+            except Exception:
+                pass
+
+    def get(self, token):
+        now = time.time()
+        with self._lock:
+            for key in [k for k, w in self._items.items() if self._expired(w, now)]:
+                self._discard(key)
+            workspace = self._items.get(self._key(token)) if token else None
+            if workspace:
+                workspace.seen = now
+            return workspace
+
+    def create(self):
+        token = secrets.token_urlsafe(32)
+        workspace = Workspace(self._factory())
+        with self._lock:
+            while len(self._items) >= self._limit:
+                oldest = min(self._items, key=lambda k: self._items[k].seen)
+                self._discard(oldest)
+            self._items[self._key(token)] = workspace
+        return token, workspace
+
+    def drop(self, token):
+        with self._lock:
+            self._discard(self._key(token))
+
+    def __len__(self):
+        return len(self._items)
+
+
+def get_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_workspace(request: Request) -> Workspace:
+    """The caller's workspace, created on first use. The cookie is set by the guard."""
+    store = request.app.state.store
+    token = request.cookies.get(SESSION_COOKIE, "")
+    workspace = store.get(token)
+    if workspace is None:
+        new_token, workspace = store.create()
+        request.state.soma_new_token = new_token
+        if token:
+            # The old session expired: the interface clears what it shows.
+            request.state.soma_session_reset = True
+    return workspace
+
+
+def get_conversation(cid: str, workspace: Workspace = Depends(get_workspace)):
+    return workspace.session.conversation(cid)
+
+
+def conversation_payload(conversation):
+    return {"conversation": conversation.to_dict()}

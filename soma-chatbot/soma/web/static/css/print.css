@@ -1,0 +1,9 @@
+/* Printing (or saving as PDF) shows only the report placed in #print-root. */
+body.printing > *:not(#print-root) { display: none !important; }
+body.printing #print-root { display: block; }
+.print-root { display: none; color: #000; background: #fff; font-size: 10.5pt; }
+.print-root .md table { border-collapse: collapse; width: 100%; }
+.print-root .md th, .print-root .md td { border: 1px solid #bbb; padding: 3px 6px; }
+.print-root blockquote { border-left: 2px solid #999; margin-left: 0; padding-left: 10px; }
+.print-root .codeblock-head { display: none; }
+@page { margin: 16mm; }

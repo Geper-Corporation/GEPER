@@ -1,0 +1,106 @@
+/* Design tokens. Colours follow GEPER's website (paper, ink, one blue), so SOMA
+   looks like part of the same product. Blue marks computation, green marks
+   biology; both carry meaning, never decoration. */
+:root {
+  --paper: #f6f3ec;
+  --paper-raised: #fffdf8;
+  --paper-sunk: #efeae0;
+  --paper-deep: #e6e0d3;
+  --ink: #17161a;
+  --ink-2: #3b3a42;
+  --ink-muted: #5c5b63;
+  --ink-faint: #8d8b94;
+  --line: rgb(38 37 44 / 0.14);
+  --line-strong: rgb(38 37 44 / 0.3);
+  --grid: rgb(70 78 96 / 0.085);
+  --grid-major: rgb(70 78 96 / 0.13);
+
+  --accent: #1d4ed8;
+  --accent-ink: #17307d;
+  --accent-hover: #1a43bb;
+  --accent-tint: rgb(29 78 216 / 0.08);
+  --accent-tint-strong: rgb(29 78 216 / 0.14);
+  --on-accent: #ffffff;
+
+  --bio: #2f7d5b;          /* matched / done */
+  --bio-strong: #2fae7a;
+  --bio-tint: rgb(47 125 91 / 0.1);
+  --violet: #554d80;       /* only in GEPER */
+  --violet-tint: rgb(85 77 128 / 0.1);
+  --warn: #795807;
+  --warn-strong: #c08a17;
+  --warn-tint: rgb(192 138 23 / 0.12);
+  --critical: #b42318;
+  --critical-tint: rgb(180 35 24 / 0.08);
+  --neutral: #565b6b;
+  --neutral-tint: rgb(86 91 107 / 0.1);
+
+  --font-sans: "Inter Variable", Inter, "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
+  --font-display: "Inter Variable", Inter, "Segoe UI Variable Display", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "Cascadia Code", "Cascadia Mono", ui-monospace, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.875rem;
+
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --cell: 24px;
+  --sidebar-w: 272px;
+  --panel-w: 344px;
+  --measure: 46rem;
+
+  --shadow-sm: 0 1px 2px rgb(23 22 26 / 0.06);
+  --shadow-md: 0 8px 24px rgb(23 22 26 / 0.08), 0 1px 3px rgb(23 22 26 / 0.06);
+  --shadow-lg: 0 24px 64px rgb(15 23 42 / 0.18), 0 2px 8px rgb(15 23 42 / 0.08);
+
+  --ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --focus: #1d4ed8;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --paper: #16151a;
+  --paper-raised: #1e1d23;
+  --paper-sunk: #111014;
+  --paper-deep: #26252c;
+  --ink: #f2efe8;
+  --ink-2: #d2cfc8;
+  --ink-muted: #a19e96;
+  --ink-faint: #75736d;
+  --line: rgb(235 232 224 / 0.12);
+  --line-strong: rgb(235 232 224 / 0.26);
+  --grid: rgb(235 232 224 / 0.045);
+  --grid-major: rgb(235 232 224 / 0.075);
+
+  --accent: #3b82f6;
+  --accent-ink: #9dbcff;
+  --accent-hover: #5a95f7;
+  --accent-tint: rgb(157 188 255 / 0.09);
+  --accent-tint-strong: rgb(157 188 255 / 0.16);
+  --on-accent: #0b1020;
+
+  --bio: #5fd3a0;
+  --bio-strong: #45cf95;
+  --bio-tint: rgb(69 207 149 / 0.12);
+  --violet: #b4abe6;
+  --violet-tint: rgb(180 171 230 / 0.12);
+  --warn: #e7b84a;
+  --warn-strong: #e7b84a;
+  --warn-tint: rgb(231 184 74 / 0.13);
+  --critical: #ff8a7d;
+  --critical-tint: rgb(255 138 125 / 0.1);
+  --neutral: #a9adbb;
+  --neutral-tint: rgb(169 173 187 / 0.12);
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.35), 0 1px 3px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 24px 64px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.4);
+  --focus: #9dbcff;
+  color-scheme: dark;
+}

@@ -1,0 +1,4 @@
+# SOMA speech-to-text service (GPU server)
+fastapi>=0.115
+uvicorn>=0.34
+faster-whisper>=1.1

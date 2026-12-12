@@ -272,10 +272,33 @@ class TestConfiguration:
     def test_a_valid_configuration(self):
         assert load_config(self._env()) == (BASE, {uuid.UUID(self.ORG): "not-a-real-key"})
 
-    def test_it_refuses_to_start_without_the_synthetic_data_acknowledgement(self):
-        for value in (None, "", "real", "SYNTHETIC "):
+    def test_it_refuses_to_start_without_a_stated_data_class(self):
+        for value in (None, "", "real", "SYNTHETIC ", "Patient"):
             with pytest.raises(SenderConfigError, match="DPDP"):
                 load_config(self._env(GEPER_ANALYSIS_SENDER_DATA_CLASS=value))
+
+    def test_patient_data_go_only_to_gepers_own_service(self):
+        """Decision D7: with real patient data the service must be GEPER's own, so an outside host is refused."""
+        for outside in (BASE, "https://bij-ai.example.com", "https://8.8.8.8", "https://169.254.1.1", "https://0.0.0.0"):
+            with pytest.raises(SenderConfigError, match="D7") as caught:
+                load_config(self._env(GEPER_ANALYSIS_SENDER_DATA_CLASS="patient", BIJ_AI_API_URL=outside))
+            assert outside not in str(caught.value)
+        with pytest.raises(SenderConfigError, match="D7"):  # a listed host does not cover a different one
+            load_config(
+                self._env(
+                    GEPER_ANALYSIS_SENDER_DATA_CLASS="patient",
+                    BIJ_AI_API_URL="https://bij-ai.example.com",
+                    BIJ_AI_GEPER_HOSTS="bij-ai.geper.internal",
+                )
+            )
+        for inside, hosts in (
+            ("https://127.0.0.1:8000", None),
+            ("https://10.0.4.7", None),
+            ("https://[fd00::7]", None),
+            ("https://bij-ai.geper.internal", "other.geper.internal, BIJ-AI.geper.internal"),
+        ):
+            env = self._env(GEPER_ANALYSIS_SENDER_DATA_CLASS="patient", BIJ_AI_API_URL=inside, BIJ_AI_GEPER_HOSTS=hosts)
+            assert load_config(env)[0] == inside
 
     def test_plain_http_needs_an_explicit_local_flag(self):
         with pytest.raises(SenderConfigError):

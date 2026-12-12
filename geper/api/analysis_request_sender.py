@@ -6,9 +6,13 @@ Staff UI route 4: hand each queued analysis request (clinical table `analysis_re
 interpretation service (`POST /interpretations`, geper/api/main.py), then follow it (`GET /interpretations/{id}`) until the
 service reports the run complete or failed, and record what it said.
 
-NOT FOR REAL PATIENT DATA YET. Where the Bij AI service runs (in India or not) and who operates it is an open DPDP processor /
-transfer decision. Until it is recorded, this sender is for SYNTHETIC data only, and it refuses to start unless
-GEPER_ANALYSIS_SENDER_DATA_CLASS=synthetic says so. That guard is removed only together with the recorded decision.
+Where the Bij AI service runs (decision D7, docs/FOUNDER_ENGINEERING_DECISIONS.md, recorded 2026-12-12): on GEPER's own servers,
+the same deployment as the clinical platform, in India; patient data are not sent to a service anywhere else. The sender enforces
+the part it can see. GEPER_ANALYSIS_SENDER_DATA_CLASS says which data it may send and it refuses to start without it:
+  synthetic  test data only; BIJ_AI_API_URL may be any service (a test stack).
+  patient    real patient data; BIJ_AI_API_URL must name GEPER's own Bij AI service: a loopback or private-network address, or a
+             host named in BIJ_AI_GEPER_HOSTS (the operator's list of GEPER's own Bij AI hosts). Any other host is refused.
+That the servers themselves are GEPER's and in India is an operator fact the sender cannot check (see D7).
 
 One pass, per active organisation that has an API key configured:
   1. `claim_due_analysis_requests` (the database re-checks the order and the consent, cancels what may no longer be sent, counts
@@ -29,7 +33,9 @@ Configuration (nothing has a default that sends anything):
   BIJ_AI_API_URL                      the service's base URL. https, or http only with ANALYSIS_SENDER_ALLOW_HTTP=1 (a local stack).
   ANALYSIS_SENDER_API_KEYS(_FILE)     "org_uuid:key,org_uuid:key" -- the key the service binds to each organisation
                                       (GEPER_API_KEYS on the service side). An organisation without a key is skipped.
-  GEPER_ANALYSIS_SENDER_DATA_CLASS    must be "synthetic" (see above).
+  GEPER_ANALYSIS_SENDER_DATA_CLASS    "synthetic" or "patient" (see above).
+  BIJ_AI_GEPER_HOSTS                  with "patient": comma-separated host names of GEPER's own Bij AI service (exact, case-insensitive),
+                                      needed unless BIJ_AI_API_URL is a loopback or private-network address.
   CLINICAL_WORKER_DSN(_FILE)          the clinical database, as the other workers.
   ANALYSIS_SENDER_POLL_INTERVAL       seconds between passes (default 30).
   ANALYSIS_SENDER_MAX_WAIT_HOURS      hours a dispatched request may go without any change before it is failed (default 168).
@@ -53,6 +59,8 @@ logger = logging.getLogger("geper.api.analysis_request_sender")
 
 SUBMISSION_KEY_PREFIX = "geper-ar-"
 DATA_CLASS_ENV = "GEPER_ANALYSIS_SENDER_DATA_CLASS"
+GEPER_HOSTS_ENV = "BIJ_AI_GEPER_HOSTS"
+DATA_CLASSES = ("synthetic", "patient")
 API_URL_ENV = "BIJ_AI_API_URL"
 API_KEYS_ENV = "ANALYSIS_SENDER_API_KEYS"
 ALLOW_HTTP_ENV = "ANALYSIS_SENDER_ALLOW_HTTP"
@@ -95,6 +103,30 @@ def parse_base_url(value: Optional[str], allow_http: bool) -> str:
     if parsed.scheme == "http" and not allow_http:
         raise SenderConfigError(f"{API_URL_ENV} is http; set {ALLOW_HTTP_ENV}=1 only for a local stack")
     return raw.rstrip("/")
+
+
+def require_geper_host(base_url: str, geper_hosts: Optional[str]) -> None:
+    """Decision D7: real patient data go only to GEPER's own Bij AI service. The URL's host must be a loopback or private-network
+    address literal, or a host the operator named in BIJ_AI_GEPER_HOSTS. Raises SenderConfigError otherwise (naming the
+    variables, never the URL)."""
+    import ipaddress
+
+    host = (urllib.parse.urlparse(base_url).hostname or "").lower().rstrip(".")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None:
+        if address.is_loopback or (address.is_private and not address.is_unspecified and not address.is_link_local):
+            return
+    else:
+        named = {h.strip().lower().rstrip(".") for h in (geper_hosts or "").split(",") if h.strip()}
+        if host in named:
+            return
+    raise SenderConfigError(
+        f"{DATA_CLASS_ENV}=patient sends real patient data, which go only to GEPER's own Bij AI service (decision D7): "
+        f"{API_URL_ENV} must be a loopback or private-network address, or a host listed in {GEPER_HOSTS_ENV}"
+    )
 
 
 def parse_api_keys(value: Optional[str]) -> Dict[uuid.UUID, str]:
@@ -305,17 +337,21 @@ class AnalysisRequestSender:
 
 
 def load_config(environ=None) -> Tuple[str, Dict[uuid.UUID, str]]:
-    """(base URL, keys by organisation), or SenderConfigError. Refuses to start without the synthetic-data acknowledgement."""
+    """(base URL, keys by organisation), or SenderConfigError. Refuses to start unless the data class is stated, and, for real
+    patient data, unless the service is GEPER's own (decision D7)."""
     from clinical import secret_files
 
     env = os.environ if environ is None else environ
-    if (env.get(DATA_CLASS_ENV) or "").strip() != "synthetic":
+    data_class = env.get(DATA_CLASS_ENV) or ""
+    if data_class not in DATA_CLASSES:
         raise SenderConfigError(
-            f"{DATA_CLASS_ENV} must be 'synthetic': where the Bij AI service runs is an open DPDP decision, and until it is "
-            "recorded this sender is for synthetic data only"
+            f"{DATA_CLASS_ENV} must be 'synthetic' or 'patient': the DPDP decision D7 sends patient data only to GEPER's own "
+            "Bij AI service, so the sender must be told which data it carries"
         )
     allow_http = (env.get(ALLOW_HTTP_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
     base_url = parse_base_url(env.get(API_URL_ENV), allow_http)
+    if data_class == "patient":
+        require_geper_host(base_url, env.get(GEPER_HOSTS_ENV))
     try:
         keys = parse_api_keys(secret_files.read(API_KEYS_ENV, env))
     except secret_files.SecretFileError as exc:

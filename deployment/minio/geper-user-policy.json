@@ -42,6 +42,13 @@
       "Condition": {"Null": {"s3:versionid": ["true"]}}
     },
     {
+      "Sid": "NoReadWithoutAPinnedVersionMinIO",
+      "Effect": "Deny",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+      "Resource": ["arn:aws:s3:::REPLACE_BUCKET/*"],
+      "Condition": {"StringEquals": {"s3:versionid": [""]}}
+    },
+    {
       "Sid": "NeverDeleteNeverBypassNeverAdministerTheBucket",
       "Effect": "Deny",
       "Action": [

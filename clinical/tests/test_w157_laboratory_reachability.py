@@ -649,7 +649,9 @@ class TestThePremiseThisWaveMeasured:
             "create_report",
             "create_reanalysis",
             "require_release",
-            "create_amendment",
+            # `create_amendment` LEFT THIS LIST with the corrected-report route: its reason ("nothing in production approves a
+            # report except the review CLI") no longer holds, since `/review/reports/{id}/approval` approves over HTTP. It is
+            # asserted in the positive twin below, as the tripwire asks.
             # `verify_report_integrity` LEFT THIS LIST in the overnight sprint (RPT-01): `finalise_report` now calls it, so the
             # final signed report is never generated for a report whose seal no longer verifies.
         ],
@@ -686,6 +688,15 @@ class TestThePremiseThisWaveMeasured:
             sites = _call_sites(verb)
             assert len(sites) == 1, (verb, sites)
             assert sites[0][0] == "clinical/workflow_endpoints.py", (verb, sites)
+
+    def test_amendment_is_wired_exactly_once_on_the_review_router(self):
+        """The corrected-report route. Moved here from the tripwire above, as its docstring requires.
+
+        Catches: a second caller appearing beside the handler, or the route being mounted over some other method.
+        """
+        sites = _call_sites("create_amendment")
+        assert len(sites) == 1, sites
+        assert sites[0][0] == "clinical/review_endpoints.py", sites
 
     def test_the_order_stage_is_wired_exactly_once_each_on_the_clinic_router(self):
         """STAGE 2. The three verbs the tripwire above used to hold at zero
@@ -1800,7 +1811,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 168: 164 + 3 read-only routes for the staff screens (`GET /auth/me/roles`, `GET /review/reports`, `GET /clinic/orders/{order_id}/reports`) + the report document a sign-off reads (`GET /review/reports/{report_id}/document`).
         # 171: 168 + 3 for staff UI route 4 (the analysis requests, migration 0046).
         # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`).
-        assert len(served_routes(app)) == 172, served_routes(app)
+        # 173: 172 + 1 for the corrected-report route (`POST /review/reports/{report_id}/amendment`).
+        assert len(served_routes(app)) == 173, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

@@ -669,6 +669,7 @@ class TestTheRouteCensus:
             ("/review/reports/{report_id}/submission", ("POST",)),
             ("/review/reports/{report_id}/approval", ("POST",)),
             ("/review/reports/{report_id}/release", ("POST",)),
+            ("/review/reports/{report_id}/amendment", ("POST",)),  # a corrected report (opens a new draft; the original is never changed)
             # INDIA-READINESS / unified report integration (doc 07, U-1..U-4): what a renderer must ask first. Status only, no content.
             ("/review/reports/{report_id}/render-gate", ("GET",)),
             # Overnight sprint, founder decisions RPT-06 / RPT-21 / RPT-11 / RPT-01: the Approver's return, the
@@ -863,7 +864,8 @@ class TestTheRouteCensus:
         # 168: 164 + 3 read-only routes for the staff screens (`GET /auth/me/roles`, `GET /review/reports`, `GET /clinic/orders/{order_id}/reports`) + the report document a sign-off reads (`GET /review/reports/{report_id}/document`, staff UI route 3).
         # 171: 168 + 3 for staff UI route 4 (migration 0046: `POST`/`GET /lab/samples/{sample_id}/analysis-requests`, `GET /lab/analysis-requests/{request_id}`).
         # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`, the offline update status; founder decision 2026-12-12).
-        assert len(census) == 172, census
+        # 173: 172 + 1 for the corrected-report route (`POST /review/reports/{report_id}/amendment`).
+        assert len(census) == 173, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

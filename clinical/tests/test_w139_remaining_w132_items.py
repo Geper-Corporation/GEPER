@@ -272,6 +272,7 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/auth/me/signing-identity", None),
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/approval", None),
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/release", None),
+    ("POST", f"/review/reports/{_UNKNOWN_UUID}/amendment", {"reason": "w139"}),  # a corrected report
     # Overnight sprint (RPT-06 / RPT-21 / RPT-11 / RPT-01): nine more staff routes on the review surface.
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/return", {"reason": "w139", "required_corrections": "w139"}),
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/disagreements", None),
@@ -1843,7 +1844,8 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 132: 128 + the three read-only staff-screen routes (`/auth/me/roles`, `/review/reports`, `/clinic/orders/{id}/reports`) + the report document a sign-off reads (staff UI route 3).
         # 135: 132 + the three analysis-request routes (staff UI route 4, migration 0046).
         # 136: 135 + the admin version page (`GET /admin/system/update-status`, the offline update status).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 136, "a staff route left the list without being probed"
+        # 137: 136 + the corrected-report route (`POST /review/reports/{report_id}/amendment`).
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 137, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1878,7 +1880,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1088, observed  # 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1096, observed  # 137 x 8 (+1 corrected-report route); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 

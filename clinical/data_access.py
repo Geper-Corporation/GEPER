@@ -132,6 +132,7 @@ STAFF_CAPABILITIES = {
     "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
     "user.roles.manage": ("Administrator",),
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
+    "report.amend": ("Approver",),  # start a corrected report (`POST /review/reports/{report_id}/amendment`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -153,6 +154,7 @@ STAFF_CAPABILITY_GATES = {
     "data_request.inbox": "get_data_principal_request_inbox",
     "user.roles.manage": "assign_role",
     "system.update_status.read": "read_system_update_status",
+    "report.amend": "create_amendment",
 }
 STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200

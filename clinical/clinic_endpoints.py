@@ -1367,10 +1367,6 @@ class CorrectedReportNoticePage(BaseModel):
     offset: int
 
 
-def _iso(value: Any) -> Optional[str]:
-    return value.isoformat() if value is not None else None
-
-
 @router.get(
     "/corrected-reports",
     response_model=CorrectedReportNoticePage,

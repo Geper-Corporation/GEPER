@@ -14,3 +14,4 @@ soma_github_evidence_cache.json
 *.vcf.gz
 *.wav
 tests
+knowledge

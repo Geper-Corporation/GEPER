@@ -10,7 +10,7 @@ import mimetypes
 import threading
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import Busy, SomaError, __version__
+from .. import Busy, SomaError, __version__, knowledge
 from ..backend import GeperClient
 from ..local_only import local_only
 from ..session import ChatSession, MAX_MESSAGE_CHARS
@@ -222,7 +222,7 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         return {"stopping": bool(event)}
 
     @app.post("/api/conversations/{cid}/messages")
-    async def send_message(body: ChatMessage, workspace: Workspace = Depends(get_workspace),
+    async def send_message(body: ChatMessage, request: Request, workspace: Workspace = Depends(get_workspace),
                            conversation=Depends(get_conversation)):
         if not body.text.strip():
             raise SomaError("Type a message first.", code="empty_message")
@@ -231,6 +231,9 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         loop = asyncio.get_running_loop()
         events = asyncio.Queue()
         stop_event = workspace.stop_event(conversation.id)
+        # The staff member's own GEPER session, for the knowledge base. It is
+        # kept for this turn's thread only: never logged, stored or prompted.
+        token = knowledge.bearer_token(request.headers.get("authorization"))
 
         def emit(event):
             try:
@@ -240,11 +243,12 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
 
         def work():
             try:
-                message = workspace.session.chat(
-                    conversation, body.text,
-                    on_event=lambda kind, data: emit({"type": kind, **data}),
-                    cancel=stop_event.is_set, retry_of=body.retry_of or None,
-                )
+                with knowledge.staff_token(token):
+                    message = workspace.session.chat(
+                        conversation, body.text,
+                        on_event=lambda kind, data: emit({"type": kind, **data}),
+                        cancel=stop_event.is_set, retry_of=body.retry_of or None,
+                    )
                 emit({"type": "message", "message": message})
             except SomaError as error:
                 emit({"type": "error", "message": str(error), "code": error.code})

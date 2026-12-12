@@ -1,0 +1,42 @@
+# =============================================================================
+# docker-compose.clinical.onsite-store.yml -- ON-PREMISES REPORT STORE (overlay)
+# =============================================================================
+# An OVERLAY on docker-compose.clinical.yml for a hospital that keeps the signed reports in its own S3-compatible store (MinIO is
+# the intended one) instead of Amazon S3. It adds to `clinical-api` only: the explicit endpoint, an optional hospital CA bundle and
+# the store's access key pair as FILE SECRETS. Nothing else changes.
+#
+#   docker compose -f docker-compose.clinical.yml -f docker-compose.clinical.onsite-store.yml \
+#       --env-file .env.clinical --profile with-db up -d
+#
+# Before using it (docs/CLINICAL_DEPLOYMENT.md, "On-premises store (MinIO)"):
+#   * the bucket must have been CREATED WITH OBJECT LOCK (MinIO: `mc mb --with-lock ALIAS/BUCKET`), which also turns versioning on;
+#     the service checks both before its first write and stores nothing otherwise;
+#   * the access key's policy allows put/get, retention and legal hold, and NOT delete, delete-version or bypass-governance;
+#   * the store is reached over https; an internal CA is named with CLINICAL_ARTIFACT_S3_CA_BUNDLE and mounted read-only;
+#   * write the two key files into ./secrets (mode 0600, owned by CLINICAL_UID/GID), never into .env.clinical.
+# In .env.clinical: CLINICAL_ARTIFACT_STORE=s3-compatible, CLINICAL_ARTIFACT_S3_ENDPOINT_URL=https://HOST:PORT,
+# CLINICAL_ARTIFACT_S3_BUCKET, and the lock mode and staging retention, which still have no default.
+# =============================================================================
+
+services:
+  clinical-api:
+    environment:
+      CLINICAL_ARTIFACT_S3_ENDPOINT_URL: ${CLINICAL_ARTIFACT_S3_ENDPOINT_URL:?set CLINICAL_ARTIFACT_S3_ENDPOINT_URL to the https URL of the on-site store}
+      # A path INSIDE the container; mount the file there (below) when the store's certificate is from a hospital CA. Empty: the
+      # image's public CA bundle is used. TLS is verified either way.
+      CLINICAL_ARTIFACT_S3_CA_BUNDLE: ${CLINICAL_ARTIFACT_S3_CA_BUNDLE_IN_CONTAINER:-}
+      # Paths, not values: the service reads the two files itself (clinical/secret_files.py) and never puts them in its environment.
+      CLINICAL_ARTIFACT_S3_ACCESS_KEY_ID_FILE: /run/secrets/clinical_artifact_s3_access_key_id
+      CLINICAL_ARTIFACT_S3_SECRET_ACCESS_KEY_FILE: /run/secrets/clinical_artifact_s3_secret_access_key
+    secrets:
+      - clinical_artifact_s3_access_key_id
+      - clinical_artifact_s3_secret_access_key
+    # Uncomment and adjust when a hospital CA signs the store's certificate:
+    # volumes:
+    #   - ./secrets/hospital-ca.pem:/etc/geper/hospital-ca.pem:ro
+
+secrets:
+  clinical_artifact_s3_access_key_id:
+    file: ${CLINICAL_SECRETS_DIR:-./secrets}/clinical_artifact_s3_access_key_id
+  clinical_artifact_s3_secret_access_key:
+    file: ${CLINICAL_SECRETS_DIR:-./secrets}/clinical_artifact_s3_secret_access_key

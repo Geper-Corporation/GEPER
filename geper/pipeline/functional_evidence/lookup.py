@@ -43,10 +43,12 @@ import dataclasses
 from typing import Any, Dict, List, Optional
 
 from config import CONFIG
+from pipeline import offline_bundle
 from pipeline.functional_evidence.cache import FunctionalEvidenceCache
 from pipeline.functional_evidence.erepo_provider import ErepoFunctionalEvidenceProvider
 from pipeline.functional_evidence.mavedb_provider import MaveDBFunctionalEvidenceProvider
 from pipeline.functional_evidence.models import FunctionalEvidenceRecord, FunctionalEvidenceResult
+from pipeline.functional_evidence.offline_provider import OfflineErepoProvider, OfflineMaveDBProvider
 from pipeline.functional_evidence.utils import normalize_hgvs_c
 from utils.logger import get_logger
 from utils.service_health import HEALTH
@@ -67,6 +69,14 @@ class FunctionalEvidenceLookup:
         mavedb_provider: Optional[MaveDBFunctionalEvidenceProvider] = None,
         cache: Optional[FunctionalEvidenceCache] = None,
     ):
+        self.offline = offline_bundle.offline_enabled()
+        if self.offline:
+            # Offline mode: read each gene's index from the dated bundle. No
+            # cache: the bundle is already local and must be the only source.
+            self.erepo_provider = erepo_provider or OfflineErepoProvider()
+            self.mavedb_provider = mavedb_provider or OfflineMaveDBProvider()
+            self.cache = None
+            return
         self.erepo_provider = erepo_provider or ErepoFunctionalEvidenceProvider()
         self.mavedb_provider = mavedb_provider or MaveDBFunctionalEvidenceProvider()
         self.cache = cache or (
@@ -142,7 +152,7 @@ class FunctionalEvidenceLookup:
     ) -> List[FunctionalEvidenceRecord]:
         if not hgvs_g:
             return []
-        if HEALTH.is_offline("ClinGen ERepo"):
+        if not self.offline and HEALTH.is_offline("ClinGen ERepo"):
             unavailable_sources.append("ClinGen ERepo")
             return []
         try:
@@ -185,7 +195,7 @@ class FunctionalEvidenceLookup:
         key = normalize_hgvs_c(hgvs_c)
         if key is None:
             return None
-        if HEALTH.is_offline("MaveDB"):
+        if not self.offline and HEALTH.is_offline("MaveDB"):
             unavailable_sources.append("MaveDB")
             return None
         try:

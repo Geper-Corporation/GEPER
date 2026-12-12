@@ -1,0 +1,9 @@
+# SYNTHETIC TEST DATA - not derived from any patient; coordinates are arbitrary, NOT clinical regions
+#assembly=GRCh38
+#region_set_id=SYNTHETIC-TEST-REGIONS
+#version=test-1
+chr22	1000000	1000200	SYNTH_NORMAL	10
+chr22	2000000	2000200	SYNTH_HYPO	10
+chr22	3000000	3000200	SYNTH_HYPER	10
+chr22	4000000	4000200	SYNTH_LOWCOV	10
+chr22	5000000	5000200	SYNTH_NORANGE	10

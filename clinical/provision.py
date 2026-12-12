@@ -44,12 +44,13 @@ from __future__ import annotations
 
 import argparse
 import getpass
-import os
 import re
 import secrets
 import socket
 import sys
 from typing import List, Optional
+
+from clinical import secret_files
 
 _DSN_ENV = "CLINICAL_DSN"
 _PASSWORD_ENV = "CLINICAL_FIRST_ADMIN_PASSWORD"
@@ -94,7 +95,10 @@ def validate_email(email: str) -> str:
 
 def read_password(*, interactive: bool) -> str:
     """Environment first, then a no-echo prompt (twice). Never ``argv``."""
-    supplied = os.environ.get(_PASSWORD_ENV)
+    try:
+        supplied = secret_files.read(_PASSWORD_ENV)  # BE-015: from the variable, or from the file the entrypoint no longer copies into the environment
+    except secret_files.SecretFileError as exc:
+        raise ProvisionError(str(exc)) from None
     if supplied:
         return supplied
     if not interactive:
@@ -171,7 +175,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
     interactive = sys.stdin.isatty()
 
-    dsn = os.environ.get(_DSN_ENV)
+    try:
+        dsn = secret_files.read(_DSN_ENV)  # BE-015: the entrypoint no longer copies the file into the environment
+    except secret_files.SecretFileError as exc:
+        print(f"clinical.provision: {exc}", file=sys.stderr)
+        return 1
     if not dsn:
         print(f"clinical.provision: {_DSN_ENV} is not set.", file=sys.stderr)
         return 1

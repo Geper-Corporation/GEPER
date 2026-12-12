@@ -402,6 +402,7 @@ _STAGE_PROGRESS = {
     "qc": 20.0,
     "alignment": 50.0,
     "variant_calling": 70.0,
+    "genomic_extensions": 75.0,
     "annotation": 85.0,
     "reporting": 100.0,
 }
@@ -603,6 +604,15 @@ _CONFIG_ALLOWLIST: Dict[str, Any] = {
         "min_alternate_count": True,
         "filter_min_qual": True,
         "filter_min_depth": True,
+    },
+    "genomic_extensions": {
+        "enabled": True,
+        "mpileup": True,
+        "idxstats": True,
+        "bcftools_stats": True,
+        "mpileup_min_base_quality": True,
+        "mpileup_min_mapping_quality": True,
+        "timeout_seconds": True,
     },
     "qc": {
         "stop_on_failure": True,

@@ -245,7 +245,10 @@ class TestAuditDeclarations:
         # the rule the w120 / w121 scans rely on to skip these methods: auditable=False. If one of them were switched to a plain @auditable it would have to
         # declare where its identifier comes from and would write a SECOND success row; this pin names the set so such a change is a conscious one.
         plain = {name for name in ONBOARDING if (_decorator_kwargs(METHODS[name]).get("auditable") is None)}
-        assert plain == ONBOARDING_WEB_READS - {"read_administration_activity"}
+        # CHANGED (INDIA COMPLIANCE ENGINEERING, audit coverage): `read_administration_activity` is no longer a denials-only wrapper. It returns staff identities
+        # and actions, which a breach-impact analysis must be able to see, so it now writes one success row like the other three; it writes no row of its own,
+        # so there is no second success row. The pin is kept (a conscious change), with the expected set now naming all four reads.
+        assert plain == ONBOARDING_WEB_READS
 
 
 class TestTheHarnessClassificationAgreesWithTheCode:

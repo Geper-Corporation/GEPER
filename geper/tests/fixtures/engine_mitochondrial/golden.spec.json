@@ -1,0 +1,17 @@
+{
+  "label": "SYNTHETIC golden case; no patient data",
+  "depth": 1000,
+  "sites": [
+    {"pos": 263, "ref": "A", "alt": "G", "alt_reads": 1000, "why": "homoplasmic; gnomAD-mt AF_hom 0.99 -> BA1 -> benign"},
+    {"pos": 3243, "ref": "A", "alt": "G", "alt_reads": 300, "why": "heteroplasmic 30%; in gnomAD-mt, no BA1 -> uncertain"},
+    {"pos": 8993, "ref": "T", "alt": "G", "alt_reads": 50, "why": "low-level 5%; gnomAD-mt npg -> PM2_Supporting only -> uncertain"},
+    {"pos": 15326, "ref": "A", "alt": "G", "alt_reads": 990, "why": "homoplasmic 99%; BA1 -> benign"},
+    {"pos": 12000, "ref": "C", "alt": "T", "alt_reads": 100, "strands": [100, 0], "why": "one-strand call -> call_status uncertain"},
+    {"pos": 5000, "ref": "A", "alt": "C", "alt_reads": 20, "why": "2% is below the 3% minimum heteroplasmy -> not called"},
+    {"pos": 310, "ref": "T", "insertion": "C", "indel_reads": [100, 100], "why": "insertion T>TC at 20% -> indel call"}
+  ],
+  "depth_overrides": [[16000, 16100, 50]],
+  "omit": [[16500, 16569]],
+  "qc": true,
+  "population": true
+}

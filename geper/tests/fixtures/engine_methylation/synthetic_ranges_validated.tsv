@@ -1,0 +1,9 @@
+# SYNTHETIC TEST DATA - not derived from any patient; coordinates are arbitrary, NOT clinical regions
+#assembly=GRCh38
+#range_set_id=SYNTHETIC-RANGES-VALIDATED
+#version=test-1
+region_id	lower	upper	source	n_controls	validated	hypo_classification	hypo_category	hyper_classification	hyper_category
+SYNTH_NORMAL	0.40	0.60	SYNTHETIC: invented for tests, no controls	20	yes	SYNTHETIC hypomethylation class (test only)	positive	SYNTHETIC hypermethylation class (test only)	uncertain
+SYNTH_HYPO	0.40	0.60	SYNTHETIC: invented for tests, no controls	20	yes	SYNTHETIC hypomethylation class (test only)	positive	SYNTHETIC hypermethylation class (test only)	uncertain
+SYNTH_HYPER	0.40	0.60	SYNTHETIC: invented for tests, no controls	20	yes	SYNTHETIC hypomethylation class (test only)	positive	SYNTHETIC hypermethylation class (test only)	uncertain
+SYNTH_LOWCOV	0.40	0.60	SYNTHETIC: invented for tests, no controls	20	yes	SYNTHETIC hypomethylation class (test only)	positive	SYNTHETIC hypermethylation class (test only)	uncertain

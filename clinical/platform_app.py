@@ -27,6 +27,7 @@ import time
 from typing import Callable, Dict, Optional, Tuple
 
 from fastapi import FastAPI
+import psycopg.errors
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -34,6 +35,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from clinical import key_custody as _key_custody
 from clinical import tenancy, trusted_proxies
+from clinical.conflict_handler import unique_violation_response
 from clinical.platform_endpoints import router as platform_router
 
 _LOG = logging.getLogger("clinical.platform.readyz")
@@ -48,7 +50,13 @@ _READYZ_MINIMAL_ENV = "CLINICAL_READYZ_MINIMAL"
 # A misconfiguration of the reverse-proxy trust list or of the TOTP key custody REFUSES TO START this service (as for the tenant app); `/readyz`
 # repeats both checks by name.
 trusted_proxies.require_valid_configuration()
+from clinical import db_transport as _db_transport  # noqa: E402  (QA audit BE-005)
+
+_db_transport.require_valid_configuration(variables=(tenancy.dsn_env_name("platform"),))
 _key_custody.require_valid_configuration()
+from clinical import kms as _kms  # noqa: E402  (QA audit BE-002: an optional key-management provider; malformed refuses to start)
+
+_kms.require_valid_configuration()
 
 app = FastAPI(
     title="GEPER Platform API",
@@ -82,6 +90,12 @@ async def _unexpected_failure(request, exc) -> JSONResponse:  # noqa: ARG001
     """One shape for an unexpected failure, and nothing more: no exception text, type, SQL or constraint name reaches the client (the exception is
     still re-raised by Starlette, so the server log keeps the traceback)."""
     return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
+
+
+@app.exception_handler(psycopg.errors.UniqueViolation)
+async def _unique_conflict(request, exc) -> JSONResponse:  # noqa: ARG001
+    """BE-021: a unique index the database enforces is a conflict (409, one fixed body, constraint name logged for the operator only), never a 500."""
+    return unique_violation_response(exc, no_store=True)
 
 
 @app.exception_handler(RecursionError)
@@ -180,12 +194,15 @@ def readyz() -> JSONResponse:
     proxy_problems = trusted_proxies.configuration_problems()
     if proxy_problems:
         return _not_ready("trusted_proxies_invalid", "; ".join(proxy_problems))
-    custody_problem = _key_custody.configuration_problem()
-    if custody_problem:
-        return _not_ready("totp_key_custody_misconfigured", custody_problem)
+    key_problem = _kms.key_readiness_problem()
+    if key_problem:
+        return _not_ready(*key_problem)
     dsn = tenancy.dsn_for("platform")
     if not dsn:
         return _not_ready("dsn_not_configured", f"{tenancy.dsn_env_name('platform')} is not set.")
+    transport_problem = _db_transport.readiness_problem(variables=(tenancy.dsn_env_name("platform"),))
+    if transport_problem:
+        return _not_ready(*transport_problem)
     outcome = _READINESS_CACHE.get(dsn, _readiness_cache_seconds(), lambda: _probe_database(dsn))
     if outcome is None:
         return JSONResponse(status_code=200, content={"status": "ready", "database": "ok", "schema": "ok"})

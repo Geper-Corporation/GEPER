@@ -1,0 +1,741 @@
+{
+  "analysed_scope": [
+    {
+      "gene_count": 3,
+      "gene_ids": [
+        "GA",
+        "GB",
+        "GE"
+      ],
+      "id": "GRCh38:splice_junctions:expressed_genes",
+      "kind": "genome",
+      "sub_analysis": "splice_junctions",
+      "tissue": "whole blood"
+    },
+    {
+      "id": "V1 (chr1:2050)",
+      "kind": "locus",
+      "sub_analysis": "splice_junctions_focus"
+    },
+    {
+      "id": "V2 (3:30050)",
+      "kind": "locus",
+      "sub_analysis": "splice_junctions_focus"
+    },
+    {
+      "cohort_size": 60,
+      "gene_count": 11,
+      "id": "GRCh38:expression_outliers:assessed_genes",
+      "kind": "genome",
+      "sub_analysis": "expression_outliers",
+      "tissue": "whole blood"
+    },
+    {
+      "caller": "arriba",
+      "calls": 3,
+      "id": "GRCh38:fusions:arriba",
+      "kind": "genome",
+      "sub_analysis": "fusions",
+      "tissue": "whole blood"
+    }
+  ],
+  "analysis_id": "SYNTH-R1:rna",
+  "analysis_type": "rna",
+  "assembly": "GRCh38",
+  "completion": {
+    "attested_by": "STAR Log.final.out 'Finished on' (written when the mapping job completes)",
+    "status": "completed"
+  },
+  "digest_sha256": "5b571e90c721678ec3a39e378db729816c6e978647de0c3d244328b940f4db99",
+  "engine": {
+    "name": "geper-rna",
+    "ruleset_version": "geper-rna-observation/1",
+    "version": "0.1.0"
+  },
+  "findings": [
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "3e989b1667e01d3c8ab323d1fa2cfc3535c6396afbb83284b742a7496613be2d",
+          "file_name": "SJ.out.tab",
+          "hash_algorithm": "sha256",
+          "source": "STAR SJ.out.tab",
+          "status": "version_known",
+          "version": "2.7.11b (synthetic)"
+        }
+      ],
+      "finding_id": "rna:junction:1:1101-2999:+",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "aberrant splice junction observation: exon_skipping",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; no validated RNA interpretation standard implemented"
+      },
+      "locus": {
+        "chrom": "chr1",
+        "end": 2999,
+        "genes": [
+          "GENEA"
+        ],
+        "start": 1101,
+        "strand": "+"
+      },
+      "raw_record": {
+        "acceptor_usage": 0.4,
+        "detail": {
+          "skipping": [
+            {
+              "gene_id": "GA",
+              "skipped_exons": [
+                {
+                  "end": 2100,
+                  "exon_number": 2,
+                  "start": 2000
+                }
+              ],
+              "transcript_id": "TA1"
+            }
+          ]
+        },
+        "donor_usage": 0.285714,
+        "event": "exon_skipping",
+        "gene_ids": [
+          "GA"
+        ],
+        "intron_motif": "GT/AG",
+        "left_usage": 0.285714,
+        "max_overhang": 48,
+        "multi_mapping_reads": 0,
+        "right_usage": 0.4,
+        "sj_out_tab": "chr1\t1101\t2999\t1\t1\t0\t40\t0\t48",
+        "source_line": 2,
+        "star_annotated_flag": 0,
+        "sub_analysis": "splice_junctions",
+        "thresholds": {
+          "junction_min_unique_reads": {
+            "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+            "value": 5
+          },
+          "junction_min_usage": {
+            "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+            "value": 0.1
+          }
+        },
+        "tissue": "whole blood",
+        "unique_reads": 40
+      }
+    },
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "3e989b1667e01d3c8ab323d1fa2cfc3535c6396afbb83284b742a7496613be2d",
+          "file_name": "SJ.out.tab",
+          "hash_algorithm": "sha256",
+          "source": "STAR SJ.out.tab",
+          "status": "version_known",
+          "version": "2.7.11b (synthetic)"
+        }
+      ],
+      "finding_id": "rna:junction:1:10201-10949:-",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "aberrant splice junction observation: cryptic_donor",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; no validated RNA interpretation standard implemented"
+      },
+      "locus": {
+        "chrom": "chr1",
+        "end": 10949,
+        "genes": [
+          "GENEB"
+        ],
+        "start": 10201,
+        "strand": "-"
+      },
+      "raw_record": {
+        "acceptor_usage": 0.285714,
+        "detail": {
+          "annotated_end": "left"
+        },
+        "donor_usage": 1.0,
+        "event": "cryptic_donor",
+        "gene_ids": [
+          "GB"
+        ],
+        "intron_motif": "CT/AC",
+        "left_usage": 0.285714,
+        "max_overhang": 44,
+        "multi_mapping_reads": 0,
+        "right_usage": 1.0,
+        "sj_out_tab": "chr1\t10201\t10949\t2\t2\t0\t20\t0\t44",
+        "source_line": 6,
+        "star_annotated_flag": 0,
+        "sub_analysis": "splice_junctions",
+        "thresholds": {
+          "junction_min_unique_reads": {
+            "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+            "value": 5
+          },
+          "junction_min_usage": {
+            "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+            "value": 0.1
+          }
+        },
+        "tissue": "whole blood",
+        "unique_reads": 20
+      }
+    },
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "3e989b1667e01d3c8ab323d1fa2cfc3535c6396afbb83284b742a7496613be2d",
+          "file_name": "SJ.out.tab",
+          "hash_algorithm": "sha256",
+          "source": "STAR SJ.out.tab",
+          "status": "version_known",
+          "version": "2.7.11b (synthetic)"
+        }
+      ],
+      "finding_id": "rna:focus:V1",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "RNA observation supporting aberrant splicing near variant V1",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; no validated RNA interpretation standard implemented"
+      },
+      "locus": {
+        "chrom": "chr1",
+        "end": 2050,
+        "start": 2050,
+        "variant_id": "V1"
+      },
+      "raw_record": {
+        "genes": [
+          "GENEA"
+        ],
+        "insufficient_local_coverage": false,
+        "local_junction_unique_reads": 163,
+        "note": "Observation only. It does not set, change or weigh any ACMG/AMP criterion.",
+        "sub_analysis": "splice_junctions_focus",
+        "supporting_events": [
+          "rna:junction:1:1101-2999:+"
+        ],
+        "tissue": "whole blood",
+        "variant_id": "V1",
+        "window_bp": {
+          "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+          "value": 250
+        }
+      }
+    },
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "3e989b1667e01d3c8ab323d1fa2cfc3535c6396afbb83284b742a7496613be2d",
+          "file_name": "SJ.out.tab",
+          "hash_algorithm": "sha256",
+          "source": "STAR SJ.out.tab",
+          "status": "version_known",
+          "version": "2.7.11b (synthetic)"
+        }
+      ],
+      "finding_id": "rna:focus:V2",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "RNA observation not supporting aberrant splicing near variant V2",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; no validated RNA interpretation standard implemented"
+      },
+      "locus": {
+        "chrom": "3",
+        "end": 30050,
+        "start": 30050,
+        "variant_id": "V2"
+      },
+      "raw_record": {
+        "genes": [
+          "GENEE"
+        ],
+        "insufficient_local_coverage": false,
+        "local_junction_unique_reads": 30,
+        "note": "Observation only. It does not set, change or weigh any ACMG/AMP criterion.",
+        "sub_analysis": "splice_junctions_focus",
+        "supporting_events": [],
+        "tissue": "whole blood",
+        "variant_id": "V2",
+        "window_bp": {
+          "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+          "value": 250
+        }
+      }
+    },
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "8b7863a6efefe9bae7dfdfbd45c69d0dab69340ebc078aae699b39847ccf08bd",
+          "file_name": "counts.tsv",
+          "hash_algorithm": "sha256",
+          "source": "gene x sample counts matrix (patient + reference cohort)",
+          "status": "hash_only"
+        }
+      ],
+      "finding_id": "rna:expression:GA",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "expression outlier observation: under-expression",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; no validated RNA interpretation standard implemented"
+      },
+      "locus": {
+        "gene": "GA"
+      },
+      "raw_record": {
+        "cohort_median_cpm": 70372.535856,
+        "cohort_median_log2_normalised": 9.608767,
+        "cohort_robust_sd": 0.13721,
+        "cohort_size": 60,
+        "gene": "GA",
+        "log2_fold_change": -4.696347,
+        "method": "median-of-ratios size factors; log2(x+1); robust z (median, 1.4826*MAD) vs cohort",
+        "patient_count": 34.0,
+        "patient_log2_normalised": 4.91242,
+        "sub_analysis": "expression_outliers",
+        "thresholds": {
+          "expression_min_abs_log2fc": {
+            "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+            "value": 1.0
+          },
+          "expression_min_abs_z": {
+            "source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+            "value": 4.0
+          }
+        },
+        "tissue": "whole blood",
+        "z_score": -34.227334
+      }
+    },
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "05db33e2e05946b81e2ab1afdcdbd4e3c5748452c18938d0b60c69024b7a5e1a",
+          "file_name": "fusions.tsv",
+          "hash_algorithm": "sha256",
+          "source": "Arriba fusions.tsv",
+          "status": "version_known",
+          "version": "2.4.0 (synthetic)"
+        }
+      ],
+      "finding_id": "rna:fusion:arriba:GENEX--GENEY:5:100000-7:200000",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "fusion transcript observation",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; germline diagnostic interpretation of fusion transcripts is not implemented"
+      },
+      "locus": {
+        "breakpoint1": "chr5:100000",
+        "breakpoint2": "chr7:200000",
+        "gene1": "GENEX",
+        "gene2": "GENEY"
+      },
+      "raw_record": {
+        "caller": "arriba",
+        "fields": {
+          "breakpoint1": "chr5:100000",
+          "breakpoint2": "chr7:200000",
+          "closest_genomic_breakpoint1": ".",
+          "closest_genomic_breakpoint2": ".",
+          "confidence": "high",
+          "coverage1": "120",
+          "coverage2": "110",
+          "direction1": "downstream",
+          "direction2": "upstream",
+          "discordant_mates": "30",
+          "filters": ".",
+          "fusion_transcript": "ACGT|TGCA",
+          "gene1": "GENEX",
+          "gene2": "GENEY",
+          "gene_id1": "GX1",
+          "gene_id2": "GY1",
+          "peptide_sequence": "MKV|LLE",
+          "reading_frame": "in-frame",
+          "retained_protein_domains": ".",
+          "site1": "CDS/splice-site",
+          "site2": "CDS/splice-site",
+          "split_reads1": "25",
+          "split_reads2": "18",
+          "strand1(gene/fusion)": "+/+",
+          "strand2(gene/fusion)": "+/+",
+          "tags": ".",
+          "transcript_id1": "TX1",
+          "transcript_id2": "TY1",
+          "type": "translocation"
+        },
+        "source_line": 2,
+        "sub_analysis": "fusions",
+        "support": {
+          "confidence": "high",
+          "coverage1": "120",
+          "coverage2": "110",
+          "discordant_mates": 30,
+          "filters": ".",
+          "reading_frame": "in-frame",
+          "site1": "CDS/splice-site",
+          "site2": "CDS/splice-site",
+          "split_reads1": 25,
+          "split_reads2": 18,
+          "type": "translocation"
+        },
+        "thresholds": {
+          "confidence_mapping": "Arriba confidence high -> detected; medium/low -> uncertain"
+        },
+        "tissue": "whole blood"
+      }
+    },
+    {
+      "call_status": "uncertain",
+      "evidence": [
+        {
+          "content_hash": "05db33e2e05946b81e2ab1afdcdbd4e3c5748452c18938d0b60c69024b7a5e1a",
+          "file_name": "fusions.tsv",
+          "hash_algorithm": "sha256",
+          "source": "Arriba fusions.tsv",
+          "status": "version_known",
+          "version": "2.4.0 (synthetic)"
+        }
+      ],
+      "finding_id": "rna:fusion:arriba:GENEP--GENEQ:4:50000-4:90000",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "fusion transcript observation",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; germline diagnostic interpretation of fusion transcripts is not implemented"
+      },
+      "locus": {
+        "breakpoint1": "chr4:50000",
+        "breakpoint2": "chr4:90000",
+        "gene1": "GENEP",
+        "gene2": "GENEQ"
+      },
+      "raw_record": {
+        "caller": "arriba",
+        "fields": {
+          "breakpoint1": "chr4:50000",
+          "breakpoint2": "chr4:90000",
+          "closest_genomic_breakpoint1": ".",
+          "closest_genomic_breakpoint2": ".",
+          "confidence": "medium",
+          "coverage1": "120",
+          "coverage2": "110",
+          "direction1": "downstream",
+          "direction2": "upstream",
+          "discordant_mates": "4",
+          "filters": ".",
+          "fusion_transcript": "ACGT|TGCA",
+          "gene1": "GENEP",
+          "gene2": "GENEQ",
+          "gene_id1": "GX1",
+          "gene_id2": "GY1",
+          "peptide_sequence": "MKV|LLE",
+          "reading_frame": "in-frame",
+          "retained_protein_domains": ".",
+          "site1": "CDS/splice-site",
+          "site2": "CDS/splice-site",
+          "split_reads1": "3",
+          "split_reads2": "2",
+          "strand1(gene/fusion)": "+/+",
+          "strand2(gene/fusion)": "+/+",
+          "tags": ".",
+          "transcript_id1": "TX1",
+          "transcript_id2": "TY1",
+          "type": "translocation"
+        },
+        "source_line": 3,
+        "sub_analysis": "fusions",
+        "support": {
+          "confidence": "medium",
+          "coverage1": "120",
+          "coverage2": "110",
+          "discordant_mates": 4,
+          "filters": ".",
+          "reading_frame": "in-frame",
+          "site1": "CDS/splice-site",
+          "site2": "CDS/splice-site",
+          "split_reads1": 3,
+          "split_reads2": 2,
+          "type": "translocation"
+        },
+        "thresholds": {
+          "confidence_mapping": "Arriba confidence high -> detected; medium/low -> uncertain"
+        },
+        "tissue": "whole blood"
+      }
+    },
+    {
+      "call_status": "uncertain",
+      "evidence": [
+        {
+          "content_hash": "05db33e2e05946b81e2ab1afdcdbd4e3c5748452c18938d0b60c69024b7a5e1a",
+          "file_name": "fusions.tsv",
+          "hash_algorithm": "sha256",
+          "source": "Arriba fusions.tsv",
+          "status": "version_known",
+          "version": "2.4.0 (synthetic)"
+        }
+      ],
+      "finding_id": "rna:fusion:arriba:GENER--GENES:9:7000-12:8000",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "fusion transcript observation",
+        "ruleset": "geper-rna-observation/1",
+        "scheme": "observation; germline diagnostic interpretation of fusion transcripts is not implemented"
+      },
+      "locus": {
+        "breakpoint1": "chr9:7000",
+        "breakpoint2": "chr12:8000",
+        "gene1": "GENER",
+        "gene2": "GENES"
+      },
+      "raw_record": {
+        "caller": "arriba",
+        "fields": {
+          "breakpoint1": "chr9:7000",
+          "breakpoint2": "chr12:8000",
+          "closest_genomic_breakpoint1": ".",
+          "closest_genomic_breakpoint2": ".",
+          "confidence": "low",
+          "coverage1": "120",
+          "coverage2": "110",
+          "direction1": "downstream",
+          "direction2": "upstream",
+          "discordant_mates": "2",
+          "filters": ".",
+          "fusion_transcript": "ACGT|TGCA",
+          "gene1": "GENER",
+          "gene2": "GENES",
+          "gene_id1": "GX1",
+          "gene_id2": "GY1",
+          "peptide_sequence": "MKV|LLE",
+          "reading_frame": "in-frame",
+          "retained_protein_domains": ".",
+          "site1": "CDS/splice-site",
+          "site2": "CDS/splice-site",
+          "split_reads1": "1",
+          "split_reads2": "0",
+          "strand1(gene/fusion)": "+/+",
+          "strand2(gene/fusion)": "+/+",
+          "tags": ".",
+          "transcript_id1": "TX1",
+          "transcript_id2": "TY1",
+          "type": "translocation"
+        },
+        "source_line": 4,
+        "sub_analysis": "fusions",
+        "support": {
+          "confidence": "low",
+          "coverage1": "120",
+          "coverage2": "110",
+          "discordant_mates": 2,
+          "filters": ".",
+          "reading_frame": "in-frame",
+          "site1": "CDS/splice-site",
+          "site2": "CDS/splice-site",
+          "split_reads1": 1,
+          "split_reads2": 0,
+          "type": "translocation"
+        },
+        "thresholds": {
+          "confidence_mapping": "Arriba confidence high -> detected; medium/low -> uncertain"
+        },
+        "tissue": "whole blood"
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "name": "annotation.gtf",
+      "role": "transcript_annotation_gtf",
+      "sha256": "3fd9633abdd339c5dd464d9810d028b92fc84260e82e0a29383b97fd7c48e40a",
+      "size_bytes": 1525
+    },
+    {
+      "name": "Log.final.out",
+      "role": "star_log_final_out",
+      "sha256": "31d1802458931f133f20dd823942966b21b109e59fa9e166eeda33b82aa889e6",
+      "size_bytes": 1378
+    },
+    {
+      "name": "SJ.out.tab",
+      "role": "star_sj_out_tab",
+      "sha256": "3e989b1667e01d3c8ab323d1fa2cfc3535c6396afbb83284b742a7496613be2d",
+      "size_bytes": 338
+    },
+    {
+      "name": "counts.tsv",
+      "role": "expression_counts_matrix",
+      "sha256": "8b7863a6efefe9bae7dfdfbd45c69d0dab69340ebc078aae699b39847ccf08bd",
+      "size_bytes": 3415
+    },
+    {
+      "name": "fusions.tsv",
+      "role": "arriba_fusion_calls",
+      "sha256": "05db33e2e05946b81e2ab1afdcdbd4e3c5748452c18938d0b60c69024b7a5e1a",
+      "size_bytes": 981
+    }
+  ],
+  "limitations": [
+    "Not validated: no analytical or clinical validation study exists for the RNA engine. Engineering tests on synthetic data show the code behaves as written, not that its results are correct for patients.",
+    "Every RNA result is an OBSERVATION (interpretation category 'unclassified'). No validated RNA interpretation standard is implemented; no ClinGen SVI RNA-based PVS1/PS3 ruleset exists in GEPER, and RNA evidence never sets, changes or weighs an ACMG/AMP criterion.",
+    "Tissue-specific expression: a gene not expressed in the sampled tissue cannot be assessed and is listed as unanalysed ('not expressed in this tissue'), never as normal.",
+    "Nonsense-mediated decay can remove aberrant transcripts before sequencing, hiding splice defects and lowering expression; no NMD inhibition status is recorded.",
+    "Intron retention is not assessed (SJ.out.tab carries split reads only). Splicing outliers against a cohort (FRASER-style) are not implemented; junction usage is computed within the patient sample only.",
+    "Expression outliers use a robust z-score against the supplied reference cohort; hidden confounders (batch, sex, age, RNA quality) are not modelled (no OUTRIDER autoencoder). Results depend entirely on the cohort being processed identically from the same tissue.",
+    "Fusion transcripts are mainly an oncology finding; germline diagnostic interpretation of fusions is out of scope.",
+    "Tissue of origin: whole blood. Results apply to this tissue only."
+  ],
+  "not_tested_reason": null,
+  "performed": true,
+  "provenance": [
+    {
+      "content_hash": "3fd9633abdd339c5dd464d9810d028b92fc84260e82e0a29383b97fd7c48e40a",
+      "hash_algorithm": "sha256",
+      "notes": "transcript annotation (GTF exons); header build: GRCh38",
+      "source": "SYNTHETIC test annotation",
+      "status": "version_known",
+      "version": "1"
+    },
+    {
+      "content_hash": "8b7863a6efefe9bae7dfdfbd45c69d0dab69340ebc078aae699b39847ccf08bd",
+      "hash_algorithm": "sha256",
+      "notes": "60 reference samples in counts.tsv; tissue declared for the patient: whole blood",
+      "source": "expression reference cohort",
+      "status": "hash_only"
+    }
+  ],
+  "qc": {
+    "metrics": [
+      {
+        "comparison": ">=",
+        "name": "star_number_of_input_reads",
+        "threshold": 20000000,
+        "threshold_source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+        "value": 30000000.0,
+        "verdict": "pass"
+      },
+      {
+        "comparison": ">=",
+        "name": "star_uniquely_mapped_reads_pct",
+        "threshold": 70.0,
+        "threshold_source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+        "value": 88.5,
+        "verdict": "pass"
+      },
+      {
+        "comparison": "<=",
+        "name": "star_mismatch_rate_per_base_pct",
+        "threshold": 1.0,
+        "threshold_source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+        "value": 0.3,
+        "verdict": "pass"
+      },
+      {
+        "comparison": ">=",
+        "name": "sj_annotated_junction_read_fraction",
+        "threshold": 0.5,
+        "threshold_source": "geper-rna engineering default (placeholder; not derived from a validation study)",
+        "value": 0.838852,
+        "verdict": "pass"
+      },
+      {
+        "comparison": ">=",
+        "name": "expression_reference_cohort_size",
+        "threshold": 50,
+        "threshold_source": "Brechtmann et al. 2018, Am J Hum Genet 103:907-917 (OUTRIDER; doi:10.1016/j.ajhg.2018.10.025): 50-60 samples recalled most known pathogenic expression outliers; larger cohorts recommended for subtle outliers",
+        "value": 60,
+        "verdict": "pass"
+      }
+    ],
+    "verdict": "pass"
+  },
+  "record_counts": {
+    "detected": 21,
+    "invalid": 0,
+    "uncertain": 4,
+    "unsupported": 0
+  },
+  "reference": {
+    "assembly": "GRCh38",
+    "name": "GRCh38",
+    "version": "GRCh38_no_alt_analysis_set (synthetic test)"
+  },
+  "run_id": "SYNTH-R1",
+  "sample_id": "SYNTH-S1",
+  "schema_version": "geper-genomic-result/1",
+  "section_state": "uncertain",
+  "section_state_reasons": [
+    "finding:detected:unclassified",
+    "finding:uncertain:unclassified"
+  ],
+  "unanalysed_scope": [
+    {
+      "gene_count": 1,
+      "gene_ids": [
+        "GC"
+      ],
+      "id": "GRCh38:splice_junctions:genes_not_expressed",
+      "kind": "genome",
+      "reason": "not expressed in this tissue",
+      "sub_analysis": "splice_junctions"
+    },
+    {
+      "gene_count": 1,
+      "gene_ids": [
+        "GD"
+      ],
+      "id": "GRCh38:splice_junctions:single_exon_genes",
+      "kind": "genome",
+      "reason": "single-exon genes: no introns to assess",
+      "sub_analysis": "splice_junctions"
+    },
+    {
+      "id": "V3 (chr2:5050)",
+      "kind": "locus",
+      "reason": "not expressed in this tissue",
+      "sub_analysis": "splice_junctions_focus"
+    },
+    {
+      "id": "chrUn_KI270742v1",
+      "kind": "chromosome",
+      "reason": "contig outside the configured analysed contigs",
+      "rows": 1,
+      "sub_analysis": "splice_junctions"
+    },
+    {
+      "id": "GRCh38:intron_retention",
+      "kind": "genome",
+      "reason": "not assessed: SJ.out.tab carries split reads only; intron retention is not implemented",
+      "sub_analysis": "splice_junctions"
+    },
+    {
+      "gene_count": 1,
+      "gene_ids": [
+        "GC"
+      ],
+      "id": "GRCh38:expression_outliers:genes_not_expressed",
+      "kind": "genome",
+      "reason": "not expressed in this tissue (reference cohort median CPM below threshold)",
+      "sub_analysis": "expression_outliers"
+    }
+  ],
+  "validation_status": {
+    "implementation_state": "partially_implemented",
+    "registry_schema": "geper-analysis-registry/1",
+    "validation_state": "technically_tested"
+  }
+}

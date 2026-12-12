@@ -63,7 +63,9 @@ def test_the_job_containers_and_postgres_services_are_pinned_by_digest_to_the_fi
     compose_pg = re.search(rf"postgres:16@({DIGEST})", compose["services"]["clinical-db"]["image"]).group(1)
     containers = [job["container"] for job in workflow["jobs"].values() if "container" in job]
     services = [svc["image"] for job in workflow["jobs"].values() for svc in job.get("services", {}).values()]
-    assert len(containers) == 2 and len(services) == 2
+    # three postgres services: the geper job, the (sharded) clinical job, and the QA clinical-API job. Every one is still pinned to the digest
+    # below; the count only moves when a job that needs its own database is added.
+    assert len(containers) == 2 and len(services) == 3
     for image in containers:
         assert image == f"python:3.12-slim-bookworm@{dockerfile_digest.group(1)}", image
     for image in services:
@@ -152,6 +154,10 @@ def _pytest_targets(workflow):
                             continue
                         path = (REPO / pathlib.Path(*working.parts) / token).resolve()
                         covered.add(path)
+                # a SHARDED run (scripts/ci_shard.py) names its directory in `--dir`, not as a pytest argument. Completeness of the
+                # shards is enforced separately and strictly: the `clinical-shard-plan` job fails unless the shards partition the collection.
+                if "scripts/ci_shard.py files" in line and "--dir " in line:
+                    covered.add((REPO / line.split("--dir ", 1)[1].split()[0]).resolve())
                 if "node --test" in line:
                     covered.add((REPO / line.split("node --test", 1)[1].strip().split()[0]).resolve().parent)
     return covered

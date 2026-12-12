@@ -1,0 +1,344 @@
+{
+  "analysed_scope": [
+    {
+      "chrom": "chr22",
+      "comparison": "within_range",
+      "cpgs_covered": 10,
+      "end": 1000200,
+      "id": "SYNTH_NORMAL",
+      "kind": "region",
+      "methylation_fraction": "0.500000",
+      "start": 1000000
+    },
+    {
+      "chrom": "chr22",
+      "comparison": "below_range",
+      "cpgs_covered": 10,
+      "end": 2000200,
+      "id": "SYNTH_HYPO",
+      "kind": "region",
+      "methylation_fraction": "0.100000",
+      "start": 2000000
+    },
+    {
+      "chrom": "chr22",
+      "comparison": "above_range",
+      "cpgs_covered": 10,
+      "end": 3000200,
+      "id": "SYNTH_HYPER",
+      "kind": "region",
+      "methylation_fraction": "0.900000",
+      "start": 3000000
+    },
+    {
+      "chrom": "chr22",
+      "comparison": "no_reference_range",
+      "cpgs_covered": 10,
+      "end": 5000200,
+      "id": "SYNTH_NORANGE",
+      "kind": "region",
+      "methylation_fraction": "0.600000",
+      "start": 5000000
+    }
+  ],
+  "analysis_id": "SYNTHETIC-RUN-1:methylation",
+  "analysis_type": "methylation",
+  "assembly": "GRCh38",
+  "completion": {
+    "attested_by": "geper-methylation 0.1.0: call file read to end of file and every region of the region set evaluated",
+    "status": "completed"
+  },
+  "digest_sha256": "cd37e47ce461b9caaa930facf0bed686c23541a4fdeab356b13b04e5324872b5",
+  "engine": {
+    "assay": "bisulfite_seq",
+    "name": "geper-methylation",
+    "ruleset_version": "geper-methylation-region-range/1",
+    "version": "0.1.0"
+  },
+  "findings": [
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "d8f84b294aed80ea7bd06a5f8c435f5dab288fdeac710e19318aef73434e2381",
+          "hash_algorithm": "sha256",
+          "notes": "supplied by the laboratory; file synthetic_ranges_validated.tsv; id SYNTHETIC-RANGES-VALIDATED",
+          "release_date": null,
+          "source": "laboratory reference ranges: synthetic_ranges_validated.tsv",
+          "status": "version_known",
+          "version": "test-1"
+        }
+      ],
+      "finding_id": "methylation:SYNTH_HYPO",
+      "interpretation": {
+        "category": "positive",
+        "classification": "SYNTHETIC hypomethylation class (test only)",
+        "ruleset": "geper-methylation-region-range/1",
+        "scheme": "laboratory_reference_range"
+      },
+      "locus": {
+        "assembly": "GRCh38",
+        "chrom": "chr22",
+        "coordinate_system": "0-based half-open",
+        "end": 2000200,
+        "region_id": "SYNTH_HYPO",
+        "start": 2000000
+      },
+      "raw_record": {
+        "chrom": "chr22",
+        "comparison": "below_range",
+        "cpgs_covered": 10,
+        "cpgs_reported": 10,
+        "end0": 2000200,
+        "expected_cpgs": 10,
+        "fraction_method": "coverage_weighted",
+        "methylation_fraction": "0.100000",
+        "methylation_fraction_exact": "1/10",
+        "range_lower": "0.40",
+        "range_n_controls": 20,
+        "range_source": "SYNTHETIC: invented for tests, no controls",
+        "range_upper": "0.60",
+        "range_validated": true,
+        "reads_methylated": 20,
+        "reads_total": 200,
+        "region_id": "SYNTH_HYPO",
+        "start0": 2000000
+      }
+    },
+    {
+      "call_status": "detected",
+      "evidence": [
+        {
+          "content_hash": "d8f84b294aed80ea7bd06a5f8c435f5dab288fdeac710e19318aef73434e2381",
+          "hash_algorithm": "sha256",
+          "notes": "supplied by the laboratory; file synthetic_ranges_validated.tsv; id SYNTHETIC-RANGES-VALIDATED",
+          "release_date": null,
+          "source": "laboratory reference ranges: synthetic_ranges_validated.tsv",
+          "status": "version_known",
+          "version": "test-1"
+        }
+      ],
+      "finding_id": "methylation:SYNTH_HYPER",
+      "interpretation": {
+        "category": "uncertain",
+        "classification": "SYNTHETIC hypermethylation class (test only)",
+        "ruleset": "geper-methylation-region-range/1",
+        "scheme": "laboratory_reference_range"
+      },
+      "locus": {
+        "assembly": "GRCh38",
+        "chrom": "chr22",
+        "coordinate_system": "0-based half-open",
+        "end": 3000200,
+        "region_id": "SYNTH_HYPER",
+        "start": 3000000
+      },
+      "raw_record": {
+        "chrom": "chr22",
+        "comparison": "above_range",
+        "cpgs_covered": 10,
+        "cpgs_reported": 10,
+        "end0": 3000200,
+        "expected_cpgs": 10,
+        "fraction_method": "coverage_weighted",
+        "methylation_fraction": "0.900000",
+        "methylation_fraction_exact": "9/10",
+        "range_lower": "0.40",
+        "range_n_controls": 20,
+        "range_source": "SYNTHETIC: invented for tests, no controls",
+        "range_upper": "0.60",
+        "range_validated": true,
+        "reads_methylated": 180,
+        "reads_total": 200,
+        "region_id": "SYNTH_HYPER",
+        "start0": 3000000
+      }
+    },
+    {
+      "call_status": "uncertain",
+      "evidence": [],
+      "finding_id": "methylation:SYNTH_NORANGE",
+      "interpretation": {
+        "category": "unclassified",
+        "classification": "methylation observation (no laboratory reference range supplied)",
+        "ruleset": "geper-methylation-region-range/1",
+        "scheme": "laboratory_reference_range"
+      },
+      "locus": {
+        "assembly": "GRCh38",
+        "chrom": "chr22",
+        "coordinate_system": "0-based half-open",
+        "end": 5000200,
+        "region_id": "SYNTH_NORANGE",
+        "start": 5000000
+      },
+      "raw_record": {
+        "chrom": "chr22",
+        "comparison": "no_reference_range",
+        "cpgs_covered": 10,
+        "cpgs_reported": 10,
+        "end0": 5000200,
+        "expected_cpgs": 10,
+        "fraction_method": "coverage_weighted",
+        "methylation_fraction": "0.600000",
+        "methylation_fraction_exact": "3/5",
+        "reads_methylated": 120,
+        "reads_total": 200,
+        "region_id": "SYNTH_NORANGE",
+        "start0": 5000000
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "format": "bismark_cov",
+      "name": "synthetic_sample.bismark.cov",
+      "parse": {
+        "format": "bismark_cov",
+        "invalid_examples": [],
+        "lines_total": 52,
+        "records_invalid": 0,
+        "records_skipped": 0,
+        "records_valid": 52,
+        "skipped_reasons": {}
+      },
+      "role": "methylation_calls",
+      "sha256": "618c4144f4957080274cf4ab336e5bab4c69819b41fbff27eced8ebd9ec58375",
+      "size_bytes": 1604,
+      "strands_merged": false
+    },
+    {
+      "format": "bed",
+      "name": "synthetic_regions_grch38.bed",
+      "role": "region_set",
+      "sha256": "e714fbd1dd093b2b12434c2a5d6e57211e8e963cccd08850a46b3a9d59b67d72",
+      "size_bytes": 361
+    },
+    {
+      "format": "tsv",
+      "name": "synthetic_ranges_validated.tsv",
+      "role": "reference_ranges",
+      "sha256": "d8f84b294aed80ea7bd06a5f8c435f5dab288fdeac710e19318aef73434e2381",
+      "size_bytes": 1017
+    },
+    {
+      "format": "json",
+      "name": "synthetic_qc_config.json",
+      "role": "qc_config",
+      "sha256": "92f1cfe9366785f458e31b7492ec6de1669b61ab4961c403ce685ea4e0678dbf",
+      "size_bytes": 301
+    },
+    {
+      "format": "bismark_report",
+      "name": "synthetic_splitting_report_good.txt",
+      "role": "conversion_report",
+      "sha256": "80a2a056a2819993ed11331179776008d19396249542971cb748f76b326f40ef",
+      "size_bytes": 302
+    }
+  ],
+  "limitations": [
+    "Not validated: no analytical or clinical validation study exists for the methylation engine. Engineering tests on synthetic data show the code behaves as written, not that its results are correct for patients.",
+    "Episignatures are NOT assessed: no open, validated episignature classifier exists (validated classifiers such as EpiSign are proprietary). A normal result at the analysed regions says nothing about genome-wide episignatures.",
+    "Reference ranges and region coordinates are supplied by the laboratory from its own controls; the engine contains none. A result is only as good as the laboratory's range and the number of controls behind it.",
+    "Tissue specificity: methylation measured in the tested tissue (usually blood) may not reflect other tissues.",
+    "Mosaic epimutations may give fractions only slightly outside, or inside, a reference range and can be missed.",
+    "MS-MLPA remains the established clinical comparator for imprinting disorders; results here have not been compared with it.",
+    "Bisulfite and EM-seq do not distinguish 5mC from 5hmC; both read as methylated.",
+    "Copy-number changes and uniparental disomy are not distinguished from epimutations by methylation alone.",
+    "Bismark coverage files carry no strand, so strands of a CpG cannot be merged; the covered-CpG count is per reported position."
+  ],
+  "not_tested_reason": null,
+  "performed": true,
+  "provenance": [
+    {
+      "content_hash": "e714fbd1dd093b2b12434c2a5d6e57211e8e963cccd08850a46b3a9d59b67d72",
+      "hash_algorithm": "sha256",
+      "notes": "supplied by the laboratory; file synthetic_regions_grch38.bed; id SYNTHETIC-TEST-REGIONS",
+      "release_date": null,
+      "source": "laboratory region set: synthetic_regions_grch38.bed",
+      "status": "version_known",
+      "version": "test-1"
+    },
+    {
+      "content_hash": "d8f84b294aed80ea7bd06a5f8c435f5dab288fdeac710e19318aef73434e2381",
+      "hash_algorithm": "sha256",
+      "notes": "supplied by the laboratory; file synthetic_ranges_validated.tsv; id SYNTHETIC-RANGES-VALIDATED",
+      "release_date": null,
+      "source": "laboratory reference ranges: synthetic_ranges_validated.tsv",
+      "status": "version_known",
+      "version": "test-1"
+    },
+    {
+      "content_hash": "92f1cfe9366785f458e31b7492ec6de1669b61ab4961c403ce685ea4e0678dbf",
+      "hash_algorithm": "sha256",
+      "notes": "supplied by the laboratory; file synthetic_qc_config.json; id SYNTHETIC-QC",
+      "release_date": null,
+      "source": "laboratory QC configuration: synthetic_qc_config.json",
+      "status": "version_known",
+      "version": "test-1"
+    }
+  ],
+  "qc": {
+    "metrics": [
+      {
+        "comparison": ">=",
+        "name": "conversion_rate",
+        "note": "1 - CHH methylation (0.4%) from synthetic_splitting_report_good.txt",
+        "threshold": 0.99,
+        "threshold_source": "SYNTHETIC test configuration: not a laboratory-approved threshold",
+        "value": 0.996,
+        "verdict": "pass"
+      },
+      {
+        "comparison": ">=",
+        "name": "mean_target_cpg_depth",
+        "note": "total depth over target CpGs / expected target CpGs (region set)",
+        "threshold": 10,
+        "threshold_source": "SYNTHETIC test configuration: not a laboratory-approved threshold",
+        "value": 16.6,
+        "verdict": "pass"
+      },
+      {
+        "comparison": ">=",
+        "name": "target_cpg_fraction_covered",
+        "note": "CpGs at depth >= 10 / expected target CpGs",
+        "threshold": 0.75,
+        "threshold_source": "SYNTHETIC test configuration: not a laboratory-approved threshold",
+        "value": 0.8,
+        "verdict": "pass"
+      }
+    ],
+    "verdict": "pass"
+  },
+  "record_counts": {
+    "detected": 2,
+    "invalid": 0,
+    "uncertain": 1,
+    "unsupported": 0
+  },
+  "reference": {
+    "assembly": "GRCh38",
+    "name": "GRCh38 (synthetic test declaration)",
+    "version": "GRCh38.p14"
+  },
+  "run_id": "SYNTHETIC-RUN-1",
+  "sample_id": "SYNTHETIC-SAMPLE-1",
+  "schema_version": "geper-genomic-result/1",
+  "section_state": "positive",
+  "section_state_reasons": [
+    "detected_positive_finding"
+  ],
+  "unanalysed_scope": [
+    {
+      "cpgs_covered": 0,
+      "id": "SYNTH_LOWCOV",
+      "kind": "region",
+      "reason": "insufficient_coverage:0_cpgs_at_depth>=10<5"
+    }
+  ],
+  "validation_status": {
+    "implementation_state": "partially_implemented",
+    "registry_schema": "geper-analysis-registry/1",
+    "validation_state": "technically_tested"
+  }
+}

@@ -26,10 +26,52 @@ ROLLBACK_0024 = (
     / "migrations_rollback"
     / "0024_platform_operators_and_onboarding.rollback.sql"
 )
+# MIGRATION 0044 (hospital directory) references `platform_operators`, so it is rolled back before 0024.
+ROLLBACK_0044 = ROLLBACK_0023.with_name("0044_hospital_directory.rollback.sql")
+# MIGRATION 0045 (record provenance) is newer still and is rolled back first.
+ROLLBACK_0045 = ROLLBACK_0023.with_name("0045_record_provenance.rollback.sql")
+
+
+# MIGRATIONS 0029-0031 (guardian consent, request periods, breach ledger) are newer than the cutover, so the snapshot the 0023 rollback restores
+# `clinical_app` from cannot contain them. The DAO paths these pre-cutover modules exercise now reach some of those objects (`record_consent`
+# consults the guardian policy and writes `consents.authorised_by`), and the readiness check reads their catalogue entries. The legacy role is
+# therefore given the same SELECT/INSERT the request roles hold on them -- no more -- so those modules keep running the DAO under a role of
+# the pre-cutover shape. Row-level policies need nothing here: the 0023 rollback's own loop gives `clinical_app` a permissive policy on every
+# org-scoped table that exists when it runs, these included. The final state's privileges are asserted by the data11 cutover tests, not here.
+POST_CUTOVER_GRANTS = """
+DO $$
+DECLARE t TEXT;
+BEGIN
+    FOREACH t IN ARRAY ARRAY[
+        'guardian_consent_policy_versions', 'guardians', 'guardian_authorisations', 'guardian_authorisation_events',
+        'data_principal_request_period_versions', 'breach_incidents', 'breach_evidence', 'breach_reports', 'breach_report_events',
+        'breach_affected_persons', 'breach_notice_deliveries'
+    ]
+    LOOP
+        IF to_regclass('public.' || t) IS NOT NULL THEN
+            EXECUTE format('GRANT SELECT, INSERT ON public.%I TO clinical_app', t);
+        END IF;
+    END LOOP;
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'consents' AND column_name = 'authorised_by') THEN
+        GRANT SELECT (authorised_by), INSERT (authorised_by) ON public.consents TO clinical_app;
+    END IF;
+END
+$$;
+"""
 
 
 def sql() -> str:
-    return ROLLBACK_0024.read_text(encoding="utf-8") + "\n" + ROLLBACK_0023.read_text(encoding="utf-8")
+    return (
+        ROLLBACK_0045.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0044.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0024.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0023.read_text(encoding="utf-8")
+        + "\n"
+        + POST_CUTOVER_GRANTS
+    )
 
 
 def apply(connection) -> None:

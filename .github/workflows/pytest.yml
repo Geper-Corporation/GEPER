@@ -449,35 +449,16 @@ jobs:
         # APIs) out of this run. Measured: without it 5,948 tests are collected (nothing deselected); with it 5,916 (32 deselected).
         # geper/tests/test_ci_command_keeps_optin_tests_out.py pins this.
         #
-        # C3 PROTECTED TESTS: 18 EXPLICIT --deselect OPTIONS, ONE PER TEST ID (founder decision 2026-11-29; docs/review/C3_PROTECTED_TESTS_CI_EXCLUSIONS.md,
-        # B1_RPT10_DECISION_PACKAGE.md section 9, C3_REPLACEMENT_HARNESS.md section 8). The protected harness signs a sites-only VCF; the RPT-10
-        # gate (geper/review/signoff.py, unchanged) refuses it BY DESIGN (SignoffError: sample_identity_missing; the 18th id also fails without
-        # torch). The 18 tests are PRESERVED byte-identical in the repository and run locally; they are excluded from THIS job only, by
-        # id, and every one has a same-named replacement in api/tests/test_c3_grch37_full_engine_platform_identity.py that this job runs.
-        # TRACKING: status OPEN; resolution conditions and owner (founder) are in the document above. Ids are relative to this job's rootdir
-        # (geper/). NO -k, NO --ignore, NO -m expression and no other --deselect may be added to this command; the list is pinned against
-        # geper/tests/c3_ci_deselected_ids.txt and the tracking document by geper/tests/test_c3_ci_exclusion_guard.py.
-        # This exclusion is NOT a claim that the protected behaviour is validated by CI, and it is not clinical validation.
+        # C3 PROTECTED TESTS (QA-BUG-005, founder-approved correction of the protected fixture): the 18 protected C3 tests are NO LONGER
+        # DESELECTED. The corrected driver (geper/tests/c3_grch37_full_engine_driver.py) writes a VCF with FORMAT and exactly one
+        # platform-shaped sample column, so the production `signoff.approve` signs the real-engine run through the UNCHANGED RPT-10
+        # gate (geper/review/signoff.py). A sites-only VCF is still refused: that is characterised by
+        # api/tests/test_c3_grch37_full_engine_platform_identity.py (--sites-only) and tests/test_b1_rpt10_gate_characterisation.py.
+        # NO -k, NO --ignore, NO -m expression and NO --deselect may be added to this command; that is pinned by
+        # geper/tests/test_c3_ci_exclusion_guard.py (which also pins the eight protected C3 files). Tracking closed in
+        # docs/review/C3_PROTECTED_TESTS_CI_EXCLUSIONS.md.
         run: >-
           python -m pytest -c pytest.ini tests/ api/tests/ ../bridge/tests -v -rs
-          --deselect tests/test_c3_grch37_full_engine.py::TestAnUnrecordedRequestStopsTheRealEngine::test_removing_one_recorded_clinvar_search_aborts_the_run_and_names_the_request
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_document_level_facts
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_hgvs_c_is_reported_on_the_ensembl_transcript_not_on_nm_007294
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_lims_json_and_csv
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_pdfs_never_present_the_own_record_as_an_anchor
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_ps1_pm5_status_anchors_and_explicit_own_record_exclusion
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_sign_off_content_hash_and_determinism
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_the_exclusion_reason_is_recorded_in_the_json_document
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_the_own_record_is_not_independent_evidence_in_the_structured_result
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_the_production_geper_report_md_never_presents_the_own_record_as_an_anchor
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_the_reviewed_markdown_never_presents_the_own_record_as_an_anchor
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_the_run_completed_on_recorded_data_only
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngineCoordinateIdentityPath::test_ps1_pm5_outcomes_equal_the_predictions_and_the_default_run
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngineCoordinateIdentityPath::test_the_own_record_is_excluded_on_its_grch37_coordinates
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngineCoordinateIdentityPath::test_the_run_completed_on_recorded_data_only
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch38Control::test_reports_do_not_present_the_own_record_as_an_anchor_in_grch38_either
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch38Control::test_same_ps1_pm5_outcomes_as_grch37_and_as_the_predictions
-          --deselect tests/test_c3_grch37_full_engine.py::TestGrch38Control::test_the_control_completed_and_used_only_the_declared_sources
 
   # Runs in the product's base for the same reason as geper-tests -- see the
   # note above that job.
@@ -582,11 +563,30 @@ jobs:
           KIM_REQUIRE_TOOLS: bwa,minimap2,freebayes,samtools,bcftools,tabix
         run: python -m pytest tests/ -v -rs
 
+      # QA pack (docs/qa): the FASTQ probes (19 tests), run here because they need this job's installed toolchain and `shared`.
+      - name: Run the QA FASTQ probes
+        env:
+          PYTHONPATH: .
+          KIM_REQUIRE_TOOLS: bwa,minimap2,freebayes,samtools,bcftools,tabix
+        run: python -m pytest ../qa/pipeline/test_qa_fastq.py -v -rs
 
+
+  # ── clinical/ is SHARDED (QA: CI-timeout finding) ────────────────────────────────────────────────────────────────────────────
+  # One job ran the whole suite (~7,200 tests, one PostgreSQL) in about 38 minutes on a good run, and a second run of the same commit was
+  # cancelled at this job's 60-minute ceiling. Raising the ceiling only moves the cliff and skipping tests is not acceptable, so the
+  # FILES are split over four parallel jobs. Each shard has its OWN postgres service (a service is per job), so shards cannot collide on
+  # `DROP SCHEMA public CASCADE`, and each runs every test of its files: scripts/ci_shard.py assigns whole files, never selects by name,
+  # marker or -k, and the `clinical-shard-plan` job FAILS unless the shards are an exact partition of the full collection, so a plan that
+  # loses a test cannot go green. The check name `clinical/ pytest (PostgreSQL)` is kept by the aggregate job below, so a branch-protection
+  # rule that requires it keeps working and now also requires every shard.
   clinical-tests:
-    name: clinical/ pytest (PostgreSQL)
+    name: clinical/ pytest (PostgreSQL, shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 60  # OPS-10: ceiling (suite takes about 15 min locally); tighten after a measured run
+    timeout-minutes: 60  # OPS-10: ceiling PER SHARD (a shard is about a quarter of a 38-minute suite); tighten after a measured run
+    strategy:
+      fail-fast: false  # a red shard must not hide the verdict of the other three
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
@@ -641,8 +641,153 @@ jobs:
           # above points at the same file.
           pip install -r requirements-dev.lock
 
-      - name: Run pytest
-        run: python -m pytest tests/ -v -rs
+      - name: Run pytest (this shard's files)
+        run: |
+          # whole files, chosen by scripts/ci_shard.py; paths are made relative to this job's working directory (clinical/)
+          mapfile -t FILES < <(python ../scripts/ci_shard.py files --dir clinical/tests --shards 4 --index ${{ matrix.shard }} | sed 's#^clinical/##')
+          echo "shard ${{ matrix.shard }}/4: ${#FILES[@]} test files"
+          test "${#FILES[@]}" -gt 0
+          python -m pytest "${FILES[@]}" -v -rs
+
+  clinical-shard-plan:
+    name: clinical/ shard plan is a complete partition
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: clinical/requirements-dev.lock
+
+      - name: Install shared package and the clinical dev lock
+        run: |
+          pip install -e .
+          pip install -r clinical/requirements-dev.lock
+
+      # `pytest --collect-only` over the whole directory versus the union of the four shards; no database is needed to collect.
+      - name: Every collected test is in exactly one shard
+        run: python scripts/ci_shard.py check --dir clinical/tests --shards 4 --pytest-dir clinical
+
+  # QA pack (docs/qa), clinical API half: 143 HTTP probes against the real app and a real PostgreSQL (authentication, RBAC, tenant
+  # isolation, hostile input, audit, backup/restore, concurrency, and the end-to-end order workflow). It was written as a "WIP" pack
+  # and ran in no job. Open findings are pinned `xfail(strict=True)` (QA-BUG-002 today), so fixing one turns the build red until the
+  # marker is removed: the pack cannot go stale silently. Its own postgres service keeps it from touching the clinical shards' databases.
+  qa-clinical-api-tests:
+    name: qa/ pytest (clinical API, PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94
+        env:
+          POSTGRES_PASSWORD: postgres_ci_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      CLINICAL_REQUIRE_DB: "1"
+      CLINICAL_TEST_DSN: postgresql://postgres:postgres_ci_password@localhost:5432/postgres
+      CLINICAL_TEST_DB_DISPOSABLE: "1"  # the service above exists only for this job
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: clinical/requirements-dev.lock
+
+      - name: Install shared package and the clinical dev lock
+        run: |
+          pip install -e .
+          pip install -r clinical/requirements-dev.lock
+
+      - name: Run the QA clinical API probes
+        run: python -m pytest qa/clinical_api -v -rs
+
+  # The on-site report store (CLINICAL_ARTIFACT_STORE=s3-compatible) against a REAL MinIO server, not an emulator. The script runs
+  # MinIO as a local process (the pinned release from MinIO's download site with its SHA-256 checked, or built from MinIO's source at
+  # that tag; MinIO no longer publishes public container images) with a self-signed certificate (the store refuses plain http),
+  # creates a bucket with Object Lock and a GEPER user that has only deployment/minio/geper-user-policy.json, then runs the store
+  # contract and the refusal probes (deletes included) as that user. No `services:` container is added, so the job-container and
+  # service pins in test_ops_n07_ci_and_image_pins.py are untouched. The evidence JSON is printed at the end of the log.
+  onsite-store-minio:
+    name: on-site report store contract (real MinIO)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30  # a source build of MinIO, if the download site does not serve the release, takes several minutes
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: clinical/requirements-dev.lock
+
+      - name: Install shared package and the clinical dev lock
+        run: |
+          pip install -e .
+          pip install -r clinical/requirements-dev.lock
+
+      - name: Run the store contract against MinIO
+        env:
+          EVIDENCE_FILE: ${{ runner.temp }}/minio-contract-evidence.json
+        run: |
+          bash scripts/run_minio_contract.sh
+          cat "$EVIDENCE_FILE"
+
+  # QA pack (docs/qa), GEPER half: the interpretation, report and recovery probes (91 tests). It is a JOB OF ITS OWN, not a step of
+  # `geper-tests`: geper/tests/test_c3_ci_exclusion_guard.py pins that job to ONE pytest command (the protected-test deselect list) and
+  # refuses any other pytest step, and that guard is deliberately left untouched. The cost is a second CPU-torch install; the probes need
+  # the real engine's imports. No container, no htslib and no database: these probes use none of them (they ran 91/91 without samtools or
+  # PostgreSQL), and a plain runner keeps this job clear of the container-count pin in test_ops_n07_ci_and_image_pins.py. The same hygiene
+  # switches as `geper-tests` apply: the fake torch stubs are refused and non-loopback network is blocked.
+  qa-pipeline-tests:
+    name: qa/ pytest (GEPER interpretation, report, recovery)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: geper
+    env:
+      GEPER_DEV_INSECURE: "1"
+      GEPER_REQUIRE_REAL_HEAVY_DEPS: "1"
+      GEPER_BLOCK_NETWORK: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: geper/requirements.txt
+
+      - name: Install shared package (subprocess-reachable import resolution)
+        working-directory: .
+        run: pip install -e .
+
+      - name: Install CPU-only torch
+        run: >-
+          pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1
+          --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Install dependencies
+        run: pip install -c requirements.constraints.txt -r requirements.txt
+
+      # `-c pytest.ini` for the same reason as in geper-tests: with ../qa among the arguments the rootdir would otherwise stop at the repository
+      # root and geper/pytest.ini (the opt-in markers) would not be read. No -k, no --deselect, no --ignore: every collected test runs.
+      - name: Run the QA pipeline probes
+        run: >-
+          python -m pytest -c pytest.ini
+          ../qa/pipeline/test_qa_interpretation.py ../qa/pipeline/test_qa_report.py ../qa/pipeline/test_qa_recovery.py
+          -v -rs
 
   shared-tests:
     name: shared/ pytest (process control)
@@ -660,7 +805,8 @@ jobs:
         run: pip install -e .
 
       - name: Install dependencies
-        run: pip install psutil pytest
+        # cryptography: shared/update_package.py verifies Ed25519 update signatures (pinned as in clinical/requirements.txt)
+        run: pip install psutil pytest cryptography==50.0.2
 
       - name: Run pytest
         run: |
@@ -676,6 +822,31 @@ jobs:
             exit 1
           fi
           exit $EXIT_CODE
+
+
+  # The check name that existed before sharding, kept so a branch-protection rule requiring `clinical/ pytest (PostgreSQL)` still gates
+  # the merge: it passes only when every shard AND the plan check passed (skipped or cancelled counts as a failure here).
+  clinical-tests-complete:
+    name: clinical/ pytest (PostgreSQL)
+    if: ${{ always() }}
+    needs: [clinical-tests, clinical-shard-plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard and the shard plan must have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          python3 - <<'PY'
+          import json, os, sys
+          needs = json.loads(os.environ["RESULTS"])
+          bad = {k: v["result"] for k, v in needs.items() if v["result"] != "success"}
+          if bad:
+              print("NOT GREEN:", bad)
+              sys.exit(1)
+          print("all clinical shards and the shard plan succeeded")
+          PY
 
 
   # ── OPS-N07: what CI never did before ─────────────────────────────────────────────────────────────────────────────────────
@@ -702,6 +873,8 @@ jobs:
           docker compose version
           docker compose -f docker-compose.yml config -q
           docker compose -f docker-compose.processing.yml config -q
+          # the no-internet overlay (docs/ONSITE_OFFLINE_INSTALL.md); /tmp stands in for the unpacked data bundle
+          GEPER_OFFLINE_BUNDLE_HOST_DIR=/tmp docker compose -f docker-compose.processing.yml -f docker-compose.processing.offline.yml config -q
           docker compose -f docker-compose.clinical.yml --profile with-db --profile ops --profile test config -q
           # OPS-N01: no processing service may carry a clinical-database DSN by value (it is a mounted file secret).
           if docker compose -f docker-compose.processing.yml config | grep -E '^\s+CLINICAL_(WORKER_)?DSN:'; then

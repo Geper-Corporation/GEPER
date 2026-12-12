@@ -1,0 +1,26 @@
+# .gitleaks.toml -- configuration for the CI "secret scan (gitleaks)" job (.github/workflows/pytest.yml).
+#
+# The default rules stay ON (useDefault). The ONLY thing added here is the allow-list below, and it is deliberately narrow.
+#
+# WHY IT EXISTS. `clinical/schema.sql` ends with the migration stamp table: one line per migration, `(<number>, '<migration name>', '<sha256 of the
+# migration file>')`. The sha256 is a 64-hex CHECKSUM of a SQL file that is itself in the repository: public by construction, not a credential. The
+# generic-api-key rule reads "<name containing 'key'>, <long hex>" as a secret (for example the stamp of a migration named `idempotency_keys`), so the
+# scan went red whenever a migration with "key" in its name was added. A per-line entry in .gitleaksignore cannot hold: the line number moves every
+# time a migration is added, and the finding is reported again in every branch's history. This rule matches the SHAPE instead.
+#
+# HOW NARROW IT IS. A finding is suppressed only when ALL of these hold: the file is exactly clinical/schema.sql, the rule is generic-api-key, and the
+# matched line is exactly a stamp row (an indented tuple of a number, a lower-case snake_case name and a 64-character lower-case hex string, with optional alignment spaces, then `,` or
+# `;`). Any other line in that file, and any other file, is scanned as before. A private-key block or a token-shaped value is never hidden by this.
+#
+# REVIEW: like .gitleaksignore, this file needs a named human reviewer before it is relied on. Reviewed by: ______________________  Date: ____________
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "clinical/schema.sql migration stamp rows: (<number>, '<name>', '<sha256 of the migration file>')"
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = ['''^clinical/schema\.sql$''']
+regexTarget = "line"
+regexes = ['''^\s+\(\d+,\s+'[a-z][a-z0-9_]*',\s+'[0-9a-f]{64}'\)[,;]\s*$''']

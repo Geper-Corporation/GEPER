@@ -304,7 +304,9 @@ class TestCookiePolicyLivesInExactlyOneModule:
                 and call.func.attr == "set_cookie"
             ]
             if direct:
-                assert node.name == "_set_session_cookie", (
+                # The Google / Microsoft sign-in's ten-minute state cookie is not a session and cannot be `strict`.
+                # So are the two of the e-mailed sign-in code (the waiting code, the trusted device).
+                assert node.name in ("_set_session_cookie", "_set_sign_in_state_cookie", "_set_second_step_cookie"), (
                     f"{node.name} sets a cookie directly instead of going through "
                     "_set_session_cookie -- that is how two cookie policies begin"
                 )
@@ -427,6 +429,9 @@ class TestTheRouteCensus:
             ("/exceptions/worklist", ("GET",)),
             ("/exceptions/{exception_id}", ("PATCH",)),
             ("/portal/me", ("GET",)),
+            # INDIA-READINESS / DPDP s.11 (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, G-3). The patient's own data summary: counts,
+            # consent statuses, recipients and declared processors. No identifier in any channel; no report id or content.
+            ("/portal/me/data-summary", ("GET",)),
             ("/portal/me/tests", ("GET",)),
             # w135. The two patient report routes. They carry METADATA AND
             # RELEASE STATE and nothing else, because `reports` has no content
@@ -435,14 +440,33 @@ class TestTheRouteCensus:
             # from the caller, and it is a RESOURCE id, never an identity one.
             ("/portal/me/reports", ("GET",)),
             ("/portal/me/reports/{report_id}", ("GET",)),
+            # INDIA-READINESS / DPDP ss.12-14 (migration 0027): the patient records and reads THEIR OWN data-principal requests. No
+            # identifier in any channel; recording a request changes nothing else.
+            ("/portal/me/requests", ("GET",)),
+            ("/portal/me/requests", ("POST",)),
+            # Migration 0039: the patient asks for ONE of their own orders to be cancelled (a resource id bound to the session's patient); staff decide.
+            ("/portal/me/tests/{order_id}/cancellation-requests", ("POST",)),
+            # Migration 0040 (option B1): the sealed plain-language summary of ONE released report of the patient's own (a resource id; off by default).
+            ("/portal/me/reports/{report_id}/summary", ("GET",)),
             # w136. The patient's own released reports AS A SERIES. It takes NO
             # identifier at all — it is deliberately NOT the held
             # `GET /patients/{patient_id}/variant-trends`, which is a STAFF
             # route on a staff router, and which this census would also catch
             # had anybody mounted it.
             ("/portal/me/trends", ("GET",)),
+            # Patient portal port. Read only, session-bound, no identifier of any kind.
+            ("/portal/me/account", ("GET",)),
+            ("/portal/me/test-details", ("GET",)),
+            ("/portal/me/consents", ("GET",)),
             ("/auth/login", ("POST",)),
             ("/portal/login", ("POST",)),
+            # "Continue with Google / Microsoft", patients only: which are offered, the way out, and the way back.
+            ("/portal/oauth/providers", ("GET",)),
+            # The e-mailed sign-in code: is one waiting, and here it is.
+            ("/portal/login/code", ("GET",)),
+            ("/portal/login/code", ("POST",)),
+            ("/portal/oauth/{provider}/start", ("GET",)),
+            ("/portal/oauth/{provider}/callback", ("GET",)),
             # w132c. The two logout routes. They are NOT on the auth router:
             # logout consumes a session, so each lives in the module that owns
             # its principal's dependency — /auth/logout on a second, unprefixed
@@ -555,6 +579,11 @@ class TestTheRouteCensus:
             # accident. See clinical/workflow_endpoints.py.
             ("/lab/orders/{order_id}/samples", ("POST",)),
             ("/lab/samples/{sample_id}/qc", ("POST",)),
+            # QA-BUG-010. A FAILED QC verdict is final; its correction is a request (Lab technician) and a decision
+            # by a DIFFERENT Approver. See clinical/workflow_endpoints.py.
+            ("/lab/samples/{sample_id}/qc-corrections", ("POST",)),
+            ("/lab/samples/{sample_id}/qc-corrections", ("GET",)),
+            ("/lab/qc-corrections/{request_id}/decision", ("POST",)),
             # w162. THE ORDERING CLINICIAN'S SURFACE, and the THIRD prefix
             # this service serves. Patient registration and consent are the
             # two acts that precede an order, and at 44d624b all three verbs
@@ -594,6 +623,10 @@ class TestTheRouteCensus:
             # data-layer gate and audit. Still no patient route.
             ("/clinic/patients/{patient_id}/genome/map", ("GET",)),
             ("/clinic/patients/{patient_id}/genome/map/{name}", ("GET",)),
+            # Migration 0026: the stored analysis-layer result documents. Two more read-only staff GETs on the same
+            # module, same dependency, role gate first (GENOME_READ_ROLES), audited as genome_read. No patient route.
+            ("/clinic/patients/{patient_id}/genome/results", ("GET",)),
+            ("/clinic/patients/{patient_id}/genome/results/{analysis_type}", ("GET",)),
             # Stage 2 (test catalogue and order stage). The card the w157 and
             # w162 notes above describe -- "who may define a test panel" -- was
             # ruled: the Administrator manages a per-organisation catalogue
@@ -613,8 +646,15 @@ class TestTheRouteCensus:
             ("/clinic/consents/{consent_id}", ("GET",)),
             ("/clinic/orders", ("GET",)),
             ("/clinic/orders/{order_id}", ("GET",)),
+            ("/clinic/orders/{order_id}/reports", ("GET",)),  # the reports reached from one order (read-only)
             ("/lab/samples", ("GET",)),
             ("/lab/samples/{sample_id}", ("GET",)),
+            ("/lab/samples/{sample_id}/analysis-requests", ("POST",)),  # staff UI route 4: ask for a sample to be analysed (migration 0044)
+            ("/lab/samples/{sample_id}/analysis-requests", ("GET",)),  # staff UI route 4: a sample's analysis requests (read-only)
+            ("/lab/analysis-requests/{request_id}", ("GET",)),  # staff UI route 4: one analysis request (read-only)
+            # QA-BUG-002. The clinician's two decisions after a possible-duplicate 409 (register anyway / use the existing patient).
+            ("/clinic/patients/duplicate-registration", ("POST",)),
+            ("/clinic/patients/duplicate-resolution", ("POST",)),
             ("/clinic/orders", ("POST",)),
             ("/clinic/orders/{order_id}/placement", ("POST",)),
             ("/clinic/orders/{order_id}/cancellation", ("POST",)),
@@ -623,19 +663,56 @@ class TestTheRouteCensus:
             # Interpreter records a claim (concurrence or disagreement) and
             # submits; the Approver approves and releases. The gates are the
             # domain methods'; see clinical/review_endpoints.py.
+            ("/review/reports", ("GET",)),  # the staff report list (read-only)
             ("/review/reports/{report_id}/concurrence", ("POST",)),
             ("/review/reports/{report_id}/disagreement", ("POST",)),
             ("/review/reports/{report_id}/submission", ("POST",)),
             ("/review/reports/{report_id}/approval", ("POST",)),
             ("/review/reports/{report_id}/release", ("POST",)),
+            # INDIA-READINESS / unified report integration (doc 07, U-1..U-4): what a renderer must ask first. Status only, no content.
+            ("/review/reports/{report_id}/render-gate", ("GET",)),
             # Overnight sprint, founder decisions RPT-06 / RPT-21 / RPT-11 / RPT-01: the Approver's return, the
             # acknowledgement and resolution of an open disagreement, the tracked retraction-notification worklist and the
             # record of the artefacts presented at sign-off. Each is one domain call behind the staff session.
             ("/review/reports/{report_id}/return", ("POST",)),
+            ("/review/reports/{report_id}/document", ("GET",)),  # the stored document and claims a sign-off reads (staff UI route 3)
             ("/review/reports/{report_id}/disagreements", ("GET",)),
             ("/review/reports/{report_id}/review-history", ("GET",)),
             ("/review/claims/{claim_id}/acknowledgement", ("POST",)),
             ("/review/claims/{claim_id}/resolution", ("POST",)),
+            # INDIA-READINESS / DPDP (migration 0027): staff record, list and close data-principal requests (Legal and Privacy closes).
+            ("/review/data-principal-requests", ("GET",)),
+            ("/review/data-principal-requests", ("POST",)),
+            ("/review/data-principal-requests/inbox", ("GET",)),  # the staff inbox of waiting requests (read-only; docs/india_readiness/53)
+            ("/review/data-principal-requests/{request_id}/events", ("POST",)),
+            # INDIA COMPLIANCE ENGINEERING (migrations 0029-0031): guardian consent, per-kind request periods and the published timelines, the breach ledger.
+            ("/clinic/guardian-authorisations/{authorisation_id}/verification", ("POST",)),
+            ("/clinic/guardian-authorisations/{authorisation_id}/withdrawal", ("POST",)),
+            ("/clinic/guardian-consent-policy", ("GET",)),
+            ("/clinic/guardian-consent-policy", ("PUT",)),
+            ("/clinic/guardian-reconsent-due", ("GET",)),
+            ("/clinic/patients/{patient_id}/guardian-authorisations", ("GET",)),
+            ("/clinic/patients/{patient_id}/guardian-authorisations", ("POST",)),
+            ("/clinic/patients/{patient_id}/guardians", ("POST",)),
+            ("/portal/me/request-timelines", ("GET",)),
+            ("/review/breach-incidents", ("GET",)),
+            ("/review/breach-incidents", ("POST",)),
+            ("/review/breach-incidents/due-soon", ("GET",)),
+            ("/review/breach-incidents/{incident_id}", ("GET",)),
+            ("/review/breach-incidents/{incident_id}/evidence-bundle", ("GET",)),
+            ("/review/breach-incidents/{incident_id}/affected", ("POST",)),
+            ("/review/breach-incidents/{incident_id}/evidence", ("POST",)),
+            ("/review/breach-incidents/{incident_id}/notice-deliveries", ("POST",)),
+            ("/review/breach-incidents/{incident_id}/notice-worklist", ("GET",)),
+            ("/review/breach-incidents/{incident_id}/reports", ("POST",)),
+            ("/review/breach-reports/{report_id}/acknowledgement", ("POST",)),
+            ("/review/breach-reports/{report_id}/decision", ("POST",)),
+            ("/review/breach-reports/{report_id}/submission", ("POST",)),
+            ("/review/data-principal-request-periods", ("GET",)),
+            ("/review/data-principal-request-periods", ("PUT",)),
+            # Migration 0040 (option B1): preview/read, and seal, the plain-language patient summary of a report (Approver who signed seals; no text is supplied).
+            ("/review/reports/{report_id}/patient-summary", ("GET",)),
+            ("/review/reports/{report_id}/patient-summary", ("POST",)),
             ("/review/reports/{report_id}/presented-artifacts", ("POST",)),
             ("/review/reports/{report_id}/presented-artifacts/verification", ("POST",)),
             ("/review/retraction-notifications", ("GET",)),
@@ -666,6 +743,7 @@ class TestTheRouteCensus:
             # Interrupted-sign-off recovery, stage 1: the read-only state of a report's sign-off.
             ("/review/reports/{report_id}/signoff-state", ("GET",)),
             ("/auth/me", ("GET",)),
+            ("/auth/me/roles", ("GET",)),  # the caller's own roles and capabilities (read-only; the gates stay the authority)
             ("/auth/me/signing-identity", ("GET",)),
             # w164. THE SECOND FACTOR. `enrol_totp` has been
             # Administrator-gated, audited and tenant-bound since Phase 1 and
@@ -691,6 +769,11 @@ class TestTheRouteCensus:
             # lockout. Every one is behind a session dependency; none takes an organisation.
             ("/auth/password", ("POST",)),
             ("/portal/password", ("POST",)),
+            # the patient's own mobile number for text-message sign-in codes (clinical/credential_endpoints.py): status, ask-for-a-code, forget
+            ("/portal/phone", ("DELETE",)),
+            ("/portal/phone", ("GET",)),
+            ("/portal/phone", ("POST",)),
+            ("/portal/phone/confirm", ("POST",)),
             ("/admin/users", ("POST",)),
             ("/admin/users/{user_id}/password", ("POST",)),
             ("/admin/users/{user_id}/unlock", ("POST",)),
@@ -769,7 +852,15 @@ class TestTheRouteCensus:
         # RPT-13 (+1): the audit-only read of a retracted report's original artefact.
         # 107 with HOSPITAL ONBOARDING (migration 0024, WP4): four token routes and nine Administrator routes (EXPECTED above names each).
         # 109 with ONB-53 (option C): `GET` and `PUT /admin/organisation/retention-policy`.
-        assert len(census) == 109, census
+        # 118: 111 with MIGRATION 0026 (the two analysis-layer result GETs) plus 7 for INDIA-READINESS (data-summary, the DPDP data-principal requests, MIGRATION 0027: two portal routes and three review routes, and the report render gate).
+        # 142: 140 + 2 read-only routes from BE-011 (`GET /review/breach-incidents/due-soon`, `GET .../{incident_id}/evidence-bundle`).
+        # 140: 118 + 22 for INDIA COMPLIANCE ENGINEERING (guardian consent +8, request periods +2, published timelines +1, breach ledger +11).
+        # 163: 151 + 3 portal reads (`/portal/me/account`, `test-details`, `consents`) + 9 sign-in routes (code step 2, Google/Microsoft 3, phone 4).
+        # 151: 148 + 3 for migration 0040 (the sealed patient summary: one portal GET, and a staff GET and POST).
+        # 152: 151 + 1 for the read-only staff inbox of waiting Data Principal requests (`GET /review/data-principal-requests/inbox`).
+        # 168: 164 + 3 read-only routes for the staff screens (`GET /auth/me/roles`, `GET /review/reports`, `GET /clinic/orders/{order_id}/reports`) + the report document a sign-off reads (`GET /review/reports/{report_id}/document`, staff UI route 3).
+        # 171: 168 + 3 for staff UI route 4 (migration 0046: `POST`/`GET /lab/samples/{sample_id}/analysis-requests`, `GET /lab/analysis-requests/{request_id}`).
+        assert len(census) == 171, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 
@@ -1139,4 +1230,4 @@ class TestTheLoginModuleStillMintsAndDoesNotConsume:
     def test_the_twin_the_scan_sees_the_login_routes_that_are_there(self):
         decorators = self._decorators()
         assert sum("/auth/login" in d for d in decorators) == 1, decorators
-        assert sum("/portal/login" in d for d in decorators) == 1, decorators
+        assert sum("'/portal/login'" in d for d in decorators) == 1, decorators  # not the code step under it

@@ -19,7 +19,7 @@ Thresholds are only used when explicitly configured (`GEPER_QC_MEAN_COVERAGE_DEP
 | QC-10 | Failed QC cannot proceed to a report | `qc_failed` outranks everything; `qc_failed` / `analysis_incomplete` documents are written as audit trail but are not recordable (`run_complete=false`) | **PASS** (`test_qc_fail_never_negative`; existing orchestrator tests) |
 | QC-11 | Failed-QC sample at the HTTP layer | QC verdict `passed`/`failed` only (`pending`/`maybe` → 4xx); only Lab technician may record | **PASS** |
 
-| QC-12 | Re-record a failed QC verdict as passed (HTTP, same technician) | refused or second-person approval | **FAIL — QA-BUG-010** (204, sample becomes `passed`) |
+| QC-12 | Re-record a failed QC verdict as passed (HTTP, same technician) | refused or second-person approval | **PASS after fix — QA-BUG-010** (409; only a reasoned two-person correction can change it) |
 
 ## Observation
 QC-09 is the most important operational point: with Kim as the producer, the "no variants in validated scope" outcome is unreachable by design. That is safe but must be a conscious product decision.

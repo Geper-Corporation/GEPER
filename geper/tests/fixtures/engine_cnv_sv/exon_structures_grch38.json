@@ -1,0 +1,54 @@
+{
+ "assembly": "GRCh38",
+ "_comment": "SYNTHETIC TEST DATA: invented genes, scores and regions for engine tests. Not real genomic data; no patient data.",
+ "genes": {
+  "HIGENE1": {
+   "chrom": "1",
+   "strand": "+",
+   "transcript": "SYNTX1",
+   "exons": [
+    [
+     1000000,
+     1000200
+    ],
+    [
+     1020000,
+     1020300
+    ],
+    [
+     1050000,
+     1050300
+    ],
+    [
+     1090000,
+     1100000
+    ]
+   ],
+   "cds_start": 1000100,
+   "cds_end": 1092000,
+   "last_exon_pathogenic_variants": null
+  },
+  "HIGENE2": {
+   "chrom": "1",
+   "strand": "-",
+   "transcript": "SYNTX2",
+   "exons": [
+    [
+     2000000,
+     2005000
+    ],
+    [
+     2020000,
+     2020200
+    ],
+    [
+     2049000,
+     2050000
+    ]
+   ],
+   "cds_start": 2003000,
+   "cds_end": 2049500,
+   "last_exon_pathogenic_variants": true
+  }
+ }
+}

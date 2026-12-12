@@ -14,7 +14,7 @@ Audit table columns: `log_id, org_id, user_id, timestamp, action, outcome, actor
 | AUD-05 | Organisation and user identifiers on every row | `org_id`, `user_id`, `actor_role` present and correct | **PASS** |
 | AUD-06 | Business actions audited (`patient_created`, `user_created`, `organisation_created`) | yes | **PASS** |
 | AUD-07 | **Genetic / patient content not exposed in logs**: unique patient name, DOB, wrong password, TOTP secret absent from every server logger at DEBUG; passwords and secrets absent from audit rows | absent | **PASS** |
-| AUD-08 | Audit rows immutable | app roles: yes; owner: no | **PASS / FINDING** QA-FINDING-003 |
+| AUD-08 | Audit rows immutable | app roles: yes; owner: trigger (0028) refuses; superuser can disable it, detected by external anchors | **PARTIALLY FIXED** QA-FINDING-003 |
 | AUD-09 | Query-string logging of identifiers by the access log | guard exists (`parameter_logging_guard`, ONB-41) | **PASS** via existing suite; not re-tested against a real Uvicorn access log |
 
 ## Observations

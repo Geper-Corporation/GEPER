@@ -1,0 +1,34 @@
+{
+  "section_state": "negative",
+  "section_state_reasons": [
+    "no_reportable_findings_in_analysed_scope"
+  ],
+  "qc": {
+    "verdict": "pass",
+    "metrics": [
+      {
+        "name": "mean_chrM_depth",
+        "value": 1000.0,
+        "threshold": 500,
+        "verdict": "pass"
+      },
+      {
+        "name": "fraction_chrM_at_min_depth",
+        "value": 1.0,
+        "threshold": 0.95,
+        "verdict": "pass"
+      }
+    ]
+  },
+  "analysed_scope": [
+    "chrM:1-16569"
+  ],
+  "unanalysed_scope": [],
+  "record_counts": {
+    "detected": 0,
+    "uncertain": 0,
+    "unsupported": 0,
+    "invalid": 0
+  },
+  "findings": []
+}

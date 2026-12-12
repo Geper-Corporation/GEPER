@@ -114,7 +114,17 @@ class TestStructure:
         # directory, activity), and the four token routes of `auth_endpoints.py` (`/auth/activate/*`, `/auth/password-reset/complete`), which sit on the
         # route-class router `_token_router` that is merged into `router` (so `_token_router` joins the decorator names counted here). `PATCH /admin/organisation` is registered with `add_api_route` (a route class of its own), so the decorator census sees 95 and not 96: 94 decorated handlers + that one, which the route census above (`test_w132_structural_guards`) counts.
         # The route CLASS they use (`clinical/route_classes.py`) is a coroutine wrapper and therefore lives OUTSIDE every endpoint module.
-        assert count == 95, f"the census of route handlers changed: {count} (was 95)"
+        # 104: 97 with MIGRATION 0026 (two analysis-layer result GETs on `genome_endpoints.py`) plus 7 for INDIA-READINESS (data-summary): the DPDP data-principal requests (MIGRATION 0027: +2 on `portal_endpoints.py`, +3 on `review_endpoints.py`) and the report render gate (+1 on `review_endpoints.py`).
+        # 126: 104 + 22 for INDIA COMPLIANCE ENGINEERING: guardian consent (+8 on `clinic_endpoints.py`), request timelines (+1 on `portal_endpoints.py`),
+        # request periods (+2 on `review_endpoints.py`) and the breach ledger (+11 on `review_endpoints.py`).
+        # 133: 128 (master: 126 + 2 BE-011 read handlers) + 5 for QA-BUG-010 (+3 on `workflow_endpoints.py`) and QA-BUG-002 (+2 on `clinic_endpoints.py`).
+        # 134: 133 + 1 for migration 0039 (`request_my_order_cancellation` on `portal_endpoints.py`).
+        # 139: 137 + 2 for the patient portal port (the handlers added there are plain functions; the two counted here are the ones this census sees).
+        # 137: 134 + 3 for migration 0040 (`get_my_report_summary`, `get_patient_summary`, `seal_patient_summary`).
+        # 138: 137 + 1 for `data_principal_request_inbox` (the read-only staff inbox of waiting requests).
+        # 144: 140 + 3 read-only staff-screen handlers (`staff_my_roles`, `list_reports`, `list_order_reports`) + `read_report_document` (staff UI route 3).
+        # 147: 144 + 3 for staff UI route 4 (`create_analysis_request`, `read_analysis_request`, `list_sample_analysis_requests`).
+        assert count == 147, f"the census of route handlers changed: {count} (was 147)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

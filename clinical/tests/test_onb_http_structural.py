@@ -216,7 +216,7 @@ class TestTheRequestShape:
             "org_id" in StaffLoginRequest.model_fields
             and StaffLoginRequest.model_fields["org_id"].is_required() is False
         )
-        assert PatientLoginRequest.model_fields["org_id"].is_required() is True
+        assert PatientLoginRequest.model_fields["org_id"].is_required() is False  # patients sign in with e-mail and password
         document = __import__("clinical.app", fromlist=["app"]).app.openapi()
         offenders = []
         for path, operations in document["paths"].items():
@@ -510,7 +510,7 @@ class TestNoRawDatabaseMessage:
         admin = logged_in(env, make_client, hospital.admin_email, hospital.admin_secret)
 
         def boom(self, *args, **kwargs):
-            raise psycopg.errors.UniqueViolation(
+            raise psycopg.errors.InternalError(  # BE-021: a unique violation is now a 409 (the twin test below); this one keeps the 500 for every OTHER unmapped database error
                 'duplicate key value violates unique constraint "staff_invitations_secret_idx" DETAIL: Key (email)=(leak@x.test)'
             )
 
@@ -530,3 +530,33 @@ class TestNoRawDatabaseMessage:
             pair(admin.patch("/admin/organisation", json={"city": "x"})),
         }
         assert answers == {(500, b'{"detail":"Internal Server Error"}')}, answers
+
+    def test_a_unique_violation_that_nothing_maps_is_the_one_fixed_conflict_body(self, env, make_client, monkeypatch):
+        import psycopg
+
+        from clinical.data_access import DataAccess
+
+        hospital = Hospital(env)
+        admin = logged_in(env, make_client, hospital.admin_email, hospital.admin_secret)
+
+        def boom(self, *args, **kwargs):
+            raise psycopg.errors.UniqueViolation(
+                'duplicate key value violates unique constraint "staff_invitations_secret_idx" DETAIL: Key (email)=(leak@x.test)'
+            )
+
+        for name in (
+            "invite_staff",
+            "list_invitations",
+            "list_staff_directory",
+            "read_administration_activity",
+            "update_organisation_profile",
+        ):
+            monkeypatch.setattr(DataAccess, name, boom)
+        answers = {
+            pair(admin.post("/admin/invitations", json={"email": "a@b.test", "roles": ["Orderer"]})),
+            pair(admin.get("/admin/invitations")),
+            pair(admin.get("/admin/staff")),
+            pair(admin.get("/admin/activity")),
+            pair(admin.patch("/admin/organisation", json={"city": "x"})),
+        }
+        assert answers == {(409, b'{"detail":"conflict"}')}, answers  # BE-021: one fixed body, nothing of the constraint, the column or the value

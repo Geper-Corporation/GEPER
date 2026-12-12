@@ -609,11 +609,27 @@ class TestTheTwoRoutesNeverConsultEachOthersStore:
 
     def test_the_patient_handler_cannot_reach_login(self):
         calls = self._attribute_calls(self._handlers()["/portal/login"])
-        assert "patient_login" in calls, calls
-        assert "login" not in calls, (
+        # Patient portal rebuild: the handler calls `patient_login_resolving` (email-only sign-in; it ends in `patient_login`).
+        assert "patient_login_resolving" in calls, calls
+        assert {"login", "login_resolving"}.isdisjoint(calls), (
             "the patient login handler consults users -- the cross-principal existence oracle, "
             "arriving through the back door"
         )
+
+    def test_the_patient_resolver_reads_no_staff_credential(self):
+        """The handler delegates one level down, so the same prohibition is asserted there."""
+        import ast
+        import pathlib as _pathlib
+
+        tree = ast.parse((_pathlib.Path(__file__).resolve().parent.parent / "data_access.py").read_text(encoding="utf-8"))
+        found = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "patient_login_resolving"]
+        assert len(found) == 1, found
+        calls = self._attribute_calls(found[0])
+        assert "patient_login" in calls, calls
+        assert {"login", "login_resolving", "_create_system_session"}.isdisjoint(calls), calls
+        sql = " ".join(n.value for n in ast.walk(found[0]) if isinstance(n, ast.Constant) and isinstance(n.value, str))
+        assert "FROM patient_logins" in sql, sql
+        assert "FROM users" not in sql and "JOIN users" not in sql, sql
 
     def test_neither_handler_mints_a_session_without_authenticating(self):
         """
@@ -648,7 +664,7 @@ class TestTheTwoRoutesNeverConsultEachOthersStore:
         # matcher that always returns an empty set cannot pass this.
         # (WP4, migration 0024: the staff route calls `login_resolving`, which delegates to `login` when an organisation is named; both routes still
         # authenticate before they mint, and the new token routes mint only through `complete_invitation_activation`, which verifies the first code.)
-        assert {"login_resolving", "patient_login"} <= called, called
+        assert {"login_resolving", "patient_login_resolving"} <= called, called
 
 
 class TestTheCookiesAreKeptApart:

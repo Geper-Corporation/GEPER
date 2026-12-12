@@ -136,7 +136,6 @@ PARTS: dict[str, tuple[str, ...]] = {
     ),
     "J B1 replacement harness, CI id exclusion and the eight protected C3 files (byte-identical to the baseline)": (
         "geper/tests/c3_platform_identity_driver.py",
-        "geper/tests/c3_ci_deselected_ids.txt",
         "geper/tests/test_c3_ci_exclusion_guard.py",
         "geper/tests/test_b1_rpt10_*.py",
         "geper/api/tests/test_c3_grch37_full_engine_platform_identity.py",

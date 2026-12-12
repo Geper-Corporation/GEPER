@@ -343,7 +343,7 @@ class TestTheApprovedRowIsUntouched:
         assert dao.verify_report_integrity(approver_a, approved_a) is True
 
     def test_the_approver_is_still_retrievable_after_retraction(self, dao, approver_a, approved_a):
-        """ISO 15189 7.4.1.5 c) after retraction as well as before -- the point
+        """NABL 112A 6(j)(i) (ISO 15189:2022 Cl. 7.4.1) after retraction as well as before -- the point
         of not rewriting the row."""
         dao.retract_report(approver_a, approved_a, reason=REASON)
         identity = dao.signing_identity_for_report(approver_a, approved_a)

@@ -266,3 +266,28 @@ def test_a_requeue_after_a_completed_run_and_a_later_withdrawal_is_refused_at_pr
     assert engine.runs == 1
     # The record from the first attempt is still there, unchanged.
     assert _count(clinical_conn, "interpretations", org["org_id"]) == 1
+
+
+def test_under_reading_ra_a_withdrawal_while_the_engine_runs_cancels_the_submission_and_records_nothing(
+    worker, store, dao, clinical_conn, org, vcf_path, monkeypatch
+):
+    """
+    INDIA-READINESS (DPDP s.6(6); docs/india_readiness/06_DPDP_GAP_CLOSURE.md gap G-1). The same race as the first test,
+    under CLINICAL_WITHDRAWAL_RECORDING_POLICY=refuse (reading R-a, built but not the default): the record step refuses,
+    and the worker stops the submission exactly as its cancellation watch would -- terminal `cancelled`, the order's
+    `consent_withdrawn` exception written, no clinical rows.
+    """
+    monkeypatch.setenv("CLINICAL_WITHDRAWAL_RECORDING_POLICY", "refuse")
+    sub = _submit(store, org, vcf_path, "key-race-ra")
+    engine = _Engine(on_run=lambda: dao.withdraw_consent(org["staff"], org["consent_id"]))
+
+    with patch("api.submission_worker.spawn_tracked", engine):
+        assert worker.process_queued_submission(sub) is True
+
+    updated = store.get_submission(sub.id)
+    assert updated.status == "cancelled", updated.error_message
+    assert "nothing was recorded" in (updated.error_message or "")
+    assert engine.runs == 1
+    assert _count(clinical_conn, "interpretations", org["org_id"]) == 0
+    assert _count(clinical_conn, "reports", org["org_id"]) == 0
+    assert _exception_codes(clinical_conn, org["order_id"]) == ["consent_withdrawn"]

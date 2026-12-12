@@ -259,11 +259,11 @@ class TestOrchestratorSourceOrdering(unittest.TestCase):
         )
 
     def test_run_complete_is_never_set_true_inside_the_variant_loop(self):
-        # The in-loop write happens inside a `for i, variant in
-        # enumerate(variants, ...)` block; `run_complete = True` must
+        # The in-loop write happens inside the per-variant loop (QA-OBS-007: `for variant in chunk:` over the streamed chunks, which
+        # replaced `for i, variant in enumerate(variants, ...)`); `run_complete = True` must
         # appear only after that loop's own body, i.e. after the
         # post-loop enrichment call, not interleaved with it.
-        loop_start = self._first_index(r"for i, variant in enumerate\(variants")
+        loop_start = self._first_index(r"for variant in chunk:\s+i \+= 1")
         enrichment = self._first_index(r"rollup_run_status\(")
         self.assertLess(loop_start, enrichment)
 

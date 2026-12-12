@@ -41,6 +41,8 @@ import pytest
 from clinical.tests.second_approver import second_approver
 
 from clinical.data_access import (
+    ConfigurationError,
+    ConsentNoLongerValidError,
     ConsentOrOrderBlocksReportError,
     BcryptHasher,
     DataAccess,
@@ -553,6 +555,70 @@ class TestTheSubmissionToResultWindowAtTheDataLayer:
         assert "consent_withdrawn" in actions and "pipeline_result_recorded" in actions
         assert actions.index("consent_withdrawn") < actions.index("pipeline_result_recorded")
         assert not [a for _, a, o in rows if o != "success" and a == "pipeline_result_recorded"]
+
+
+class TestTheWindowUnderReadingRaRefuse:
+    """
+    INDIA-READINESS (DPDP Act 2023 s.6(6); docs/india_readiness/06_DPDP_GAP_CLOSURE.md gap G-1). The class above pins the
+    DEFAULT, founder decision 14 / reading R-b: a late withdrawal is recorded as a blocked draft. Reading R-a ("never record")
+    is BUILT behind CLINICAL_WITHDRAWAL_RECORDING_POLICY=refuse so that the Legal/Privacy ruling it awaits is a configuration
+    change. These tests pin R-a's behaviour; they do NOT switch it on for any deployment.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _reading_ra(self, monkeypatch):
+        monkeypatch.setenv("CLINICAL_WITHDRAWAL_RECORDING_POLICY", "refuse")
+
+    def test_a_withdrawal_after_validation_is_refused_and_nothing_is_written(self, dao, conn, world, vcf):
+        org = world["a"]
+        order_id, consent_id, sample_id = _to_qc_passed(dao, org)
+        _withdraw(dao, org, consent_id)
+        with pytest.raises(ConsentNoLongerValidError) as refused:
+            _record_result(dao, org, sample_id, vcf)
+        assert refused.value.reason == "consent_withdrawn"
+        for table in ("sequencing_runs", "vcfs", "interpretations", "reports"):
+            assert _scalar(conn, f"SELECT count(*) FROM {table} WHERE org_id = %s", (org["org_id"],)) == 0, table  # noqa: S608
+        assert _rule2(dao, org) == "consent_withdrawn"
+        assert _rule3(conn, org, order_id) is False
+
+    def test_the_refusal_is_audited_after_the_withdrawal(self, dao, conn, world, vcf):
+        org = world["a"]
+        _, consent_id, sample_id = _to_qc_passed(dao, org)
+        _withdraw(dao, org, consent_id)
+        with pytest.raises(ConsentNoLongerValidError):
+            _record_result(dao, org, sample_id, vcf)
+        rows = _audit(conn, org)
+        assert "pipeline_result_recorded" not in [a for _, a, o in rows if o == "success"]
+        withdrawn = next(log_id for log_id, a, o in rows if a == "consent_withdrawn" and o == "success")
+        refused = [log_id for log_id, a, o in rows if a == "pipeline_result_recorded" and o != "success"]
+        assert refused and all(log_id > withdrawn for log_id in refused)
+
+    def test_an_active_consent_still_records(self, dao, conn, world, vcf):
+        org = world["a"]
+        _, _, sample_id = _to_qc_passed(dao, org)
+        result = _record_result(dao, org, sample_id, vcf)
+        assert _report_state(conn, org, result.report_id) == "draft"
+
+    def test_a_cancelled_order_is_refused_with_its_own_reason(self, dao, conn, world, vcf):
+        org = world["a"]
+        order_id, _, sample_id = _to_qc_passed(dao, org)
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE orders SET state = 'cancelled', cancelled_at = now() WHERE org_id = %s AND order_id = %s",
+                (org["org_id"], order_id),
+            )
+        conn.commit()
+        with pytest.raises(ConsentNoLongerValidError) as refused:
+            _record_result(dao, org, sample_id, vcf)
+        assert refused.value.reason == "order_cancelled"
+
+    def test_an_unknown_policy_value_fails_closed(self, dao, conn, world, vcf, monkeypatch):
+        monkeypatch.setenv("CLINICAL_WITHDRAWAL_RECORDING_POLICY", "maybe")
+        org = world["a"]
+        _, _, sample_id = _to_qc_passed(dao, org)
+        with pytest.raises(ConfigurationError):
+            _record_result(dao, org, sample_id, vcf)
+        assert _scalar(conn, "SELECT count(*) FROM interpretations WHERE org_id = %s", (org["org_id"],)) == 0
 
 
 class TestReviewAndReleaseAfterWithdrawal:

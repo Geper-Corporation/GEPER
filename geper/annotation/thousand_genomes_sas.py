@@ -88,6 +88,7 @@ from typing import Any, Dict, Optional
 import requests
 
 from config import CONFIG
+from pipeline import offline_bundle
 from pipeline.vcf_parser import Variant
 from utils.exceptions import ExternalAPIError
 from utils.logger import get_logger
@@ -229,6 +230,12 @@ def _resolve_rsid(chrom: str, pos: int, ref: str, alt: str, assembly: Optional[s
     `pipeline/clingen/utils.py::_fetch_overlapping_genes` in round 14,
     which this mirrors -- round 15 finding for this call site).
     """
+    if offline_bundle.offline_enabled():
+        # Offline mode: the bundle's `site` table maps each 1000G phase 3
+        # site (per build) to its rsID, matched on ref and alt exactly as
+        # the online check below does. Missing or stale bundle data raises.
+        store, _ = offline_bundle.sas_store()
+        return store.rsid_at(offline_bundle.canonical_build(assembly), chrom, pos, ref, alt)
     bare_chrom = chrom[3:] if chrom.lower().startswith("chr") else chrom
     if bare_chrom.upper() in ("M", "MT"):
         bare_chrom = "MT"
@@ -286,6 +293,13 @@ def _fetch_population_frequencies(rsid: str, alt: str) -> Dict[str, Dict[str, An
     was never polymorphic here" and "this cohort's data is missing" are
     different facts a report should not conflate.
     """
+    if offline_bundle.offline_enabled():
+        store, _ = offline_bundle.sas_store()
+        return {
+            code: freq
+            for code, freq in store.frequencies(rsid, alt).items()
+            if code == _POOLED_CODE or code in _SUB_POPULATION_CODES
+        }
     payload = _get(f"{_rest_base()}/variation/human/{rsid}", {"pops": "1", "content-type": "application/json"})
     populations = payload.get("populations") or []
     alt_upper = alt.upper()

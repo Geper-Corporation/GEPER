@@ -1,0 +1,219 @@
+"""
+clinical/sign_in_code.py
+────────────────────────
+The second step of a PATIENT's sign-in: a six-digit code e-mailed to the account's address, unless this browser was
+marked "trusted" at an earlier code.
+
+It runs AFTER the password or the Google / Microsoft check. The session already exists but its cookie value is held
+here and handed out only against the right code; a session nobody collects simply lapses.
+
+Off unless the operator sets `CLINICAL_SMTP_HOST`, `CLINICAL_SMTP_USER` and `CLINICAL_SMTP_PASSWORD`: without a way to
+send the code, asking for one would lock every patient out.
+
+Waiting codes are kept in this process's memory (like the login throttle). A restart forgets them and the patient signs
+in again. A deployment with MORE THAN ONE API PROCESS needs them in the database first.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import smtplib
+import ssl
+import threading
+import time
+from dataclasses import dataclass
+from email.message import EmailMessage
+from typing import Optional
+
+from clinical import sms_gateway
+
+CODE_SECONDS = 600
+MAX_TRIES = 5
+MAX_CODES_PER_ACCOUNT = 5  # within CODE_SECONDS: nobody's mailbox can be flooded, and guessing stays hopeless
+TRUST_SECONDS = 30 * 24 * 3600
+_MAX_WAITING = 10_000
+
+
+class CodeNotSent(Exception):
+    """The mail could not be sent, or too many codes were asked for. The sign-in does not happen."""
+
+
+class CodeWrong(Exception):
+    """Not the code. Another try is allowed."""
+
+
+class CodeSpent(Exception):
+    """No code is waiting: expired, used, or guessed at too often. The patient signs in again."""
+
+
+def enabled() -> bool:
+    return mail_enabled() or sms_gateway.enabled()
+
+
+def sms_enabled() -> bool:
+    return sms_gateway.enabled()
+
+
+def mail_enabled() -> bool:
+    return all(os.environ.get(f"CLINICAL_SMTP_{k}", "").strip() for k in ("HOST", "USER", "PASSWORD"))
+
+
+def made_up_address(email: str) -> bool:
+    """
+    DEVELOPMENT ONLY: the made-up test patients have `.test` addresses, a name reserved so that mail to it can never
+    arrive (RFC 6761). Asking them for a code would lock them out. Anywhere else this is always False.
+    """
+    development = os.environ.get("CLINICAL_DEPLOYMENT_ENVIRONMENT", "").strip().lower() == "development"
+    return development and (email or "").strip().lower().endswith(".test")
+
+
+def send_mail(to: str, code: str) -> None:
+    """Over STARTTLS with the server's certificate checked."""
+    user = os.environ["CLINICAL_SMTP_USER"].strip()
+    message = EmailMessage()
+    message["Subject"] = f"{code} is your MY GE FILE sign-in code"
+    message["From"] = os.environ.get("CLINICAL_SMTP_FROM", "").strip() or user
+    message["To"] = to
+    message.set_content(
+        f"Your sign-in code is {code}\n\nIt works for 10 minutes.\n\n"
+        "If you did not just try to sign in, someone may know your password. Change it, or contact your hospital.\n"
+    )
+    port = int(os.environ.get("CLINICAL_SMTP_PORT", "").strip() or 587)
+    with smtplib.SMTP(os.environ["CLINICAL_SMTP_HOST"].strip(), port, timeout=15) as server:
+        server.starttls(context=ssl.create_default_context())
+        # Google shows an app password in groups of four; the spaces are not part of it.
+        server.login(user, os.environ["CLINICAL_SMTP_PASSWORD"].replace(" ", ""))
+        server.send_message(message)
+
+
+@dataclass
+class _Waiting:
+    account: str
+    address: str
+    code_hash: bytes
+    session_value: str
+    expires: float
+    tries: int = 0
+
+
+_waiting: dict[str, _Waiting] = {}
+_asked: dict[str, list[float]] = {}
+_lock = threading.Lock()
+
+
+def reset() -> None:
+    """For tests."""
+    with _lock:
+        _waiting.clear()
+        _asked.clear()
+
+
+def _hash(challenge: str, code: str) -> bytes:
+    return hashlib.sha256(f"{challenge}:{code}".encode()).digest()
+
+
+def hold(session_value: str, account: str, email: str, phone: Optional[str] = None) -> str:
+    """
+    Sends a code and keeps the session until it comes back. Returns the challenge that names this wait.
+
+    A VERIFIED PHONE NUMBER (`phone`) gets the code as a text message while a gateway is configured; if the text cannot be
+    sent the code goes to the mailbox instead, when mail is configured. Without a number it is mailed, as before.
+    """
+    by_text = bool(phone) and sms_gateway.enabled()
+    address = (phone if by_text else (email or "")).strip().lower()
+    # ASCII only: the database matches addresses case-insensitively, and a look-alike letter that folds to a plain one
+    # must not steer the code to a different mailbox.
+    if not by_text and (not address.isascii() or address.count("@") != 1 or any(c.isspace() or c in ",;<>" for c in address)):
+        raise CodeNotSent("address")
+    now = time.time()
+    with _lock:
+        for key in [k for k, w in _waiting.items() if w.expires < now]:
+            del _waiting[key]
+        recent = [t for t in _asked.get(account, []) if t > now - CODE_SECONDS]
+        if len(recent) >= MAX_CODES_PER_ACCOUNT or len(_waiting) >= _MAX_WAITING:
+            raise CodeNotSent("too_many")
+        _asked[account] = recent + [now]
+    challenge = secrets.token_urlsafe(32)
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    try:
+        if by_text:
+            try:
+                sms_gateway.send(address, f"{code} is your MY GE FILE sign-in code. It works for 10 minutes.")
+            except sms_gateway.SmsNotSent:
+                if not (mail_enabled() and email and email.isascii() and email.count("@") == 1):
+                    raise
+                address = email.strip().lower()
+                by_text = False
+                send_mail(address, code)
+        else:
+            send_mail(address, code)
+    except Exception as failure:  # noqa: BLE001 -- the reason may name the mail account or the gateway; it is not passed on
+        raise CodeNotSent("send") from failure
+    with _lock:
+        _waiting[challenge] = _Waiting(account, address, _hash(challenge, code), session_value, now + CODE_SECONDS)
+    return challenge
+
+
+def sent_to(challenge: str) -> Optional[str]:
+    """The address, mostly hidden, if a code is still waiting."""
+    with _lock:
+        waiting = _waiting.get(challenge or "")
+        if waiting is None or waiting.expires < time.time():
+            return None
+        if "@" not in waiting.address:
+            return sms_gateway.hint(waiting.address)
+        name, domain = waiting.address.split("@")
+        return f"{name[:2]}{'•' * 4}@{domain}"
+
+
+def redeem(challenge: str, code: str) -> tuple[str, str]:
+    """(session cookie value, account) for the right code, once."""
+    with _lock:
+        waiting = _waiting.get(challenge or "")
+        if waiting is None or waiting.expires < time.time():
+            raise CodeSpent()
+        if not hmac.compare_digest(waiting.code_hash, _hash(challenge, (code or "").strip())):
+            waiting.tries += 1
+            if waiting.tries >= MAX_TRIES:
+                del _waiting[challenge]
+                raise CodeSpent()
+            raise CodeWrong()
+        del _waiting[challenge]
+        return waiting.session_value, waiting.account
+
+
+# ─── "Trust this device" ─────────────────────────────────────────────────────
+# A signed note kept by the browser: which account, until when. It skips the code and nothing else: the password or the
+# Google / Microsoft check is still needed. Changing the mail password (or CLINICAL_DEVICE_TRUST_KEY) ends all trust.
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def _signature(body: str) -> str:
+    key = (
+        os.environ.get("CLINICAL_DEVICE_TRUST_KEY", "")
+        or os.environ.get("CLINICAL_SMTP_PASSWORD", "")
+        or os.environ.get("CLINICAL_SMS_GATEWAY_PASSWORD", "")
+    )
+    return _b64(hmac.new(key.encode(), f"portal-trusted-device:{body}".encode(), hashlib.sha256).digest())
+
+
+def trust_note(account: str, now: Optional[float] = None) -> str:
+    until = int((time.time() if now is None else now) + TRUST_SECONDS)
+    body = _b64(json.dumps({"a": account, "x": until}, separators=(",", ":")).encode())
+    return f"{body}.{_signature(body)}"
+
+
+def trusts(note: str, account: str, now: Optional[float] = None) -> bool:
+    body, _, signature = (note or "").partition(".")
+    if not body or not hmac.compare_digest(signature.encode(), _signature(body).encode()):
+        return False
+    kept = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    return kept["a"] == account and kept["x"] > (time.time() if now is None else now)

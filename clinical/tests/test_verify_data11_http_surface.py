@@ -486,6 +486,11 @@ class TestResponseHeaders:
         # ONB-53 (option C): the retention PUT carries a fresh authenticator code and is registered with `NoEchoRoute`, whose 422 sets `Cache-Control: no-store` (the same
         # header, only on that route's malformed-body answer; this census sends it a body of the wrong shape). Declared by name and status, never by wildcard.
         allowed += [w for w in with_headers if w == ("PUT", "/admin/organisation/retention-policy", 422, ["cache-control"])]
+        # Patient portal port: every `/portal/` answer is private to one patient, so `PrivateRoute` sets `Cache-Control: no-store` on it, refusals included.
+        # That one header only; the other three remain the proxy's job.
+        patient_answers = [w for w in with_headers if w[1].startswith("/portal/") and w[3] == ["cache-control"]]
+        assert patient_answers, "the patient routes no longer carry Cache-Control: no-store (or this census no longer reaches them)"
+        allowed += patient_answers
         unexpected = [w for w in with_headers if w not in allowed]
         assert unexpected == [], (
             unexpected

@@ -239,3 +239,54 @@ def test_cli_exits_nonzero_with_a_clear_message_on_unverifiable_checkpoint(
         runner_module.main()
     assert exc.value.code == 1
     assert "Cannot resume" in capsys.readouterr().err
+
+
+# ── explicit compatibility: a checkpoint made before the genomic_extensions config section existed ──
+
+EXT = {"enabled": True, "mpileup": True, "mpileup_min_base_quality": 20}
+
+
+def _legacy_manifest(r1, r2, ref, cfg):
+    """What a pre-genomic_extensions run recorded: the fingerprint of the config WITHOUT the section, and no extra key."""
+    manifest = _manifest(r1, r2, ref, cfg=cfg)
+    manifest.pop("config_sha256_without_genomic_extensions")
+    return manifest
+
+
+def test_a_pre_extensions_checkpoint_resumes_when_the_new_section_is_the_only_difference(tmp_path, caplog):
+    r1, r2 = _write_pair(tmp_path)
+    ref = _ref(tmp_path)
+    saved = _legacy_manifest(r1, r2, ref, CFG)
+    current = _manifest(r1, r2, ref, cfg={**CFG, "genomic_extensions": EXT})
+    assert saved["config_sha256"] != current["config_sha256"]
+    with caplog.at_level("WARNING"):
+        _check(saved, current)
+    assert "genomic_extensions" in caplog.text
+
+
+def test_the_compatibility_does_not_hide_any_other_configuration_change(tmp_path):
+    r1, r2 = _write_pair(tmp_path)
+    ref = _ref(tmp_path)
+    saved = _legacy_manifest(r1, r2, ref, CFG)
+    current = _manifest(r1, r2, ref, cfg={"qc": {"min_depth": 10}, "genomic_extensions": EXT})
+    with pytest.raises(RuntimeError, match="config_sha256"):
+        _check(saved, current)
+
+
+def test_the_compatibility_does_not_hide_a_changed_read_or_reference(tmp_path):
+    r1, r2 = _write_pair(tmp_path)
+    ref = _ref(tmp_path)
+    saved = _legacy_manifest(r1, r2, ref, CFG)
+    changed_ref = _ref(tmp_path, seq="TTTTACGTACGTACGT")
+    current = _manifest(r1, r2, changed_ref, cfg={**CFG, "genomic_extensions": EXT})
+    with pytest.raises(RuntimeError, match="reference_sha256"):
+        _check(saved, current)
+
+
+def test_changing_only_the_extensions_values_still_refuses_a_checkpoint_that_had_them(tmp_path):
+    r1, r2 = _write_pair(tmp_path)
+    ref = _ref(tmp_path)
+    saved = _manifest(r1, r2, ref, cfg={**CFG, "genomic_extensions": EXT})
+    current = _manifest(r1, r2, ref, cfg={**CFG, "genomic_extensions": {**EXT, "mpileup_min_base_quality": 30}})
+    with pytest.raises(RuntimeError, match="config_sha256"):
+        _check(saved, current)

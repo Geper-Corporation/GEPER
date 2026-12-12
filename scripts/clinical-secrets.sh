@@ -233,8 +233,8 @@ verify() {
         dsn_file="$DIR/${pair%%:*}"
         pw_file="$DIR/${pair##*:}"
         [ -s "$dsn_file" ] && [ -s "$pw_file" ] || continue
-        if ! grep -Eq '^postgresql://[^:@/ ]+:[^@ ]+@[A-Za-z0-9._-]+(:[0-9]+)?/[A-Za-z0-9._-]+$' "$dsn_file"; then
-            fail "${pair%%:*} is not of the form postgresql://user:password@host[:port]/database"
+        if ! grep -Eq '^postgresql://[^:@/ ]+:[^@ ]+@[A-Za-z0-9._-]+(:[0-9]+)?/[A-Za-z0-9._-]+(\?[A-Za-z0-9_=&.%:/-]+)?$' "$dsn_file"; then
+            fail "${pair%%:*} is not of the form postgresql://user:password@host[:port]/database[?sslmode=verify-full&...]"
         elif grep -qF -f "$pw_file" "$dsn_file"; then  # -f: the password never appears on a command line
             ok "${pair%%:*} agrees with ${pair##*:}"
         else

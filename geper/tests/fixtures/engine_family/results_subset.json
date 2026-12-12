@@ -1,0 +1,9 @@
+{
+  "_note": "SYNTHETIC geper_results.json subset (shape of geper/report/json_builder.py variants[]); not a real patient",
+  "assembly": "GRCh38",
+  "variants": [
+    {"variant": {"chrom": "chr3", "pos": 11000, "ref": "C", "alt": "T"}, "interpretation": {"gene": "GENEA"}},
+    {"variant": {"chrom": "chr3", "pos": 12000, "ref": "G", "alt": "A"}, "interpretation_result": {"gene_symbol": "GENEA"}},
+    {"variant": {"chrom": "chr3", "pos": 31000, "ref": "C", "alt": "T", "gene": "GENEB"}}
+  ]
+}

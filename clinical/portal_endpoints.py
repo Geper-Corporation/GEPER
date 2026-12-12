@@ -110,11 +110,13 @@ from typing import List, Literal, Optional, Union
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from clinical import password_policy as _password_policy
 from clinical.data_access import (
     GENERIC_AUTH_ERROR,
+    DataPrincipalRequestError,
+    GuardianConsentRequired,
     AuthenticationError,
     AuthorizationError,
     DataAccess,
@@ -123,8 +125,9 @@ from clinical.data_access import (
     portal_report_is_withdrawn,
 )
 from clinical.endpoints import _anonymous_refusal, _clear_session_cookie, _credential, _get_data_access
+from clinical.route_classes import PrivateRoute
 
-router = APIRouter(prefix="/portal", tags=["portal"])
+router = APIRouter(prefix="/portal", tags=["portal"], route_class=PrivateRoute)
 
 _CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
@@ -143,6 +146,106 @@ def _correlation_id(request: Request) -> str:
 # already fails to find anything — the distinct name means the browser does not
 # send a staff session to the portal by accident in the first place.
 _PATIENT_SESSION_COOKIE = "clinical_patient_session"
+
+
+class PortalDataHeld(BaseModel):
+    """DPDP s.11(1)(a): counts per class of record this service holds about the patient (counts only, never content)."""
+
+    identity_record: int
+    external_identifiers: int
+    test_orders: int
+    samples: int
+    variant_files: int
+    interpretations: int
+    reports: int
+
+
+class PortalConsentSummary(BaseModel):
+    scope: str
+    recorded_at: str
+    status: Literal["active", "withdrawn", "superseded"]
+    withdrawn_at: Optional[str] = None
+
+
+class PortalRecipientSummary(BaseModel):
+    """DPDP s.11(1)(b): one recipient a report of this patient's was released to, from `release_events`."""
+
+    recipient: str
+    release_count: int
+    first_released_at: str
+    last_released_at: str
+
+
+class PortalProcessorEntry(BaseModel):
+    name: str
+    role: str
+    data_shared: str
+
+
+class PortalProcessorsDeclaration(BaseModel):
+    """The deployment's DECLARED Data Processors. `declared: false` means none was declared, which is NOT "nobody"."""
+
+    declared: bool
+    declared_by_deployment: bool
+    entries: List[PortalProcessorEntry]
+
+
+class PortalDataPrincipalSummary(BaseModel):
+    """
+    INDIA-READINESS / DPDP Act 2023 s.11 (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, gap G-3). A summary the patient can
+    request at any time. It is engineering support for the right, not a determination that the right is met: data held
+    outside this database is not counted, and processors are as declared by the deploying hospital.
+    """
+
+    patient_id: str
+    record_created_at: str
+    held: PortalDataHeld
+    genomic_file_retention_days: List[int]
+    consents: List[PortalConsentSummary]
+    released_to: List[PortalRecipientSummary]
+    processors: PortalProcessorsDeclaration
+    scope_notice: str
+
+
+class PortalDataPrincipalRequestBody(BaseModel):
+    """DPDP ss.12-14: a request the patient makes about their own data. `kind` is one of DATA_PRINCIPAL_REQUEST_KINDS."""
+
+    kind: str
+    details: str
+
+
+class PortalDataPrincipalRequestEvent(BaseModel):
+    event: str
+    recorded_at: str
+    note: str
+
+
+class PortalDataPrincipalRequest(BaseModel):
+    request_id: str
+    kind: str
+    channel: str
+    details: str
+    submitted_at: str
+    due_by: str
+    status: str
+    overdue: bool
+    events: List[PortalDataPrincipalRequestEvent]
+    # Only an `order_cancellation` request names an order (migration 0039); null for every other kind.
+    order_id: Optional[str] = None
+
+
+PORTAL_DATA_PRINCIPAL_REQUEST_NOTICE = (
+    "Your request has been recorded and will be answered by your hospital's data protection contact person. Recording a "
+    "request does not by itself correct, erase or withdraw anything. The date it is due is shown on the request; how long each "
+    "kind of request takes is listed at /portal/me/request-timelines."
+)
+
+
+PORTAL_DATA_SUMMARY_SCOPE_NOTICE = (
+    "This summary covers the records this laboratory system holds about you. It does not cover copies held in other "
+    "hospital systems. To ask a question, correct your data or make a complaint, contact your hospital's data protection "
+    "contact person."
+)
 
 
 class PortalPatientResponse(BaseModel):
@@ -173,6 +276,13 @@ class PortalStage(BaseModel):
     state: str
 
 
+class PortalProgress(BaseModel):
+    current_stage: str
+    situation: str
+    message: str
+    attention: str
+
+
 class PortalOrderItem(BaseModel):
     """
     One of the patient's test orders.
@@ -200,7 +310,41 @@ class PortalOrderItem(BaseModel):
     created_at: str
     placed_at: Optional[str] = None
     cancelled_at: Optional[str] = None
+    # Why the hospital cancelled it, in the words it recorded; None when it recorded none (the portal then says it is not sure).
+    cancellation_reason: Optional[str] = None
     stages: List[PortalStage] = []
+    # Where the order is, in plain words, derived from `stages` alone (`describe_order_progress`): the stage it is waiting at, which fixed
+    # sentence applies, the sentence, and whether it has stopped for a reason the patient must be told about. No record's free text is in it.
+    progress: Optional[PortalProgress] = None
+    # The two milestone times that are recorded as such (None until they exist): the first sample's arrival and the last QC verdict.
+    sample_received_at: Optional[str] = None
+    qc_recorded_at: Optional[str] = None
+
+
+class PortalSummaryItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    analysis_type: str
+    title: str
+    state: str
+    text: str
+
+
+class PortalReportSummary(BaseModel):
+    """
+    Option B1: the sealed plain-language summary of ONE released report. Fixed sentences only (clinical/patient_summary.py): no gene, no variant, no
+    classification, no clinician or approver name, no hash. Served only when the deployment switch is on and the sealed text still matches the report
+    that was approved; every other case is the same anonymous refusal as an unknown report.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    report_id: str
+    released_at: str
+    template_version: str
+    items: List[PortalSummaryItem]
+    next_steps: str
+    limits: str
 
 
 class PortalReportItem(BaseModel):
@@ -451,11 +595,15 @@ def list_my_tests(
             created_at=o["created_at"].isoformat(),
             placed_at=o["placed_at"].isoformat() if o["placed_at"] else None,
             cancelled_at=o["cancelled_at"].isoformat() if o["cancelled_at"] else None,
+            cancellation_reason=o["cancellation_reason"],
             # PASSED THROUGH, NOT RE-DERIVED. The derivation happens once, in
             # the data layer, beside the census that justifies it. A second
             # derivation here would be a second answer to maintain, and the two
             # would disagree the first time one of them was edited.
             stages=[PortalStage(stage=s["stage"], state=s["state"]) for s in o["stages"]],
+            progress=PortalProgress(**o["progress"]),
+            sample_received_at=o["sample_received_at"].isoformat() if o["sample_received_at"] else None,
+            qc_recorded_at=o["qc_recorded_at"].isoformat() if o["qc_recorded_at"] else None,
         )
         for o in orders
     ]
@@ -581,6 +729,38 @@ def get_my_report(
 
 
 @router.get(
+    "/me/reports/{report_id}/summary",
+    response_model=PortalReportSummary,
+    summary="The sealed plain-language summary of one RELEASED report of the authenticated patient's own (one anonymous refusal for every miss)",
+)
+def get_my_report_summary(
+    report_id: str,
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalReportSummary:
+    """Option B1. `report_id` is a resource identifier parsed here (as `get_my_report`), never an identity; the patient comes from the session alone.
+    Switch off, unknown, foreign, unreleased, withdrawn, retracted, never sealed, hash mismatch: ONE answer, the anonymous refusal."""
+    try:
+        wanted = uuid.UUID(report_id)
+    except ValueError:
+        raise _anonymous_refusal()
+    try:
+        result = dao.get_my_report_summary(patient_session, wanted, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    body = result["summary"]
+    return PortalReportSummary(
+        report_id=str(result["report_id"]),
+        released_at=result["released_at"].isoformat(),
+        template_version=body["template_version"],
+        items=[PortalSummaryItem(**i) for i in body["items"]],
+        next_steps=body["next_steps"],
+        limits=body["limits"],
+    )
+
+
+@router.get(
     "/me/trends",
     response_model=List[PortalTrendPoint],
     summary="The authenticated patient's own released reports AS A SERIES",
@@ -629,6 +809,101 @@ def list_my_trends(
     ]
 
 
+class PortalAccountResponse(BaseModel):
+    """The patient's own sign-in address and how to reach the organisation. Nothing about any member of staff."""
+
+    email: str
+    password_changed_at: str
+    organisation_name: str
+    organisation_phone: Optional[str] = None
+    organisation_email: Optional[str] = None
+
+
+class PortalTestDetail(BaseModel):
+    """The name of one of the patient's tests and the dates of the events its `stages` already report."""
+
+    order_id: str
+    test_name: str
+    sample_received_at: Optional[str] = None
+    quality_checked_at: Optional[str] = None
+    analysis_completed_at: Optional[str] = None
+
+
+class PortalConsentItem(BaseModel):
+    """One of the patient's own consent records. Who recorded or withdrew it is not served."""
+
+    scope: str
+    recorded_at: str
+    withdrawn_at: Optional[str] = None
+    status: Literal["active", "withdrawn", "replaced"]
+
+
+def _iso(value) -> Optional[str]:
+    return value.isoformat() if value else None
+
+
+@router.get("/me/account", response_model=PortalAccountResponse, summary="The authenticated patient's own sign-in details")
+def get_my_account(
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalAccountResponse:
+    """No identifier of any kind; see `get_my_record`."""
+    try:
+        account = dao.get_my_account(patient_session)
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    return PortalAccountResponse(
+        email=account["email"],
+        password_changed_at=account["password_changed_at"].isoformat(),
+        organisation_name=account["organisation_name"],
+        organisation_phone=account["organisation_phone"],
+        organisation_email=account["organisation_email"],
+    )
+
+
+@router.get("/me/test-details", response_model=List[PortalTestDetail], summary="Names and event dates of the patient's own tests")
+def list_my_test_details(
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> List[PortalTestDetail]:
+    """No identifier of any kind; see `get_my_record`."""
+    try:
+        details = dao.list_my_test_details(patient_session)
+    except AuthorizationError:
+        raise _anonymous_refusal()
+    return [
+        PortalTestDetail(
+            order_id=str(d["order_id"]),
+            test_name=d["test_name"],
+            sample_received_at=_iso(d["sample_received_at"]),
+            quality_checked_at=_iso(d["quality_checked_at"]),
+            analysis_completed_at=_iso(d["analysis_completed_at"]),
+        )
+        for d in details
+    ]
+
+
+@router.get("/me/consents", response_model=List[PortalConsentItem], summary="The authenticated patient's own consent records")
+def list_my_consents(
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> List[PortalConsentItem]:
+    """Read only. No identifier of any kind; see `get_my_record`."""
+    try:
+        consents = dao.list_my_consents(patient_session)
+    except AuthorizationError:
+        raise _anonymous_refusal()
+    return [
+        PortalConsentItem(
+            scope=c["scope"],
+            recorded_at=c["recorded_at"].isoformat(),
+            withdrawn_at=_iso(c["withdrawn_at"]),
+            status=c["status"],
+        )
+        for c in consents
+    ]
+
+
 @router.post(
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -668,3 +943,189 @@ def patient_logout(
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _clear_session_cookie(response, _PATIENT_SESSION_COOKIE, path="/portal")
     return response
+
+
+@router.get(
+    "/me/data-summary",
+    response_model=PortalDataPrincipalSummary,
+    summary="DPDP s.11: a summary of the personal data held about the authenticated patient and who it was released to",
+)
+def get_my_data_summary(
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalDataPrincipalSummary:
+    """No patient identifier, for the same reason as `get_my_record`. Every request is audited (`portal_data_summary_read`)."""
+    try:
+        summary = dao.get_my_data_principal_summary(patient_session, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+
+    def _iso(value):
+        return value.isoformat() if value is not None else None
+
+    return PortalDataPrincipalSummary(
+        patient_id=str(summary["patient_id"]),
+        record_created_at=_iso(summary["record_created_at"]),
+        held=PortalDataHeld(**summary["held"]),
+        genomic_file_retention_days=summary["genomic_file_retention_days"],
+        consents=[
+            PortalConsentSummary(
+                scope=c["scope"], recorded_at=_iso(c["recorded_at"]), status=c["status"], withdrawn_at=_iso(c["withdrawn_at"])
+            )
+            for c in summary["consents"]
+        ],
+        released_to=[
+            PortalRecipientSummary(
+                recipient=r["recipient"],
+                release_count=r["release_count"],
+                first_released_at=_iso(r["first_released_at"]),
+                last_released_at=_iso(r["last_released_at"]),
+            )
+            for r in summary["released_to"]
+        ],
+        processors=PortalProcessorsDeclaration(
+            declared=summary["processors"]["declared"],
+            declared_by_deployment=summary["processors"]["declared_by_deployment"],
+            entries=[PortalProcessorEntry(**e) for e in summary["processors"]["entries"]],
+        ),
+        scope_notice=PORTAL_DATA_SUMMARY_SCOPE_NOTICE,
+    )
+
+
+def _portal_dpr(r: dict) -> PortalDataPrincipalRequest:
+    return PortalDataPrincipalRequest(
+        request_id=str(r["request_id"]),
+        kind=r["kind"],
+        channel=r["channel"],
+        details=r.get("details", ""),
+        submitted_at=r["submitted_at"].isoformat(),
+        due_by=r["due_by"].isoformat(),
+        status=r["status"],
+        overdue=bool(r.get("overdue", False)),
+        events=[
+            PortalDataPrincipalRequestEvent(event=e["event"], recorded_at=e["recorded_at"].isoformat(), note=e["note"])
+            for e in r.get("events", [])
+        ],
+        order_id=str(r["order_id"]) if r.get("order_id") else None,
+    )
+
+
+@router.post(
+    "/me/requests",
+    status_code=status.HTTP_201_CREATED,
+    response_model=PortalDataPrincipalRequest,
+    summary="DPDP ss.12-14: record a grievance, correction, erasure, consent-withdrawal or other request about the patient's own data",
+)
+def submit_my_data_principal_request(
+    request: Request,
+    body: PortalDataPrincipalRequestBody,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalDataPrincipalRequest:
+    """No patient identifier: the request is about the session's own patient. Recording it changes nothing else (see the notice)."""
+    try:
+        created = dao.submit_my_data_principal_request(
+            patient_session, body.kind, body.details, correlation_id=_correlation_id(request)
+        )
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    except DataPrincipalRequestError as exc:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
+    except GuardianConsentRequired:
+        # DPDP s.9: this patient is a minor with no valid guardian authorisation; a guardian's request is recorded at the hospital desk
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Requests for a patient under 18 are made by their parent or guardian through the hospital's data protection contact.",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    created["details"] = body.details.strip()
+    return _portal_dpr(created)
+
+
+class PortalOrderCancellationBody(BaseModel):
+    """An optional reason, in the patient's own words. Nothing else: the order comes from the path, the patient from the session."""
+
+    reason: Optional[str] = None
+
+
+@router.post(
+    "/me/tests/{order_id}/cancellation-requests",
+    status_code=status.HTTP_201_CREATED,
+    response_model=PortalDataPrincipalRequest,
+    summary="Ask for one of the patient's own test orders to be cancelled (staff review it; nothing is cancelled by asking)",
+)
+def request_my_order_cancellation(
+    order_id: str,
+    request: Request,
+    body: PortalOrderCancellationBody = PortalOrderCancellationBody(),
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalDataPrincipalRequest:
+    """`order_id` is a RESOURCE identifier that can only pick among the caller's own orders (the lookup is bound to the session's patient and
+    organisation). An unknown id, a malformed id and another patient's order are the same anonymous refusal. A second request while one is open,
+    or for an order already cancelled, is a 409. A minor without a valid guardian authorisation is a 403, as for every portal request."""
+    try:
+        target = uuid.UUID(order_id)
+    except ValueError:
+        raise _anonymous_refusal()
+    try:
+        created = dao.submit_my_order_cancellation_request(
+            patient_session, target, body.reason, correlation_id=_correlation_id(request)
+        )
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    except DataPrincipalRequestError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except GuardianConsentRequired:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Requests for a patient under 18 are made by their parent or guardian through the hospital's data protection contact.",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    created["details"] = (body.reason or "").strip() or "The patient asks for this order to be cancelled."
+    return _portal_dpr(created)
+
+
+class PortalRequestTimeline(BaseModel):
+    kind: str
+    respond_within_days: int
+    legal_maximum_days: Optional[int] = None
+
+
+@router.get(
+    "/me/request-timelines",
+    response_model=List[PortalRequestTimeline],
+    summary="How long each kind of request takes at the patient's hospital (published, DPDP Rule 14)",
+)
+def list_my_request_timelines(
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> List[PortalRequestTimeline]:
+    """The period the hospital has set for each kind of request (or its default), and, for a grievance, the legal maximum of 90 days. The
+    hospital's internal basis note is not shown. No patient identifier."""
+    try:
+        rows = dao.get_my_request_timelines(patient_session, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    return [PortalRequestTimeline(**r) for r in rows]
+
+
+@router.get(
+    "/me/requests",
+    response_model=List[PortalDataPrincipalRequest],
+    summary="The authenticated patient's own data-principal requests, with status and replies",
+)
+def list_my_data_principal_requests(
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> List[PortalDataPrincipalRequest]:
+    try:
+        rows = dao.list_my_data_principal_requests(patient_session, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    return [_portal_dpr(r) for r in rows]

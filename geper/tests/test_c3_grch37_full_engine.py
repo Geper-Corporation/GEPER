@@ -1147,7 +1147,7 @@ class TestGrch37FullEngine(unittest.TestCase):
 
     def test_sign_off_content_hash_and_determinism(self):
         doc = self.out["document"]
-        self.assertEqual((doc["review_status"], content_hash_version_of(doc)), ("reviewed", 2))
+        self.assertEqual((doc["review_status"], content_hash_version_of(doc)), ("reviewed", 3))  # QA-BUG-005: the corrected driver's VCF names a sample, and a document that names one is sealed under hash version 3
         self.assertTrue(verify_content_hash(doc, doc["content_hash"]))
         self.assertEqual(compute_content_hash(doc), doc["content_hash"])
         self.assertEqual(compute_content_hash(copy.deepcopy(doc)), compute_content_hash(json.loads(json.dumps(doc))))

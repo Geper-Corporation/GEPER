@@ -42,6 +42,19 @@ CLINICAL_PLATFORM_DSN
 CLINICAL_PLATFORM_PASSWORD
 "
 
+# BE-015. THESE ARE CHECKED HERE BUT NOT COPIED INTO THE ENVIRONMENT. The service reads them itself, from NAME_FILE, through clinical/secret_files.py (the DSNs through
+# clinical/tenancy.py, the first-administrator password through clinical/provision.py), so the database credential is not in /proc/<pid>/environ, is not inherited by
+# child processes and is not in an environment dump. The same refusals apply (both set -> 64; missing, unreadable or empty -> 66). The remaining variables above are
+# read by one-shot operator commands (bootstrap, migrate, maintenance, ...) that still take them from the environment and exit; moving those is not done.
+FILE_READ_BY_SERVICE="
+CLINICAL_DSN
+CLINICAL_WEB_DSN
+CLINICAL_AUTH_DSN
+CLINICAL_WORKER_DSN
+CLINICAL_PLATFORM_DSN
+CLINICAL_FIRST_ADMIN_PASSWORD
+"
+
 # D-09 (two distinct custodians for key access). The TOTP secret-encryption key is NOT in the list above on purpose: it is never turned
 # into an environment variable. The service accepts it ONLY as two shares in two separately mounted files and reads them itself
 # (clinical/key_custody.py); these two variables hold PATHS, not values. The entrypoint refuses, before the service starts:
@@ -98,6 +111,9 @@ for name in $SECRET_VARIABLES; do
         echo "clinical entrypoint: the file named by $file_var is empty." >&2
         exit 66
     fi
+    case " $(echo $FILE_READ_BY_SERVICE) " in
+        *" $name "*) continue ;;  # BE-015: left as NAME_FILE for the service to read; never exported
+    esac
     export "$name=$value"
     unset "$file_var"
 done

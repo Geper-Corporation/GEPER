@@ -1,5 +1,7 @@
 # Packaging Part 3 -- Offline Database Caches: Sizes, Cadence, and How an Update Reaches an Air-Gapped Site
 
+> **Update:** `GEPER_OFFLINE_MODE` now gives ClinVar, dbSNP, the reference sequence, 1000 Genomes SAS, ClinGen ERepo and MaveDB an offline path through a dated data bundle. See `OFFLINE_MODE.md`. The findings below describe the code before that change.
+
 **Scope of this file.** `PACKAGING_REDISTRIBUTION_LICENSE_AUDIT.md` (Part 2)
 already answered whether each of these sources may be legally bundled into
 a customer-shipped image -- that question is **not re-opened here**; every

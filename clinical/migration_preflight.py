@@ -329,6 +329,26 @@ def prerequisite_findings(connection, versions: Sequence[int]) -> List[Prerequis
                     "resolve it with the data owner before the migration",
                 )
             )
+    if 26 in wanted:
+        # 0026 creates `genomic_result_documents` and its trigger function: its own preflight block refuses an existing table, and
+        # CREATE FUNCTION fails on an existing function. Either way the deployment window is lost, so both are learned here first.
+        for name, kind, probe in (
+            ("genomic_result_documents", "relation", "SELECT to_regclass('public.genomic_result_documents') IS NOT NULL"),
+            (
+                "genomic_result_documents_immutable()",
+                "function",
+                "SELECT to_regprocedure('public.genomic_result_documents_immutable()') IS NOT NULL",
+            ),
+        ):
+            if connection.execute(probe).fetchone()[0]:
+                found.append(
+                    Prerequisite(
+                        26,
+                        "CONFLICT",
+                        f"a {kind} named {name} already exists; 0026 creates it and never adopts, repairs or drops",
+                        "resolve it with the data owner (it is not a half-applied 0026: the migration is one transaction), then run again",
+                    )
+                )
     connection.rollback()
     return found
 

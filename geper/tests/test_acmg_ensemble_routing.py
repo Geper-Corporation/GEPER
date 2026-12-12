@@ -46,8 +46,11 @@ def _ensemble(
         # (individual_scores[key]["details"]["calibration_status"]) -- only
         # populated when a test asks for it, so existing tests that never
         # cared about calibration disclosure are unaffected.
-        if calibration_statuses and m in calibration_statuses:
-            entry["details"] = {"calibration_status": calibration_statuses[m]}
+        # Owner ruling: only a CALIBRATED model may drive PP3/BP4, so the routing fixtures default every model to calibrated; the
+        # tests of the gate itself (TestUncalibratedEnsembleNeverTriggers) pass an explicit status.
+        if calibration_statuses is None or m in calibration_statuses:
+            status = (calibration_statuses or {}).get(m, "Calibrated against a validated reference set (test fixture).")
+            entry["details"] = {"calibration_status": status}
         individual[m] = entry
     return {
         "models_used": models_used,
@@ -147,27 +150,23 @@ class TestEnsembleCalibrationDisclosure(unittest.TestCase):
             ["enformer"],
             "large_effect",
             0.8,
-            calibration_statuses={"enformer": "uncalibrated -- raw model output, no clinical validation"},
+            calibration_statuses={"enformer": "calibrated against reference set R (fixture)"},
         )
         result = ACMGRuleEngine._pp3(None, None, ensemble)
         self.assertEqual(result.status, "triggered")
         text = " ".join(result.supporting_evidence)
         self.assertIn(
-            "enformer (uncalibrated -- raw model output, no clinical validation)",
+            "enformer (calibrated against reference set R (fixture))",
             text,
             f"calibration status not disclosed in PP3 evidence: {result.supporting_evidence!r}",
         )
 
-    def test_missing_calibration_status_reports_honest_absence_not_a_guess(self):
-        ensemble = _ensemble(["borzoi"], "large_effect", 0.9)  # no calibration_statuses supplied at all
+    def test_missing_calibration_status_is_withheld_not_guessed(self):
+        # honest absence: a model that reports no calibration status is NOT treated as calibrated, so it contributes nothing
+        ensemble = _ensemble(["borzoi"], "large_effect", 0.9)
+        ensemble["individual_scores"]["borzoi"].pop("details")
         result = ACMGRuleEngine._pp3(None, None, ensemble)
-        text = " ".join(result.supporting_evidence)
-        self.assertIn(
-            "borzoi (calibration status not reported by this model)",
-            text,
-            f"a missing calibration_status must use the same honest-absence text _bp7 uses, "
-            f"not be silently omitted: {result.supporting_evidence!r}",
-        )
+        self.assertEqual(result.status, "not_evaluated")
 
     def test_two_model_consensus_discloses_both_models_calibration_independently(self):
         ensemble = _ensemble(
@@ -175,32 +174,32 @@ class TestEnsembleCalibrationDisclosure(unittest.TestCase):
             "moderate_effect",
             0.3,
             agreement_percentage=95.0,
-            calibration_statuses={"enformer": "uncalibrated -- A", "borzoi": "uncalibrated -- B"},
+            calibration_statuses={"enformer": "calibrated -- A", "borzoi": "calibrated -- B"},
         )
         result = ACMGRuleEngine._pp3(None, None, ensemble)
         text = " ".join(result.supporting_evidence)
-        self.assertIn("enformer (uncalibrated -- A)", text)
-        self.assertIn("borzoi (uncalibrated -- B)", text)
+        self.assertIn("enformer (calibrated -- A)", text)
+        self.assertIn("borzoi (calibrated -- B)", text)
 
     def test_benign_direction_also_discloses_calibration(self):
         ensemble = _ensemble(
             ["enformer"],
             "no_significant_effect",
             0.02,
-            calibration_statuses={"enformer": "uncalibrated -- raw model output, no clinical validation"},
+            calibration_statuses={"enformer": "calibrated against reference set R (fixture)"},
         )
         result = ACMGRuleEngine._bp4(None, None, ensemble)
         self.assertEqual(result.status, "triggered")
         text = " ".join(result.supporting_evidence)
         self.assertIn(
-            "enformer (uncalibrated -- raw model output, no clinical validation)",
+            "enformer (calibrated against reference set R (fixture))",
             text,
             f"BP4's benign-direction ensemble evidence must disclose calibration too, "
             f"same as _bp7's benign branch: {result.supporting_evidence!r}",
         )
 
     def test_raw_score_caveat_present(self):
-        ensemble = _ensemble(["enformer"], "large_effect", 0.8, calibration_statuses={"enformer": "uncalibrated"})
+        ensemble = _ensemble(["enformer"], "large_effect", 0.8, calibration_statuses={"enformer": "calibrated (fixture)"})
         result = ACMGRuleEngine._pp3(None, None, ensemble)
         text = " ".join(result.supporting_evidence)
         self.assertIn(
@@ -379,3 +378,38 @@ class TestEvaluateThreadsEnsembleResultThrough(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUncalibratedEnsembleNeverTriggers(unittest.TestCase):
+    """OWNER RULING: an uncalibrated Enformer/Borzoi prediction must not trigger PP3 or BP4."""
+
+    UNCAL = "Uncalibrated: the raw model score is not a validated clinical measure."
+
+    def test_an_uncalibrated_damaging_prediction_does_not_trigger_pp3(self):
+        ens = _ensemble(["enformer"], "large_effect", 0.9, calibration_statuses={"enformer": self.UNCAL})
+        result = ACMGRuleEngine._pp3(None, None, ens)
+        self.assertEqual(result.status, "not_evaluated")
+        self.assertNotIn("AI-ensemble(enformer)", result.evidence_sources or [])
+
+    def test_an_uncalibrated_benign_prediction_does_not_trigger_bp4(self):
+        ens = _ensemble(["borzoi"], "no_significant_effect", 0.01, calibration_statuses={"borzoi": self.UNCAL})
+        result = ACMGRuleEngine._bp4(None, None, ens)
+        self.assertEqual(result.status, "not_evaluated")
+
+    def test_one_uncalibrated_model_in_a_two_model_consensus_withholds_the_whole_ensemble(self):
+        ens = _ensemble(
+            ["enformer", "borzoi"], "large_effect", 0.9, 100.0, calibration_statuses={"enformer": self.UNCAL, "borzoi": "Calibrated (fixture)."}
+        )
+        self.assertEqual(ACMGRuleEngine._pp3(None, None, ens).status, "not_evaluated")
+
+    def test_a_model_that_reports_no_calibration_status_is_treated_as_unreported_not_calibrated(self):
+        ens = _ensemble(["enformer"], "large_effect", 0.9)
+        ens["individual_scores"]["enformer"].pop("details")
+        self.assertEqual(ACMGRuleEngine._pp3(None, None, ens).status, "not_evaluated")
+
+    def test_an_uncalibrated_ensemble_does_not_disturb_other_evidence(self):
+        am = {"skipped": False, "found": True, "am_class": "likely_pathogenic", "am_pathogenicity": 0.9}
+        ens = _ensemble(["enformer"], "no_significant_effect", 0.01, calibration_statuses={"enformer": self.UNCAL})
+        result = ACMGRuleEngine._pp3(am, None, ens)
+        self.assertEqual(result.status, "triggered")
+        self.assertEqual(result.evidence_sources, ["AlphaMissense"])

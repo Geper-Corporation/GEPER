@@ -1,0 +1,3 @@
+#FusionName	JunctionReadCount	SpanningFragCount	est_J	est_S	SpliceType	LeftGene	LeftBreakpoint	RightGene	RightBreakpoint	LargeAnchorSupport	FFPM
+GENEX--GENEY	22	30	22.0	30.0	ONLY_REF_SPLICE	GENEX^GX1	chr5:100000:+	GENEY^GY1	chr7:200000:+	YES_LDAS	1.7
+GENEM--GENEN	2	1	2.0	1.0	INCL_NON_REF_SPLICE	GENEM^GM1	chr6:300:+	GENEN^GN1	chr8:900:-	NO_LDAS	0.1

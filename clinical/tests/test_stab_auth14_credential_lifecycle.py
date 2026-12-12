@@ -1085,7 +1085,7 @@ class TestStructure:
             if isinstance(n, ast.FunctionDef)
             and any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "post" for d in n.decorator_list)
         ]
-        assert len(routes) == 10  # 7 AUTH-14 routes and, with AUTH-15, the enrolment-code and two recovery routes
+        assert len(routes) == 12  # 7 AUTH-14 routes, with AUTH-15 the enrolment-code and two recovery routes, and the patient portal port's two phone POSTs
         uses_auth = set()
         for fn in routes:
             text = ast.unparse(fn)
@@ -1107,13 +1107,16 @@ class TestStructure:
             "issue_mfa_enrolment_code",
             "request_mfa_recovery",
             "approve_mfa_recovery",
+            # the patient portal port: confirming the patient's own sign-in phone writes columns only the authenticator may touch
+            # (`portal_phone_start` only sends the code and keeps it in memory; it writes nothing, so it uses the session's own connection)
+            "portal_phone_confirm",
         }
         # the login routes' pinned count is untouched: this module is where the other authenticator users live
         auth_source = (ROOT / "clinical/auth_endpoints.py").read_text(encoding="utf-8")
         # 4 + AUTH-15: the two enrolment routes; 8 with HOSPITAL ONBOARDING (migration 0024, WP4): the four token routes (`/auth/activate/inspect|begin|
         # complete`, `/auth/password-reset/complete`) also run on the authenticator connection. Each carries NO session dependency, which is right: the
         # one-time token is the credential (extended, never loosened).
-        assert auth_source.count("Depends(_get_auth_data_access)") == 8
+        assert auth_source.count("Depends(_get_auth_data_access)") == 9  # 8 before the patient portal port, which adds the outside sign-in callback
 
     def test_no_route_handler_catches_everything_or_echoes_a_password(self):
         source = (ROOT / "clinical/credential_endpoints.py").read_text(encoding="utf-8")

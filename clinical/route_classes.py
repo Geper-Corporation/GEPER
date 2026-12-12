@@ -8,13 +8,19 @@ The handlers themselves stay plain functions.
 
 from __future__ import annotations
 
-from fastapi import Request, Response, status
+
+from fastapi import HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from fastapi.routing import APIRoute
 
+from clinical.body_reader import (  # noqa: F401  (re-exported: the body-limit route class lives in body_reader.py, see its docstring)
+    DEFAULT_REQUEST_BODY_LIMIT_BYTES,
+    REQUEST_BODY_LIMIT_ENV,
+    BoundedBodyRoute,
+    request_body_limit_bytes,
+)
 
-class NoEchoRoute(APIRoute):
+class NoEchoRoute(BoundedBodyRoute):
     """
     A route class whose 422 for a MALFORMED REQUEST carries where and what kind of error (`loc`, `msg`, `type`) and NEVER `input`.
 
@@ -29,7 +35,10 @@ class NoEchoRoute(APIRoute):
 
         async def handler(request: Request) -> Response:
             try:
-                return await original(request)
+                response = await original(request)
+            except HTTPException as exc:
+                self.on_refusal(exc)
+                raise
             except RequestValidationError as exc:
                 problems = [
                     {
@@ -39,8 +48,36 @@ class NoEchoRoute(APIRoute):
                     }
                     for error in exc.errors()[:20]
                 ]
-                return JSONResponse(
+                response = JSONResponse(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": problems}, headers={"Cache-Control": "no-store"}
                 )
+            self.on_response(response)
+            return response
 
         return handler
+
+    # Hooks for a subclass, plain functions on purpose: the wrapper above stays the one coroutine in the clinical HTTP layer.
+    def on_response(self, response: Response) -> None:
+        """Every answer this wrapper returns, the 422 included. Nothing to add here."""
+
+    def on_refusal(self, exc: HTTPException) -> None:
+        """An `HTTPException` on its way out (a handler's or a dependency's refusal). Nothing to add here."""
+
+
+# What every answer on the patient surface carries, refusals included: it is private to one person, so nothing may store it.
+# Only the caching rule. The security headers stay the reverse proxy's job (AUTH-11, docs/DEPLOYMENT_SECURITY_HEADERS.md).
+PRIVATE_RESPONSE_HEADERS = {"Cache-Control": "no-store"}
+
+
+class PrivateRoute(NoEchoRoute):
+    """
+    The patient surface's route class: `NoEchoRoute` (a malformed login or password change must never echo the password back) plus
+    `PRIVATE_RESPONSE_HEADERS` on every answer, whether the handler returned it or a dependency refused. A route class, not
+    middleware (AUTH-11).
+    """
+
+    def on_response(self, response: Response) -> None:
+        response.headers.update(PRIVATE_RESPONSE_HEADERS)
+
+    def on_refusal(self, exc: HTTPException) -> None:
+        exc.headers = {**(exc.headers or {}), **PRIVATE_RESPONSE_HEADERS}

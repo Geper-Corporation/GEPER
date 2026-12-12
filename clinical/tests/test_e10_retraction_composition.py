@@ -108,6 +108,13 @@ RETRACTION_COMPOSITION_EXEMPT = {
     # toward issuing an unlinked new report and losing the link. This is the
     # one gate whose correct behaviour is to not care.
     "create_amendment",
+    # `decide_breach_report` (migration 0031, India readiness) matches the words 'approved' / 'rejected', but they are the two DECISIONS a
+    # second person can take on a draft breach notification to the regulator, held in `breach_report_events`. It reads no clinical report,
+    # `reports.state` or release event, hands nothing to a consumer, and a clinical retraction has no meaning for it.
+    "decide_breach_report",
+    # `decide_qc_correction` (migration 0035, QA-BUG-010) matches the word 'approved', but it is the second person's decision on a request to
+    # correct a FAILED QC verdict of a SAMPLE. It reads no report, `reports.state` or release event and hands nothing to a consumer.
+    "decide_qc_correction",
     # PULLED INTO SCOPE BY THE w123 WIDENING, listed here rather than left to
     # be discovered, because an exemption nobody wrote down is the same thing
     # as a matcher that never matched.
@@ -379,6 +386,10 @@ EXPECTED_RETRACTION_TABLE_READERS = {
     "data_access.py::_lock_retraction_for_review",
     "data_access.py::list_retraction_reviews",
     "data_access.py::get_retraction_review_history",
+    # The staff report lists (GET /review/reports, GET /clinic/orders/{id}/reports) show the retraction as a flag, from an EXISTS
+    # in their own statement. Screens, not delivery gates: nothing here hands content to a consumer.
+    "data_access.py::list_reports",
+    "data_access.py::list_order_reports",
 }
 
 # The four DataAccess methods that ask the retraction question through the
@@ -397,6 +408,10 @@ EXPECTED_HELPER_CALLERS = {
     # ONLY a retracted report's original bytes.
     "get_final_report_artifact",
     "get_retracted_final_report_for_audit",
+    # India readiness (report-render gate): the gate that decides whether a report may be shown to a patient or a clinician composes retraction here.
+    "get_report_render_gate",
+    # Migration 0040 (option B1): no patient summary is sealed for a retracted report.
+    "seal_patient_summary",
 }
 
 

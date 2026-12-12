@@ -130,6 +130,34 @@ variant_calling:
   filter_min_qual: 20.0        # PASS filter: bcftools-tagged LowQual below this QUAL
   filter_min_depth: 10         # PASS filter: bcftools-tagged LowQual below this DP
 
+# ── Genomic extensions (pipeline/genomic_extensions) ─────────────────────────
+# Stage 3c, after variant calling and genome-build detection and BEFORE the
+# vcf_only early stop (so bridge runs get it too). Writes, under
+# <work_dir>/genomic_extensions/, inputs for the GEPER genomic engines:
+#   chrM.mpileup        samtools mpileup -r <chrM|MT|NC_012920.1> -a -B -Q <bq> -q <mq> -d 0 -f <ref> <bam>
+#                       (only if the BAM header declares a mitochondrial contig)
+#   idxstats.tsv        samtools idxstats <bam>
+#   bcftools_stats.txt  bcftools stats <filtered vcf>
+#   extensions_manifest.json  (schema kim-genomic-extensions/1, sealed)
+# Fail-safe: a failure is recorded in the manifest and never fails the run or
+# changes the BAM/VCF. A section ABSENT from a config means disabled.
+# See docs/engines/KIM_GENOMIC_EXTENSIONS.md. Like every key here, changing
+# these values changes the config fingerprint, so a checkpoint made with
+# different values is not resumable. The ONE exception is a checkpoint made before
+# this section existed: it resumes when this section is the only difference
+# (runner._verify_input_manifest, logged), because the stage runs after variant
+# calling and cannot affect any stage that checkpoint completed.
+genomic_extensions:
+  enabled: true
+  mpileup: true
+  idxstats: true
+  bcftools_stats: true
+  # samtools mpileup -Q / -q. A laboratory choice (the mitochondrial engine does
+  # not re-filter); 20/20 mirrors variant_calling's FreeBayes thresholds above.
+  mpileup_min_base_quality: 20
+  mpileup_min_mapping_quality: 20
+  timeout_seconds: 3600        # per tool invocation; a timeout is recorded as failed
+
 
 # ── Quality Control (pipeline/qc) ─────────────────────────────────────────────
 qc:

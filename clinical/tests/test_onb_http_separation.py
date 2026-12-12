@@ -168,7 +168,10 @@ def test_a_person_holding_both_roles_cannot_approve_what_they_prepared_and_anoth
     assert world.state(report) == ("under_review", None)
 
     approver = world.person("approver@org-a.test", ["Approver"])
-    done = approver.post(f"/review/reports/{report}/approval", json={"document_sha256": DOCUMENT_HASH})
+    digest = approver.get(f"/review/reports/{report}/document").json()["claims_digest"]
+    done = approver.post(
+        f"/review/reports/{report}/approval", json={"document_sha256": DOCUMENT_HASH, "claims_digest": digest}
+    )
     assert done.status_code == 204, done.text
     state, approver_id = world.state(report)
     assert state == "approved" and str(approver_id) == approver.get("/auth/me").json()["user_id"]

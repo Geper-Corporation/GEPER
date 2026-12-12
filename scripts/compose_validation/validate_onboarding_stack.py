@@ -1952,7 +1952,9 @@ def scenario_e(w: World) -> None:
         "a person holding Interpreter AND Approver cannot approve the report they prepared (two-person rule): 403, report untouched",
         f"{r.status} {r.text[:120]}",
     )
-    r = appr.client.post(f"/review/reports/{rid}/approval", {"document_sha256": DOC_SHA})
+    doc = appr.client.get(f"/review/reports/{rid}/document")  # the approval must return the claims_digest read here
+    digest = doc.json.get("claims_digest") if doc.status == 200 and isinstance(doc.json, dict) else None
+    r = appr.client.post(f"/review/reports/{rid}/approval", {"document_sha256": DOC_SHA, "claims_digest": digest})
     st = state()
     out(f"NOTE  separate Approver's approval answered {r.status} {r.text[:160]}; state now {st}")
     check(

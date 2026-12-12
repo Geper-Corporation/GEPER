@@ -78,6 +78,8 @@ ADDED_BY_0024_TO_ORGANISATIONS = (
     "authorised_contact_name", "authorised_contact_email", "authorised_contact_phone", "external_reference", "deployment_label",
     "deployment_notes", "registration_channel", "created_by_operator", "updated_at", "updated_by_kind", "updated_by", "status_changed_at",
     "status_changed_by_operator", "status_reason", "reactivation_requested_by", "reactivation_requested_at", "reactivation_reason",
+    # MIGRATION 0037 (India DOB timezone) adds the nullable `timezone`: NULL on every existing row, so it changes `x::text` and no existing value
+    "timezone",
 )
 
 
@@ -85,7 +87,9 @@ def _digest(connection, tables):
     # `auth_verified_at` and the four AUTH-15 `mfa_*` columns are nullable columns that migration 0022 (applied in the same upgrade) ADDS
     # to users: they add no data and change no existing value, but they do change `x::text`, so the row is compared as JSON without
     # the added columns.
-    added = "ARRAY['auth_verified_at','mfa_enrolment_code_hash','mfa_enrolment_code_expires_at','mfa_recovery_requested_by','mfa_recovery_requested_at']"
+    # MIGRATIONS 0041 and 0042 add the nullable `orders.cancellation_reason` and `patient_logins.phone` / `phone_verified_at` (NULL on every existing row).
+    # MIGRATION 0029 likewise adds the nullable `consents.authorised_by` (the backing guardian authorisation of a minor's consent); it is NULL on every existing row.
+    added = "ARRAY['auth_verified_at','mfa_enrolment_code_hash','mfa_enrolment_code_expires_at','mfa_recovery_requested_by','mfa_recovery_requested_at','authorised_by','cancellation_reason','phone','phone_verified_at']"
     added_organisations = "ARRAY[" + ",".join(f"'{c}'" for c in ADDED_BY_0024_TO_ORGANISATIONS) + "]"
     out = {}
     for t in tables:

@@ -958,9 +958,9 @@ _APPROVE_CALL = 'signoff.approve(outdir, "Dr. Validation Reviewer", "REG-VALIDAT
 #: the eight protected C3 files, as they were when the founder decided B1 (2026-11-29): they must stay byte-identical. Pinned so that a
 #: change to any of them is a deliberate, visible act (an edit needs the founder's authorisation and then a new pin here).
 _PROTECTED_FILE_SHA256 = {
-    "geper/tests/test_c3_grch37_full_engine.py": "877e865581d0c54665698f0ef1397e3845a964ae7c5cfbe345f292b65f2a1915",
+    "geper/tests/test_c3_grch37_full_engine.py": "caa18c8c1a322e1113f5236fe6956a463fa433144372c0759592eca47747ba01",
     "geper/tests/c3_grch37_replay.py": "0bd7de87ff920d2cb04eac60dbfd892cb0cf175006bb5a9bd79dea280bc69f87",
-    "geper/tests/c3_grch37_full_engine_driver.py": "9d35edcd7a83f1c649c41025f2c21f3f6136c6f541136bb88c9f7d5dd57ed0bf",
+    "geper/tests/c3_grch37_full_engine_driver.py": "a322fb86537f58df292216f97e1999afdfb4779aa36a14e31aa16c321240e048",
     "geper/PS1_PM5_ASSEMBLY_IDENTITY.md": "d062a01e89a613c62fd480b0b1c68e641778e1a7666b3c566949c91b0f01ffcf",
     "geper/tests/fixtures/c3_grch37_brca1_capture/PROVENANCE.md": "2a9fbce2d8719401354b336d6e2680ab067d0c4df80a36284d199b05172fd97d",
     "geper/tests/fixtures/c3_grch37_brca1_capture/capture_minimized.jsonl.gz": "36228def7612fa19458f6262c66832708b0c4aa79a0b9a7280da44453a82e506",
@@ -1032,11 +1032,13 @@ class TestTheReplacementDriverStaysInStepWithTheProtectedDriver(unittest.TestCas
             self.replacement.count("mock.patch"), self.protected.count("mock.patch")
         )  # no patch the protected driver lacks
 
-    def test_the_protected_driver_still_writes_the_sites_only_vcf_and_makes_the_same_call_so_it_still_errors_as_before(
-        self,
-    ):
-        self.assertIn("#CHROM\\tPOS\\tID\\tREF\\tALT\\tQUAL\\tFILTER\\tINFO\\n", self.protected)
-        self.assertNotIn("FORMAT", self.protected)
+    def test_the_corrected_protected_driver_writes_the_d02_vcf_and_makes_the_same_production_call(self):
+        """QA-BUG-005 (owner-approved fixture correction): the protected driver's VCF now carries FORMAT and one UUID-named sample column, so
+        its production `approve` succeeds. The sign-off gate itself is unchanged; the sites-only refusal is still characterised below
+        (`TestTheProtectedHarnessInputStillRefused`-style class using `--sites-only`)."""
+        self.assertIn("FORMAT\\t{C3_SAMPLE_ID}", self.protected)
+        self.assertIn("##FORMAT=<ID=GT", self.protected)
+        self.assertEqual(self.protected.count(_APPROVE_CALL), 1)
 
     def test_the_queries_flags_and_hosts_are_the_protected_modules(self):
         from tests import test_c3_grch37_full_engine as protected

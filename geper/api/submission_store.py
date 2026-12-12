@@ -47,6 +47,7 @@ class Submission:
         updated_at: Optional[str] = None,
         sample_id: Optional[str] = None,
         caller_manifest: Optional[dict] = None,
+        analysis_inputs: Optional[dict] = None,
     ):
         self.id = id
         self.org_id = org_id
@@ -70,6 +71,11 @@ class Submission:
         # the VCF by the worker, never a verdict: None (absent, and every row written before the column existed) means no
         # attestation. A bare boolean is no longer accepted; the legacy `variant_caller_completed` column is ignored.
         self.caller_manifest = caller_manifest if isinstance(caller_manifest, dict) else None
+        # Per-case inputs for the analysis workflow (geper/api/analysis_workflow_step.py), as submitted: which layers were ordered
+        # for this sample, the sample's declared sex, and organisation-relative paths to idxstats / chrM pileup / PED / parental VCF
+        # files. Evidence to be resolved and checked by the worker, never trusted. NULL = none supplied: only the small-variant
+        # layer is ordered (what every submission did before this existed).
+        self.analysis_inputs = analysis_inputs if isinstance(analysis_inputs, dict) else None
         self.created_at = created_at or datetime.utcnow().isoformat()
         self.updated_at = updated_at or datetime.utcnow().isoformat()
 
@@ -171,6 +177,9 @@ class SubmissionStore:
             # unused: a boolean never attests completion.
             if "caller_manifest" not in columns:
                 conn.execute("ALTER TABLE submissions ADD COLUMN caller_manifest TEXT")
+            # analysis_inputs: the per-case analysis-workflow inputs as JSON (NULL = none supplied). Added in place like the above.
+            if "analysis_inputs" not in columns:
+                conn.execute("ALTER TABLE submissions ADD COLUMN analysis_inputs TEXT")
             # Retry/claim bookkeeping (added in place, like sample_id; older rows read as NULL / 0):
             #   failure_code  the clinical exception reason code of the last failure (what makes a retry eligible)
             #   claimed_by    the worker that holds (or last held) the job
@@ -236,6 +245,7 @@ class SubmissionStore:
         qc_metrics: Optional[dict] = None,
         sample_id: Optional[str] = None,
         caller_manifest: Optional[dict] = None,
+        analysis_inputs: Optional[dict] = None,
     ) -> Submission:
         """Create a new submission or return existing if submission_key is known.
 
@@ -259,6 +269,7 @@ class SubmissionStore:
             qc_metrics=qc_metrics,
             sample_id=sample_id,
             caller_manifest=caller_manifest,
+            analysis_inputs=analysis_inputs,
         )
         return submission
 
@@ -275,6 +286,7 @@ class SubmissionStore:
         qc_metrics: Optional[dict] = None,
         sample_id: Optional[str] = None,
         caller_manifest: Optional[dict] = None,
+        analysis_inputs: Optional[dict] = None,
     ) -> Tuple[Submission, bool]:
         """Same as `create_submission`, but also says WHICH of the two things
         happened: `(submission, replayed)` where `replayed` is True when this
@@ -308,7 +320,7 @@ class SubmissionStore:
                 """
                 SELECT id, order_id, status, interpretation_id, error_message, sample_id,
                        vcf_path, assembly, sample_ref, consent_ref, hpo_terms, qc_metrics,
-                       caller_manifest
+                       caller_manifest, analysis_inputs
                 FROM submissions
                 WHERE org_id = ? AND submission_key = ?
                 """,
@@ -330,6 +342,7 @@ class SubmissionStore:
                     stored_hpo,
                     stored_qc,
                     stored_manifest,
+                    stored_analysis_inputs,
                 ) = existing
                 # JOB-05: a replay must be the SAME request. Compare what is stored with what was sent.
                 differences = [
@@ -344,6 +357,7 @@ class SubmissionStore:
                         ("hpo_terms", json.loads(stored_hpo or "{}"), hpo_terms or {}),
                         ("qc_metrics", json.loads(stored_qc or "{}"), qc_metrics or {}),
                         ("caller_manifest", _loads_or_none(stored_manifest), caller_manifest),
+                        ("analysis_inputs", _loads_or_none(stored_analysis_inputs), analysis_inputs),
                     )
                     if stored != sent
                 ]
@@ -369,6 +383,7 @@ class SubmissionStore:
                         hpo_terms=hpo_terms,
                         qc_metrics=qc_metrics,
                         caller_manifest=_loads_or_none(stored_manifest),
+                        analysis_inputs=_loads_or_none(stored_analysis_inputs),
                     ),
                     True,
                 )
@@ -379,9 +394,9 @@ class SubmissionStore:
                 INSERT INTO submissions (
                     id, org_id, order_id, submission_key, vcf_path, assembly, sample_ref,
                     consent_ref, status, hpo_terms, qc_metrics, created_at, updated_at,
-                    sample_id, caller_manifest
+                    sample_id, caller_manifest, analysis_inputs
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     submission_id,
@@ -399,6 +414,7 @@ class SubmissionStore:
                     now,
                     sample_id,
                     None if caller_manifest is None else json.dumps(caller_manifest, sort_keys=True),
+                    None if analysis_inputs is None else json.dumps(analysis_inputs, sort_keys=True),
                 ),
             )
             conn.commit()
@@ -420,6 +436,7 @@ class SubmissionStore:
                 created_at=now,
                 updated_at=now,
                 caller_manifest=caller_manifest,
+                analysis_inputs=analysis_inputs,
             ),
             False,
         )
@@ -432,7 +449,7 @@ class SubmissionStore:
                 SELECT id, org_id, order_id, submission_key, vcf_path, assembly, sample_ref,
                        consent_ref, status, interpretation_id, run_document_ref,
                        error_message, hpo_terms, qc_metrics, created_at, updated_at,
-                       sample_id, caller_manifest
+                       sample_id, caller_manifest, analysis_inputs
                 FROM submissions
                 WHERE id = ?
                 """,
@@ -462,6 +479,7 @@ class SubmissionStore:
             updated_at=row[15],
             sample_id=row[16],
             caller_manifest=_loads_or_none(row[17]),
+            analysis_inputs=_loads_or_none(row[18]),
         )
 
     def get_queued_submissions(self, limit: int = 10) -> list[Submission]:
@@ -480,7 +498,7 @@ class SubmissionStore:
                 SELECT id, org_id, order_id, submission_key, vcf_path, assembly, sample_ref,
                        consent_ref, status, interpretation_id, run_document_ref,
                        error_message, hpo_terms, qc_metrics, created_at, updated_at,
-                       sample_id, caller_manifest
+                       sample_id, caller_manifest, analysis_inputs
                 FROM (
                     SELECT *, ROW_NUMBER() OVER (PARTITION BY org_id ORDER BY created_at ASC, id ASC) AS org_rank
                     FROM submissions
@@ -502,7 +520,7 @@ class SubmissionStore:
                 SELECT id, org_id, order_id, submission_key, vcf_path, assembly, sample_ref,
                        consent_ref, status, interpretation_id, run_document_ref,
                        error_message, hpo_terms, qc_metrics, created_at, updated_at,
-                       sample_id, caller_manifest
+                       sample_id, caller_manifest, analysis_inputs
                 FROM submissions
                 WHERE status = ?
                 ORDER BY created_at ASC
@@ -535,6 +553,7 @@ class SubmissionStore:
             updated_at=row[15],
             sample_id=row[16],
             caller_manifest=_loads_or_none(row[17]),
+            analysis_inputs=_loads_or_none(row[18]),
         )
 
     def update_status(

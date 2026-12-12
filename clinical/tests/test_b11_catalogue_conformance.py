@@ -93,6 +93,10 @@ WEB_ONLY_FUNCTIONS_0024 = (
     "tenant_organisation_update_profile",
 )
 INVITATION_TABLE_0024 = "staff_invitations"
+# MIGRATION 0026: analysis-layer result documents are written by the pipeline worker's System principal only
+# (DataAccess.record_genomic_result_documents). 0026 grants column INSERT on `genomic_result_documents` to `clinical_worker` and only
+# SELECT to `clinical_web`; a refusal of the INSERT for the request role is by design (no web route writes a result document).
+GENOMIC_RESULT_INSERT_0026 = "insert into genomic_result_documents"
 LEGACY_MODE_INTERNAL_BINDER = "_tenant_bind"
 PRIVATE_SCHEMA = "clinical_private"
 
@@ -223,6 +227,8 @@ class TestEveryStatementIsExplainedByTheDocumentedPartition:
                 return f"organisation write closed to {role} by 0024 (the platform operator / provisioning creates, only the request role disables)"
         if role == WORKER and (any(f in low for f in WEB_ONLY_FUNCTIONS_0024) or re.search(rf"\bfrom\s+(?:public\.)?{INVITATION_TABLE_0024}\b", low)):
             return "0024: the invitation functions and table are granted to the request role (clinical_web) only; the worker has none"
+        if role == WEB and low.startswith(GENOMIC_RESULT_INSERT_0026):
+            return "0026: genomic result documents are inserted by the worker (System principal) only; clinical_web holds SELECT"
         if LEGACY_MODE_INTERNAL_BINDER in low:
             return "legacy test mode only: the internal tenant binder, executable by no application role (0022); fails closed on a restricted connection"
         if where.startswith(("clinical/retention.py", "clinical/maintenance.py")):

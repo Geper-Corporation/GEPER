@@ -149,7 +149,7 @@ def new_run(su, dao, w, assembly="GRCh38", patient=None, vcf_days=None):
             )
         su.commit()
         w.tests[assembly] = test_id
-    patient_id = patient or dao.create_patient(w.reader, "Test", date(1990, 1, 1), "M")
+    patient_id = patient or dao.create_patient(w.reader, f"Test {uuid.uuid4().hex[:8]}", date(1990, 1, 1), "M")  # a distinct name per run: QA-BUG-002 duplicate detection
     consent_id = dao.record_consent(w.reader, patient_id, "testing")
     order_id = dao.create_order(
         w.reader,
@@ -616,14 +616,22 @@ class TestSubmit:
             "not eligible until validated"
         )
         # fresh checks apply to the new call set: a QC failure on its sample blocks validation
-        with su.cursor() as cur:
-            cur.execute("UPDATE samples SET qc_status = 'failed' WHERE sample_id = %s", (world.run.sample,))
-        su.commit()
+        tamper(  # owner-level edit: a failed QC verdict is final for ordinary paths (migration 0035), so that guard is lifted for the statement
+            su,
+            "UPDATE samples SET qc_status = 'failed' WHERE sample_id = %s",
+            (world.run.sample,),
+            table="samples",
+            trigger="trg_samples_failed_qc_is_final",
+        )
         with pytest.raises(CallSetConflictError, match="QC"):
             dao.validate_call_set(world.interp2, fresh)
-        with su.cursor() as cur:
-            cur.execute("UPDATE samples SET qc_status = 'passed' WHERE sample_id = %s", (world.run.sample,))
-        su.commit()
+        tamper(  # owner-level edit: a failed QC verdict is final for ordinary paths (migration 0035), so that guard is lifted for the statement
+            su,
+            "UPDATE samples SET qc_status = 'passed' WHERE sample_id = %s",
+            (world.run.sample,),
+            table="samples",
+            trigger="trg_samples_failed_qc_is_final",
+        )
         dao.validate_call_set(world.interp2, fresh)
         assert [r["call_set_id"] for r in dao.list_patient_validated_call_sets(world.reader, world.run.patient)] == [
             fresh

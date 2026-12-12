@@ -29,6 +29,15 @@ the clinical structural guards) count those copies and fail. **Remove or merge w
 | Kim pipeline tests | same | `kim_pipeline/requirements*.txt` |
 | Clinical tests | same | `clinical/requirements.txt` + `bcrypt` |
 
+## Quick start (do this first, in every fresh checkout)
+
+```bash
+pip install -e .        # from the repository root: makes the `shared` package importable, including in subprocesses
+```
+
+Without it the Kim pipeline CLI (`kim_pipeline/main.py`) refuses to start and says so (exit code 2); before this check it failed deep in an
+import with `No module named 'shared'` (QA-ENV-008), and the Kim tests that spawn `main.py` failed the same way.
+
 ```bash
 python3.12 -m venv .venv-geper && . .venv-geper/bin/activate
 pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1

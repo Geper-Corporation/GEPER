@@ -493,12 +493,14 @@ class TestBP7(unittest.TestCase):
         result = ACMGRuleEngine().evaluate(variant_dict=_TP53_SYNONYMOUS)
         self.assertEqual(result["all_criteria"]["BP7"]["status"], "not_evaluated")
 
-    def test_synonymous_with_no_splice_evidence_at_all_triggers_low_confidence(self):
-        """Real: TP53 c.525C>T (p.Arg175=) -- the same real record `test_ps1_pm5.py` validates; BP7 itself only consumes is_synonymous + each predictor's own result dict."""
+    def test_synonymous_with_no_splice_evidence_at_all_is_not_evaluated(self):
+        """Real: TP53 c.525C>T (p.Arg175=). BP7 is "synonymous AND splice prediction shows no impact"; with no splice
+        predictor answering, the second half is unknown, so BP7 is not evaluated (India readiness ACMG audit, finding 3;
+        it used to trigger at Low confidence on half its definition)."""
         result = ACMGRuleEngine().evaluate(**_synonymous_kwargs())
         bp7 = result["all_criteria"]["BP7"]
-        self.assertEqual(bp7["status"], "triggered")
-        self.assertEqual(bp7["confidence"], "Low")
+        self.assertEqual(bp7["status"], "not_evaluated")
+        self.assertIn("no splice predictor", bp7["rationale"])
 
     def test_synonymous_with_mmsplice_no_effect_triggers(self):
         result = ACMGRuleEngine().evaluate(mmsplice_result=no_effect_mmsplice(), **_synonymous_kwargs())
@@ -561,9 +563,8 @@ class TestBP7(unittest.TestCase):
             **_synonymous_kwargs(),
         )
         bp7 = result["all_criteria"]["BP7"]
-        self.assertEqual(
-            bp7["status"], "triggered"
-        )  # no MMSplice/SpliceFormer/SpliceBERT evidence at all -> low-confidence trigger, unaffected by ensemble_result
+        # No MMSplice/SpliceFormer/SpliceBERT evidence at all -> not evaluated; ensemble_result does not stand in for one.
+        self.assertEqual(bp7["status"], "not_evaluated")
         self.assertNotIn("ensemble", " ".join(bp7["evidence_sources"]).lower())
 
 

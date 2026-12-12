@@ -1,0 +1,13 @@
+##fileformat=VCFv4.2
+##source=SYNTHETIC_FIXTURE_geper_engine_small_variant_no_patient_data
+##reference=GRCh38
+##contig=<ID=17,length=83257441>
+##contig=<ID=13,length=114364328>
+##contig=<ID=7,length=159345973>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allele depths">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	SYNTH_S1
+7	117559590	.	G	A	60	PASS	.	GT:AD:DP	0/1:30:30:60
+13	32338100	.	C	T	60	PASS	.	GT:AD:DP	0/1:28:32:60
+17	43094298	.	A	C	60	PASS	.	GT:AD:DP	0/1:41:9:50

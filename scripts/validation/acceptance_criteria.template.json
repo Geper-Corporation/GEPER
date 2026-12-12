@@ -1,0 +1,38 @@
+{
+  "schema": "geper.validation_acceptance/1",
+  "_note": "Every threshold is null on purpose. The laboratory director sets them, names themselves in approved_by/approved_at, and keeps this file under document control. Engineering does not set acceptance criteria.",
+  "approved_by": null,
+  "approved_at": null,
+  "approver_role": null,
+  "studies": {
+    "V-1": {
+      "snv_recall_min": null,
+      "snv_precision_min": null,
+      "indel_recall_min": null,
+      "indel_precision_min": null,
+      "snv_recall_ci_lower_min": null,
+      "indel_recall_ci_lower_min": null,
+      "genotype_concordance_min": null
+    },
+    "V-2": {
+      "min_pairwise_genotype_concordance": null,
+      "classification_reproducible_required": null
+    },
+    "V-3": {
+      "three_tier_agreement_min": null,
+      "five_tier_agreement_min": null,
+      "kappa_min": null,
+      "major_discordances_max": null,
+      "min_variants": null
+    },
+    "V-4": {
+      "three_tier_agreement_min": null,
+      "major_discordances_max": null,
+      "min_variants": null
+    },
+    "V-6": {
+      "specificity_min": null,
+      "min_samples": null
+    }
+  }
+}

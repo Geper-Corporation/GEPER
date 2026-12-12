@@ -535,6 +535,13 @@ POST /interpretations
                                              reference. Absent / invalid =
                                              NOT attested (fail closed); only
                                              a zero-variant order needs it
+    "analysis_inputs": { ... },              optional; per-case inputs of the
+                                             genomic analysis layers
+                                             (ordered_layers, declared_sex,
+                                             files inside the organisation's
+                                             directory, parent_vcfs). Absent
+                                             = ordered layers are
+                                             unavailable, never negative
     "variant_caller_completed": null         REMOVED: any non-null value is
                                              refused with 422 (a boolean flag
                                              is not evidence); send

@@ -200,6 +200,10 @@ assert set(INSERT_ONLY_FOR_APP) <= set(DELETE_REVOKED), INSERT_ONLY_FOR_APP
 assert set(COLUMN_SCOPED_FOR_APP) <= set(DELETE_REVOKED), COLUMN_SCOPED_FOR_APP
 
 
+# QA-BUG-002: these fixtures register several patients with one identity in one organisation; the clinician decision is stated explicitly.
+_TWIN_OK = {"action": "register_anyway", "reason": "test fixture registers identical patients"}
+
+
 def _login_dsn(role: str) -> str:
     return DSN
 
@@ -256,6 +260,11 @@ def conn(request):
             cur.execute(f"ALTER ROLE {role} LOGIN PASSWORD '{_LOCAL_TEST_PASSWORD}'")
         cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
         if precutover(request):
+            # newest first: 0044 references `platform_operators`, which 0024 creates; 0042 and 0041 only add columns and a function body that the older rollbacks do not read
+            cur.execute(ROLLBACK_0024.with_name("0045_record_provenance.rollback.sql").read_text(encoding="utf-8"))
+            cur.execute(ROLLBACK_0024.with_name("0044_hospital_directory.rollback.sql").read_text(encoding="utf-8"))
+            cur.execute(ROLLBACK_0024.with_name("0042_patient_login_phone.rollback.sql").read_text(encoding="utf-8"))
+            cur.execute(ROLLBACK_0024.with_name("0041_order_cancellation_reason.rollback.sql").read_text(encoding="utf-8"))
             cur.execute(ROLLBACK_0024.read_text(encoding="utf-8"))
             cur.execute(ROLLBACK_0023.read_text(encoding="utf-8"))
     connection.commit()
@@ -386,7 +395,7 @@ def seeded(dao, conn, tenant):
         )
     conn.commit()
 
-    patient_id = dao.create_patient(session, "Test", date(1990, 1, 1), "M")
+    patient_id = dao.create_patient(session, "Test", date(1990, 1, 1), "M", duplicate_decision=_TWIN_OK)
     consent_id = dao.record_consent(session, patient_id, "testing")
     order_id = dao.create_order(
         session,
@@ -940,7 +949,7 @@ class TestAnApprovedReportAdmitsOnlyReleaseAndTombstone:
         # passing test out of a constraint.
         value = {
             "content_hash": "b" * 64,
-            "approver_id": other_user,  # ISO 15189 7.4.1.5 c): the authoriser
+            "approver_id": other_user,  # NABL 112A 6(j)(i) (ISO 15189:2022 Cl. 7.4.1): the authoriser
             "approved_at": datetime.datetime(  # identity must stay retrievable
                 2027, 1, 1, tzinfo=timezone.utc
             ),

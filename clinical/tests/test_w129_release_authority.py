@@ -7,7 +7,7 @@ actor EXISTS, not that the actor is PERMITTED.
 
 `_approve_report` already carries the stronger pattern, twenty lines of whose
 docstring exist to explain why checking the recorded actor's role as well as
-the session's is necessary (clinical/data_access.py, ISO 15189 7.4.1.5 c)).
+the session's is necessary (clinical/data_access.py, NABL 112A 6(j)(i) (ISO 15189:2022 Cl. 7.4.1)).
 `_release_report` does the identity half -- "SELECT 1 FROM users WHERE org_id
 = %s AND user_id = %s" -- and omits the authority half entirely.
 `require_release` and `create_amendment` do neither.

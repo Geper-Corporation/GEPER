@@ -922,6 +922,11 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
             # behavioural halves in `test_genome_map_endpoints.py`.
             "/clinic/patients/{patient_id}/genome/map",
             "/clinic/patients/{patient_id}/genome/map/{name}",
+            # Migration 0026: the two read-only analysis-layer result routes, on the same property (staff session, role gate
+            # first, organisation from Session.org_id, audited as genome_read); behavioural halves in
+            # `test_genomic_result_storage.py::TestClinicianRoutes`.
+            "/clinic/patients/{patient_id}/genome/results",
+            "/clinic/patients/{patient_id}/genome/results/{analysis_type}",
             # Milestone 1. THE SIXTH, on the SAME property and nothing else: `GET /clinic/patients/{patient_id}` is a
             # READ-ONLY STAFF route behind `clinical.endpoints._get_session` (the loop below PROVES it). `read_patient`
             # gates on role first (Orderer, Interpreter, Approver), binds `org_id` from `Session.org_id` and never from
@@ -929,6 +934,11 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
             # not exist. (`GET /clinic/patients/{patient_id}/consents` shares the path already exempted above.)
             # Behavioural halves: `test_staff_read_endpoints.py::TestOrganisationIsolation` and `::TestTheRoleMatrix`.
             "/clinic/patients/{patient_id}",
+            # INDIA COMPLIANCE ENGINEERING (migration 0029): guardian consent. Three STAFF routes behind `clinical.endpoints._get_session` (the loop below
+            # PROVES it): record a guardian, and record / list the guardian authorisations of one patient. The organisation is bound from `Session.org_id`;
+            # a patient of another organisation is answered as not found; each is audited. Behavioural halves: `test_india_guardian_consent.py`.
+            "/clinic/patients/{patient_id}/guardians",
+            "/clinic/patients/{patient_id}/guardian-authorisations",
             # AUTH-14. THE SEVENTH AND EIGHTH, on the SAME property and nothing else: `POST /admin/patient-logins/{id}/password`
             # and `.../unlock` are STAFF routes behind `clinical.endpoints._get_session` (the loop below PROVES it). They name a
             # CREDENTIAL, as `.../disabled` above does, resolve it inside `Session.org_id`, and answer another organisation's
@@ -987,6 +997,12 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
             # which the row above asserts.
             "/portal/me/reports",
             "/portal/me/reports/{report_id}",
+            # Migration 0040 (option B1). The sealed plain-language summary of ONE of the patient's own released reports; `report_id` is a RESOURCE
+            # identifier, the patient is bound from the session, and every miss is the anonymous refusal (test_patient_report_summary.py).
+            "/portal/me/reports/{report_id}/summary",
+            # Migration 0039. The patient asks for ONE of their own orders to be cancelled. `order_id` is a RESOURCE identifier bound to the
+            # session's patient and organisation (isolation rows: test_order_cancellation_requests.py); no patient identifier in any channel.
+            "/portal/me/tests/{order_id}/cancellation-requests",
             # w136. The report SERIES. No identifier in any channel, and no
             # classification in the body -- it is deliberately not the held
             # `/patients/{patient_id}/variant-trends`, which the row above
@@ -995,6 +1011,26 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
             # AUTH-14. The patient changes THEIR OWN password: no identifier in any channel (the credential is the session's),
             # the current password is required and checked like login's, and the route ends the calling session.
             "/portal/password",
+            # INDIA-READINESS / DPDP s.11 (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, G-3). The patient's OWN data summary: counts,
+            # consent statuses, recipients from release_events, declared processors. No identifier in any channel.
+            "/portal/me/data-summary",
+            # INDIA-READINESS / DPDP ss.12-14 (migration 0027): the patient's OWN requests (GET lists, POST records). No identifier.
+            "/portal/me/requests",
+            # INDIA COMPLIANCE ENGINEERING: the published response period for each kind of request. Read-only, no identifier in any channel.
+            "/portal/me/request-timelines",
+            # Patient portal port. Three read-only GETs bound from the session: no identifier in any channel.
+            "/portal/me/account",
+            "/portal/me/test-details",
+            "/portal/me/consents",
+            # The e-mailed sign-in code: is one waiting, and here it is. No identifier; the challenge is a signed cookie.
+            "/portal/login/code",
+            # "Continue with Google / Microsoft": which are offered, the way out, and the way back. Patients only.
+            "/portal/oauth/providers",
+            "/portal/oauth/{provider}/start",
+            "/portal/oauth/{provider}/callback",
+            # The patient's own mobile number for text-message sign-in codes: status, ask-for-a-code, confirm, forget.
+            "/portal/phone",
+            "/portal/phone/confirm",
         }, served
 
     def test_no_administrative_operation_is_reachable_from_a_NON_administrative_module(self):

@@ -1,22 +1,22 @@
-"""Guard for the CI treatment of the 18 protected C3 tests (founder decision 2026-11-29).
+"""Guard for the CI treatment of the protected C3 full-engine tests (QA-BUG-005, founder-approved correction of the protected fixture).
 
-The 18 protected tests of ``geper/tests/test_c3_grch37_full_engine.py`` error or fail BY DESIGN in the ``geper-tests`` CI job: the
-protected harness signs a sites-only VCF and the RPT-10 gate refuses it (``SignoffError ... (sample_identity_missing)``). The founder
-decided to PRESERVE them (in the repository, byte-identical, runnable locally, not retired) and to exclude them in CI by EXPLICIT
-TEST-ID DESELECTION ONLY, with tracking for resolution (docs/review/C3_PROTECTED_TESTS_CI_EXCLUSIONS.md).
+HISTORY. Until this correction the 18 protected tests of ``geper/tests/test_c3_grch37_full_engine.py`` errored or failed BY DESIGN in the
+``geper-tests`` CI job: the driver signed a sites-only VCF and the RPT-10 gate refused it (``SignoffError ... (sample_identity_missing)``),
+so the founder decided (2026-11-29) to preserve them byte-identical and deselect them by id. The founder has now APPROVED correcting the
+protected FIXTURE (the driver now writes a VCF with FORMAT and exactly one platform-shaped sample column; the one assertion that pinned the
+hash version of a sites-only document now pins the version of a document that names a sample). The sign-off gate is NOT changed.
 
-This module pins that decision so it cannot drift silently. It needs no torch, no database and no network, and it imports none of
-the protected files (it parses them with ``ast`` and hashes their bytes).
+THE NEW STATE, pinned here so it cannot drift silently (no torch, no database, no network; the protected files are parsed with ``ast`` and
+their bytes hashed, never imported):
 
-* the 18 ids are written out below as a literal, so editing the workflow AND the id list AND the tracking document together is
-  still caught;
-* the workflow's ``--deselect`` list == ``c3_ci_deselected_ids.txt`` == the literal == the ids in the tracking document;
-* the geper job's pytest command contains no ``-k``, no ``--ignore``, no ``-m`` expression and no other ``--deselect``;
-* every deselected id still exists in the protected file, every one has a same-named replacement test in ``geper/api/tests``, and
-  the eight protected files still have the recorded SHA-256 (the tests are preserved, not retired and not edited).
+* the geper job's pytest command is the base command and NOTHING else: no ``--deselect``, no ``-k``, no ``--ignore``, no ``-m``;
+* ``c3_ci_deselected_ids.txt`` no longer exists and the tracking document is CLOSED (and lists no deselect fragment);
+* the eight protected C3 files have the recorded SHA-256 (two of them were deliberately re-pinned for this correction);
+* the driver's VCF has the D-02 shape (FORMAT + one UUID-named sample column) and the driver still calls the production ``signoff.approve``
+  and nothing weaker (no patch of ``signoff``, no ``structural_completeness`` bypass);
+* the 18 ids still exist in the protected file and each still has a same-named replacement test (the replacement harness is kept).
 
-The checks are functions of TEXT, so the negative controls at the bottom feed them mutated in-memory copies and require a
-complaint (nothing on disk is touched).
+The checks are functions of TEXT, so the negative controls at the bottom feed them mutated in-memory copies and require a complaint.
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ import yaml
 GEPER_DIR = Path(__file__).resolve().parent.parent
 REPO = GEPER_DIR.parent
 WORKFLOW = REPO / ".github" / "workflows" / "pytest.yml"
-ID_LIST = GEPER_DIR / "tests" / "c3_ci_deselected_ids.txt"
 TRACKING_DOC = REPO / "docs" / "review" / "C3_PROTECTED_TESTS_CI_EXCLUSIONS.md"
 PROTECTED_TEST_FILE = "geper/tests/test_c3_grch37_full_engine.py"
 REPLACEMENT_FILE = GEPER_DIR / "api" / "tests" / "test_c3_grch37_full_engine_platform_identity.py"
@@ -71,11 +70,11 @@ REPLACEMENT_CLASS = {
     "TestAnUnrecordedRequestStopsTheRealEngine": "TestAnUnrecordedRequestStopsTheRealEnginePlatformIdentity",
 }
 
-# The eight protected C3 files (recorded in the engineering scratch area as c3_hashes_start.txt, before this work).
+# The eight protected C3 files. Two (the driver and the test module) were re-pinned by the QA-BUG-005 correction; the other six are unchanged.
 PROTECTED_SHA256 = {
-    "geper/tests/test_c3_grch37_full_engine.py": "877e865581d0c54665698f0ef1397e3845a964ae7c5cfbe345f292b65f2a1915",
+    "geper/tests/test_c3_grch37_full_engine.py": "caa18c8c1a322e1113f5236fe6956a463fa433144372c0759592eca47747ba01",
     "geper/tests/c3_grch37_replay.py": "0bd7de87ff920d2cb04eac60dbfd892cb0cf175006bb5a9bd79dea280bc69f87",
-    "geper/tests/c3_grch37_full_engine_driver.py": "9d35edcd7a83f1c649c41025f2c21f3f6136c6f541136bb88c9f7d5dd57ed0bf",
+    "geper/tests/c3_grch37_full_engine_driver.py": "a322fb86537f58df292216f97e1999afdfb4779aa36a14e31aa16c321240e048",
     "geper/PS1_PM5_ASSEMBLY_IDENTITY.md": "d062a01e89a613c62fd480b0b1c68e641778e1a7666b3c566949c91b0f01ffcf",
     "geper/tests/fixtures/c3_grch37_brca1_capture/PROVENANCE.md": "2a9fbce2d8719401354b336d6e2680ab067d0c4df80a36284d199b05172fd97d",
     "geper/tests/fixtures/c3_grch37_brca1_capture/capture_minimized.jsonl.gz": "36228def7612fa19458f6262c66832708b0c4aa79a0b9a7280da44453a82e506",
@@ -147,12 +146,8 @@ def workflow_problems(workflow_text: str, expected_repo_ids: list[str]) -> list[
             problems.append(f"forbidden option in the geper job's pytest command: {word!r}")
     if len(deselected) != len(set(deselected)):
         problems.append("a --deselect id is listed twice")
-    expected_ci = sorted(_ci_form(i) for i in expected_repo_ids)
-    if sorted(deselected) != expected_ci:
-        problems.append(
-            "workflow --deselect ids differ from the expected 18: missing "
-            f"{sorted(set(expected_ci) - set(deselected))}, extra {sorted(set(deselected) - set(expected_ci))}"
-        )
+    if deselected:
+        problems.append(f"the geper job deselects tests (QA-BUG-005: none may be deselected): {sorted(deselected)}")
     for where, env in [("job env", job.get("env") or {})] + [
         (f"step {s.get('name')!r} env", s.get("env") or {}) for s in job["steps"]
     ]:
@@ -167,34 +162,33 @@ def workflow_problems(workflow_text: str, expected_repo_ids: list[str]) -> list[
     return problems
 
 
-def id_list_problems(list_text: str, expected_repo_ids: list[str]) -> list[str]:
-    lines = [ln for ln in list_text.splitlines() if ln.strip()]
+def tracking_doc_problems(doc_text: str) -> list[str]:
     problems = []
-    if len(lines) != len(set(lines)):
-        problems.append("c3_ci_deselected_ids.txt lists an id twice")
-    if any(ln != ln.strip() or ln.startswith("#") for ln in lines):
-        problems.append("c3_ci_deselected_ids.txt must hold one bare id per line (no comments, no spaces)")
-    if sorted(lines) != sorted(expected_repo_ids):
-        problems.append(
-            f"c3_ci_deselected_ids.txt differs from the 18: missing {sorted(set(expected_repo_ids) - set(lines))}, "
-            f"extra {sorted(set(lines) - set(expected_repo_ids))}"
-        )
+    if not re.search(r"Tracking status:\s*CLOSED\b", doc_text):
+        problems.append("the tracking document does not carry 'Tracking status: CLOSED'")
+    if re.search(r"--deselect\s+tests/test_c3_", doc_text) and "HISTORICAL" not in doc_text:
+        problems.append("the tracking document still presents a deselect fragment as current")
     return problems
 
 
-def tracking_doc_problems(doc_text: str, expected_repo_ids: list[str]) -> list[str]:
+def driver_problems(driver_text: str) -> list[str]:
+    """The corrected driver: D-02 shaped VCF, the production sign-off, no bypass."""
     problems = []
-    found = _ID_IN_DOC.findall(doc_text)
-    if set(found) != set(expected_repo_ids):
-        problems.append(
-            f"tracking document ids differ from the 18: missing {sorted(set(expected_repo_ids) - set(found))}, "
-            f"extra {sorted(set(found) - set(expected_repo_ids))}"
-        )
-    fragment = _CI_ID_IN_DOC.findall(doc_text)
-    if sorted(fragment) != sorted(_ci_form(i) for i in expected_repo_ids):
-        problems.append("the CI deselect fragment in the tracking document is not the 18 ids")
-    if not re.search(r"Tracking status:\s*OPEN\b", doc_text):
-        problems.append("the tracking document does not carry 'Tracking status: OPEN'")
+    if "FORMAT\\t{C3_SAMPLE_ID}" not in driver_text or "##FORMAT=<ID=GT" not in driver_text:
+        problems.append("the driver's VCF no longer carries FORMAT and a sample column")
+    m = re.search(r'C3_SAMPLE_ID = "([0-9a-f-]{36})"', driver_text)
+    if m is None:
+        problems.append("the driver has no C3_SAMPLE_ID platform-shaped UUID")
+    else:
+        import uuid as _uuid
+
+        if str(_uuid.UUID(m.group(1))) != m.group(1):
+            problems.append("C3_SAMPLE_ID is not a canonical lower-case UUID")
+    if driver_text.count('signoff.approve(outdir, "Dr. Validation Reviewer", "REG-VALIDATION-0", "Validation Laboratory")') != 1:
+        problems.append("the driver must call the production signoff.approve exactly once, with its original arguments")
+    for forbidden in ("structural_completeness", "_require_structurally_complete", "mock.patch.object(signoff", "setattr(signoff"):
+        if forbidden in driver_text:
+            problems.append(f"the driver bypasses the sign-off gate: {forbidden}")
     return problems
 
 
@@ -240,26 +234,23 @@ def test_the_literal_is_eighteen_distinct_ids_of_the_protected_file():
     assert all(i.startswith(PROTECTED_TEST_FILE + "::") for i in BASELINE_IDS)
 
 
-def test_the_workflow_deselects_exactly_the_18_ids_and_nothing_else():
+def test_the_workflow_deselects_nothing_and_runs_the_base_command():
     assert workflow_problems(_read(WORKFLOW), BASELINE_IDS) == []
 
 
-def test_the_machine_readable_id_list_is_exactly_the_18_ids():
-    assert id_list_problems(_read(ID_LIST), BASELINE_IDS) == []
+def test_the_deselect_id_list_is_gone():
+    assert not (GEPER_DIR / "tests" / "c3_ci_deselected_ids.txt").exists()
 
 
-def test_the_workflow_list_equals_the_id_list_equals_the_literal():
-    deselected = shlex.split(_pytest_command(_read(WORKFLOW)))
-    from_workflow = {"geper/" + deselected[i + 1] for i, w in enumerate(deselected) if w == "--deselect"}
-    from_file = {ln for ln in _read(ID_LIST).splitlines() if ln.strip()}
-    assert from_workflow == from_file == set(BASELINE_IDS)
+def test_the_tracking_document_is_closed():
+    assert tracking_doc_problems(_read(TRACKING_DOC)) == []
 
 
-def test_the_tracking_document_lists_exactly_these_ids_and_is_open():
-    assert tracking_doc_problems(_read(TRACKING_DOC), BASELINE_IDS) == []
+def test_the_corrected_driver_has_the_d02_vcf_and_the_unchanged_production_sign_off():
+    assert driver_problems(_read(REPO / "geper" / "tests" / "c3_grch37_full_engine_driver.py")) == []
 
 
-def test_every_deselected_id_exists_in_the_protected_file_and_has_a_same_named_replacement():
+def test_every_protected_id_still_exists_and_has_a_same_named_replacement():
     problems = existence_and_replacement_problems(
         _read(REPO / PROTECTED_TEST_FILE), _read(REPLACEMENT_FILE), BASELINE_IDS
     )
@@ -283,18 +274,7 @@ def test_the_eight_protected_c3_files_are_preserved_byte_for_byte():
 # ---------------------------------------------------------------------------------------------------------------------------------
 # Negative controls (in memory): the same checks must go red on a mutated copy.
 # ---------------------------------------------------------------------------------------------------------------------------------
-def _first_deselect_line(workflow_text: str) -> str:
-    return next(ln for ln in workflow_text.splitlines() if ln.strip().startswith("--deselect tests/test_c3_"))
-
-
-def test_negative_control_a_dropped_deselect_line_is_noticed():
-    text = _read(WORKFLOW)
-    mutated = text.replace(_first_deselect_line(text) + "\n", "", 1)
-    assert mutated != text
-    assert any("missing" in p for p in workflow_problems(mutated, BASELINE_IDS))
-
-
-def test_negative_control_a_pattern_or_ignore_or_marker_or_extra_deselect_is_noticed():
+def test_negative_control_an_added_deselect_ignore_pattern_or_marker_is_noticed():
     text = _read(WORKFLOW)
     anchor = "python -m pytest -c pytest.ini tests/ api/tests/ ../bridge/tests -v -rs\n"
     assert anchor in text
@@ -303,17 +283,15 @@ def test_negative_control_a_pattern_or_ignore_or_marker_or_extra_deselect_is_not
         "--ignore=tests/test_c3_grch37_full_engine.py",
         "--ignore tests",
         '-m "not slow"',
-        "--deselect tests/test_cli.py::test_anything",
+        "--deselect tests/test_c3_grch37_full_engine.py::TestGrch37FullEngine::test_document_level_facts",
         "--deselect=tests/test_c3_grch37_full_engine.py",
     ):
         mutated = text.replace(anchor, anchor.rstrip("\n") + f" {extra}\n", 1)
         assert workflow_problems(mutated, BASELINE_IDS), extra
 
 
-def test_negative_control_a_swapped_id_and_a_pytest_addopts_variable_are_noticed():
+def test_negative_control_a_pytest_addopts_variable_is_noticed():
     text = _read(WORKFLOW)
-    victim = _first_deselect_line(text).strip().split()[1]
-    assert workflow_problems(text.replace(victim, victim + "x", 1), BASELINE_IDS)
     mutated = text.replace(
         "GEPER_NETWORK_ALLOWED_HOSTS: postgres",
         "GEPER_NETWORK_ALLOWED_HOSTS: postgres\n      PYTEST_ADDOPTS: -k nothing",
@@ -322,14 +300,17 @@ def test_negative_control_a_swapped_id_and_a_pytest_addopts_variable_are_noticed
     assert mutated != text and workflow_problems(mutated, BASELINE_IDS)
 
 
-def test_negative_control_the_id_list_and_the_tracking_document_and_the_replacement_pairing_are_checked():
-    listing = _read(ID_LIST)
-    assert id_list_problems("\n".join(listing.splitlines()[1:]) + "\n", BASELINE_IDS)
-    assert id_list_problems(listing + BASELINE_IDS[0] + "\n", BASELINE_IDS)
+def test_negative_control_the_driver_checks_notice_a_sites_only_vcf_and_a_bypass():
+    driver = _read(REPO / "geper" / "tests" / "c3_grch37_full_engine_driver.py")
+    assert driver_problems(driver.replace("##FORMAT=<ID=GT", "##X=<ID=GT", 1))
+    assert driver_problems(driver.replace('C3_SAMPLE_ID = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3"', 'C3_SAMPLE_ID = "NOT-A-UUID"', 1))
+    assert driver_problems(driver + "\nmock.patch.object(signoff, 'structural_completeness_problems', lambda d: [])\n")
+    assert driver_problems(driver.replace("signoff.approve(", "signoff.approve_unchecked(", 1))
+
+
+def test_negative_control_the_tracking_document_and_the_replacement_pairing_are_checked():
     doc = _read(TRACKING_DOC)
-    victim = BASELINE_IDS[3]
-    assert tracking_doc_problems(doc.replace(victim, victim + "_gone"), BASELINE_IDS)
-    assert tracking_doc_problems(doc.replace("Tracking status: OPEN", "Tracking status: CLOSED"), BASELINE_IDS)
+    assert tracking_doc_problems(doc.replace("Tracking status: CLOSED", "Tracking status: OPEN"))
     protected = _read(REPO / PROTECTED_TEST_FILE)
     replacement = _read(REPLACEMENT_FILE)
     method = BASELINE_IDS[1].split("::")[2]

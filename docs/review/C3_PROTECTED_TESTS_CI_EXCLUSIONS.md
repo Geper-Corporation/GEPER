@@ -2,7 +2,9 @@
 
 **Prepared by:** worker WP11 (final engineering freeze), 2026-11-29. **Authority:** the founder's confirmation of 2026-11-29 (section 1). **Scope:** the CI configuration of the `geper-tests` job and its documentation; no application code, no migration, no `clinical/` code and none of the eight protected C3 files was touched. **This document is not a clinical statement and not a clinical approval.**
 
-**Tracking status: OPEN** (an exclusion is a standing, tracked deviation; it is not a resolution). **Owner: the founder.** **Opened: 2026-11-29.**
+**Tracking status: CLOSED** (resolution condition 1 of section 3 was met: the founder approved correcting the protected fixture; QA-BUG-005). **Owner: the founder.** **Opened: 2026-11-29.** **Closed: 2026-12-10 (uncommitted, awaiting review).**
+
+> **HISTORICAL RECORD below.** Everything after this box describes the exclusion as it was. As of this correction: `geper/tests/c3_grch37_full_engine_driver.py` writes a VCF with FORMAT and exactly one platform-shaped sample column (`C3_SAMPLE_ID`, D-02 shape), so the real engine's run is signed by the production `signoff.approve` through the UNCHANGED RPT-10 gate; the one assertion in `test_sign_off_content_hash_and_determinism` that pinned hash version 2 (a sites-only document) now pins version 3 (a document that names a sample), the same value the replacement harness asserts (difference D1). The 18 `--deselect` options and `geper/tests/c3_ci_deselected_ids.txt` are REMOVED; `geper/tests/test_c3_ci_exclusion_guard.py` now pins the opposite state (no deselect, no -k/--ignore/-m, the new pins of the eight protected files, the driver's D-02 VCF and unmodified production sign-off call). The replacement harness is KEPT: it still characterises that a sites-only VCF is refused (`--sites-only`). Sites-only runs remain not signable; no gate was weakened. Evidence: the protected module 49 passed with real CPU torch (see `docs/qa/BUG_REPORT.md`, QA-BUG-005).
 
 ## 1. Decision record
 

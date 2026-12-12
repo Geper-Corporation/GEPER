@@ -86,10 +86,10 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import AwareDatetime, BaseModel, ConfigDict
 
 from clinical.admin_endpoints import _forbidden, _not_found, _target
 from clinical.artifact_store import ArtifactStoreError
@@ -99,18 +99,23 @@ from clinical.data_access import (
     DataAccess,
     FinalArtifactNotReadyError,
     FinalReportIntegrityError,
+    DataPrincipalRequestError,
+    GenomeConsentWithheldError,
     LegalHoldError,
     IncompleteClinicianIdentityError,
     NotAssignedReviewerError,
     NotFoundError,
     ReportRetractedError,
+    ReviewChangedError,
     Session,
     TwoPersonApprovalError,
 )
 from clinical.endpoints import _get_data_access, _get_session
+from clinical import idempotency
 from clinical.final_report import FinalReportRendererUnavailable, FinalReportRenderFailed
+from clinical.route_classes import BoundedBodyRoute
 
-router = APIRouter(prefix="/review", tags=["review"])
+router = APIRouter(prefix="/review", tags=["review"], route_class=BoundedBodyRoute)
 
 
 # ─── request and response models ─────────────────────────────────────────────
@@ -268,6 +273,10 @@ class ApprovalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     document_sha256: Optional[str] = None
+    # Staff UI route 3 (PENDING SIGN-OFF REVIEW before real use): the `claims_digest` GET /review/reports/{id}/document returned.
+    # Required by the domain (400 after the role gate when missing, like `document_sha256`); the approval is refused with 409
+    # `review_changed` if the claims on the report have changed since it was read.
+    claims_digest: Optional[str] = None
 
 
 @router.post(
@@ -280,9 +289,10 @@ class ApprovalRequest(BaseModel):
             "model": ErrorResponse,
             "description": (
                 "Not under review; an open disagreement blocks approval (RPT-06); the presented document hash is missing or "
-                "is not the stored document (RPT-01)"
+                "is not the stored document (RPT-01); no claims_digest was presented"
             ),
         },
+        409: {"model": CodedErrorResponse, "description": "The claims changed since the presented claims_digest was read (code review_changed)"},
     },
 )
 def approve_report(
@@ -293,7 +303,7 @@ def approve_report(
 ) -> Response:
     """`DataAccess.approve_report`, and nothing else. The approver recorded on
     the report, and the content hash sealed with it, are the domain's. The route REQUIRES the presented document hash
-    (RPT-01); the domain verifies it against the stored document before anything is written."""
+    (RPT-01) and the claims digest read with the report document; the domain verifies both before anything is written."""
     target = _target(report_id)
     try:
         dao.approve_report(
@@ -301,6 +311,13 @@ def approve_report(
             target,
             document_sha256=body.document_sha256 if body is not None else None,
             require_document_sha256=True,
+            claims_digest=body.claims_digest if body is not None else None,
+            require_claims_digest=True,
+        )
+    except ReviewChangedError as exc:
+        # Nothing was written; the signer reads the report again.
+        return JSONResponse(  # type: ignore[return-value]
+            status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc), "code": "review_changed"}
         )
     except TwoPersonApprovalError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
@@ -462,6 +479,159 @@ def resolve_disagreement(
     except ValueError as exc:
         raise _bad_request(exc)
     return RecordedId(id=str(resolution_id))
+
+
+class ReviewClaim(BaseModel):
+    claim_id: str
+    claim_type: str
+    variant_key: Optional[str] = None
+    classification: Optional[str] = None
+    reason: str
+    actor_id: str
+    timestamp: str
+    evidence_json: Optional[Any] = None
+    supersedes: Optional[str] = None
+    tombstoned: bool
+
+
+class ReportDocument(BaseModel):
+    """What a reviewer reads before signing (PENDING SIGN-OFF REVIEW before real use). `document_sha256` is the hash approval
+    verifies (`document_sha256` in the approval body); `claims_digest` is the value to return as `claims_digest`."""
+
+    report_id: str
+    state: str
+    interpretation_id: str
+    document_canonical: str
+    document_sha256: str
+    claims: list[ReviewClaim]
+    claims_canonical: str
+    claims_digest: str
+    prepared_by_me: bool
+
+
+@router.get(
+    "/reports/{report_id}/document",
+    response_model=ReportDocument,
+    summary="The stored report document and its claims, with the hashes a sign-off returns (Interpreter, Approver)",
+    responses={**_COMMON, 403: {"model": ErrorResponse, "description": "Not permitted, or the patient's consent is withdrawn or not active"}},
+)
+def read_report_document(
+    report_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> ReportDocument:
+    """`DataAccess.read_report_document`, and nothing else. A withdrawn or inactive consent is its own 403 message (Policy C)."""
+    target = _target(report_id)
+    try:
+        doc = dao.read_report_document(session, target)
+    except GenomeConsentWithheldError:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DataAccess.GENOME_CONSENT_WITHHELD)
+    except AuthorizationError:
+        raise _forbidden()
+    if doc is None:
+        raise _not_found()
+    return ReportDocument(
+        report_id=str(doc["report_id"]),
+        state=doc["state"],
+        interpretation_id=str(doc["interpretation_id"]),
+        document_canonical=doc["document_canonical"],
+        document_sha256=doc["document_sha256"],
+        claims=[ReviewClaim(**c) for c in doc["claims"]],
+        claims_canonical=doc["claims_canonical"],
+        claims_digest=doc["claims_digest"],
+        prepared_by_me=doc["prepared_by_me"],
+    )
+class StaffReportListItem(BaseModel):
+    """One report in the staff list. `patient_id` is None for an Auditor (the key is always present)."""
+
+    report_id: str
+    state: str
+    is_retracted: bool
+    created_at: str
+    approved_at: Optional[str] = None
+    order_id: str
+    sample_id: str
+    test_id: str
+    priority: str
+    patient_id: Optional[str] = None
+    has_open_disagreement: bool
+
+
+class StaffReportPage(BaseModel):
+    items: list[StaffReportListItem]
+    total: int
+    limit: int
+    offset: int
+
+
+def _iso_or_none(value):
+    return None if value is None else value.isoformat()
+
+
+@router.get(
+    "/reports",
+    response_model=StaffReportPage,
+    summary="List and filter the caller's own organisation's reports, newest first (Interpreter, Approver, Auditor)",
+    responses={
+        400: {"model": ErrorResponse, "description": "A list parameter is malformed (checked after the role gate)"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+    },
+)
+def list_reports(
+    state: Optional[str] = None,
+    order_id: Optional[str] = None,
+    sample_id: Optional[str] = None,
+    patient_id: Optional[str] = None,
+    created_from: Optional[str] = None,
+    created_to: Optional[str] = None,
+    retracted: Optional[str] = None,
+    awaiting_my_approval: Optional[str] = None,
+    limit: Optional[str] = None,
+    offset: Optional[str] = None,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> StaffReportPage:
+    """
+    `DataAccess.list_reports`, and nothing else. Read-only: no report content, claim text, variant or hash. A
+    retracted report is listed with `is_retracted` true. `awaiting_my_approval=true` narrows to reports under review
+    that the caller (an Approver) neither prepared nor claimed on; approval itself still runs every check.
+    """
+    try:
+        page = dao.list_reports(
+            session,
+            state=state,
+            order_id=order_id,
+            sample_id=sample_id,
+            patient_id=patient_id,
+            created_from=created_from,
+            created_to=created_to,
+            retracted=retracted,
+            awaiting_my_approval=awaiting_my_approval,
+            limit=limit,
+            offset=offset,
+        )
+    except AuthorizationError:
+        raise _forbidden()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    items = [
+        StaffReportListItem(
+            report_id=str(r["report_id"]),
+            state=r["state"],
+            is_retracted=r["is_retracted"],
+            created_at=r["created_at"].isoformat(),
+            approved_at=_iso_or_none(r["approved_at"]),
+            order_id=str(r["order_id"]),
+            sample_id=str(r["sample_id"]),
+            test_id=str(r["test_id"]),
+            priority=r["priority"],
+            patient_id=None if r["patient_id"] is None else str(r["patient_id"]),
+            has_open_disagreement=r["has_open_disagreement"],
+        )
+        for r in page["items"]
+    ]
+    return StaffReportPage(items=items, total=page["total"], limit=page["limit"], offset=page["offset"])
 
 
 @router.get(
@@ -966,12 +1136,59 @@ def final_report_renderer_status(
     return JSONResponse(content={"available": bool(available)})
 
 
+@router.get(
+    "/reports/{report_id}/patient-summary",
+    summary="The sealed patient summary of a report, or the preview of what sealing would store (nothing is written)",
+    responses={**_COMMON, 400: {"model": ErrorResponse, "description": "The report has no result document to summarise"}},
+)
+def get_patient_summary(
+    report_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    """`DataAccess.get_report_patient_summary`, and nothing else. The body is built only from fixed sentences (clinical/patient_summary.py)."""
+    target = _target(report_id)
+    try:
+        record = dao.get_report_patient_summary(session, target)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return JSONResponse(status_code=status.HTTP_200_OK, content=jsonable_encoder(record))
+
+
+@router.post(
+    "/reports/{report_id}/patient-summary",
+    summary="Seal the patient summary of an approved report (the Approver who signed). It is shown to the patient only if the deployment switch is on",
+    responses={**_COMMON, 400: {"model": ErrorResponse, "description": "Not approved, retracted, already sealed, or no result document to summarise"}},
+)
+def seal_patient_summary(
+    report_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    """`DataAccess.seal_patient_summary`, and nothing else. The caller supplies no text: the body is built by the server."""
+    target = _target(report_id)
+    try:
+        record = dao.seal_patient_summary(session, target)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return JSONResponse(status_code=status.HTTP_201_CREATED, content=jsonable_encoder(record))
+
+
 @router.post(
     "/reports/{report_id}/final-report",
     summary="Generate and store the final signed report of an approved report (the Approver who signed)",
     responses={
         **_COMMON,
         400: {"model": ErrorResponse, "description": "Not approved, retracted, or its seal no longer verifies"},
+        409: {"model": CodedErrorResponse, "description": "The signing clinician's printed identity is incomplete (code signing_identity_incomplete)"},
         502: {"model": CodedErrorResponse, "description": "The renderer failed (code final_report_render_failed)"},
         503: {"model": CodedErrorResponse, "description": "No renderer here (code final_report_renderer_unavailable)"},
     },
@@ -993,6 +1210,13 @@ def finalise_report(
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"detail": str(exc), "code": "final_report_renderer_unavailable"},
+        )
+    except IncompleteClinicianIdentityError as exc:
+        # R10: the signing clinician's name, registration number and hospital must all be on file before a report is rendered. This is a
+        # condition the caller can put right (an Administrator sets the identity), not a server fault: a coded 409, never a bare 500.
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={"detail": str(exc), "code": "signing_identity_incomplete"},
         )
     except FinalReportRenderFailed as exc:
         return JSONResponse(
@@ -1303,3 +1527,383 @@ def reconcile_final_artifacts(
         )
     return JSONResponse(content=jsonable_encoder(findings))
 
+
+class DataPrincipalRequestRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_id: str
+    kind: str
+    details: str
+
+
+class DataPrincipalRequestEventBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event: str
+    note: str
+
+
+def _dpr_conflict(exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc), "code": "data_principal_request_state"})
+
+
+@router.post(
+    "/data-principal-requests",
+    status_code=status.HTTP_201_CREATED,
+    summary="Record a Data Principal request received off the portal (Legal and Privacy, Administrator)",
+    responses={**_COMMON, 400: {"model": ErrorResponse, "description": "Unknown kind or empty details"}},
+)
+def record_data_principal_request(
+    body: DataPrincipalRequestRecord,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    target = _target(body.patient_id)
+    try:
+        created = dao.record_data_principal_request(session, target, body.kind, body.details)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return JSONResponse(status_code=status.HTTP_201_CREATED, content=jsonable_encoder(created))
+
+
+@router.get(
+    "/data-principal-requests",
+    summary="List Data Principal requests with status, due date and overdue flag (Legal and Privacy, Administrator, Auditor)",
+    responses=_COMMON,
+)
+def list_data_principal_requests(
+    open_only: bool = False,
+    overdue_only: bool = False,
+    patient_id: Optional[str] = None,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    target = _target(patient_id) if patient_id else None
+    try:
+        rows = dao.list_data_principal_requests(session, open_only, overdue_only, target)
+    except AuthorizationError:
+        raise _forbidden()
+    return JSONResponse(content=jsonable_encoder(rows))
+
+
+@router.get(
+    "/data-principal-requests/inbox",
+    summary="Staff inbox: open requests of one kind (default patient cancel requests) with what needs attention; sends nothing (Legal and Privacy, Administrator, Auditor)",
+    responses={**_COMMON, 400: {"model": CodedErrorResponse, "description": "Unknown kind"}},
+)
+def data_principal_request_inbox(
+    kind: str = "order_cancellation",
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    try:
+        out = dao.get_data_principal_request_inbox(session, kind)
+    except AuthorizationError:
+        raise _forbidden()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return JSONResponse(content=jsonable_encoder(out))
+
+
+class DataPrincipalRequestPeriodBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str
+    due_days: int
+    basis_note: str
+
+
+@router.get(
+    "/data-principal-request-periods",
+    summary="The response period in force for each kind of Data Principal request (Legal and Privacy, Administrator, Auditor)",
+    responses=_COMMON,
+)
+def read_data_principal_request_periods(session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    try:
+        rows = dao.get_data_principal_request_periods(session)
+    except AuthorizationError:
+        raise _forbidden()
+    return JSONResponse(content=jsonable_encoder(rows))
+
+
+@router.put(
+    "/data-principal-request-periods",
+    summary="Set the response period for one kind of request, as a new version with its basis (Legal and Privacy, Administrator)",
+    responses=_COMMON,
+)
+def set_data_principal_request_period(
+    body: DataPrincipalRequestPeriodBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    try:
+        row = dao.set_data_principal_request_period(session, body.kind, body.due_days, body.basis_note)
+    except AuthorizationError:
+        raise _forbidden()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return JSONResponse(content=jsonable_encoder(row))
+
+
+@router.post(
+    "/data-principal-requests/{request_id}/events",
+    summary="Acknowledge, resolve or reject a Data Principal request (Legal and Privacy)",
+    responses={**_COMMON, 409: {"model": CodedErrorResponse, "description": "Already closed or already acknowledged (code data_principal_request_state)"}},
+)
+def record_data_principal_request_event(
+    request_id: str,
+    body: DataPrincipalRequestEventBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    target = _target(request_id)
+    try:
+        updated = dao.record_data_principal_request_event(session, target, body.event, body.note)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except DataPrincipalRequestError as exc:
+        return _dpr_conflict(exc)
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return JSONResponse(content=jsonable_encoder(updated))
+
+
+@router.get(
+    "/reports/{report_id}/render-gate",
+    summary="Whether a report may be rendered, for whom, and why not (read from the database, never from the caller)",
+    responses=_COMMON,
+)
+def get_report_render_gate(
+    report_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    """`DataAccess.get_report_render_gate`: what a renderer must ask before rendering any section. Returns no report content."""
+    target = _target(report_id)
+    try:
+        gate = dao.get_report_render_gate(session, target)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    return JSONResponse(content=jsonable_encoder(gate))
+
+
+# ─── breach operations (migration 0031): a ledger; this API submits and sends nothing ───────────────────────────────────────────────────
+
+
+class BreachIncidentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str
+    summary: str
+    incident_type: str
+    aware_at: AwareDatetime
+    occurred_at: Optional[AwareDatetime] = None
+    incident_category: Optional[str] = None
+    affected_systems: Optional[list[str]] = None
+    detected_at: Optional[AwareDatetime] = None
+    reporter_user_id: Optional[str] = None
+
+
+class BreachEvidenceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    description: str
+    sha256: str
+    location_ref: str
+
+
+class BreachAffectedEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patient_id: str
+    basis: str
+
+
+class BreachAffectedBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patients: list[BreachAffectedEntry]
+
+
+class BreachReportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    regime: str
+    content: dict[str, str]
+
+
+class BreachDecisionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    decision: str
+    note: str
+
+
+class BreachSubmissionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    happened_at: AwareDatetime
+    note: str
+    reference: Optional[str] = None
+
+
+class BreachAcknowledgementBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    happened_at: AwareDatetime
+    reference: str
+    note: str
+
+
+class BreachDeliveryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    patient_id: str
+    outcome: str
+    channel: str
+    note: Optional[str] = None
+
+
+def _breach_call(call, status_code: int = status.HTTP_200_OK):
+    """Runs one domain call (passed as a thunk so the handler itself still contains exactly one `dao.` call) and maps its refusals."""
+    try:
+        out = call()
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return JSONResponse(status_code=status_code, content=jsonable_encoder(out))
+
+
+@router.get("/breach-incidents", summary="List breach incidents (Legal and Privacy, Administrator, Auditor)", responses=_COMMON)
+def list_breach_incidents(session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    return _breach_call(lambda: dao.list_breach_incidents(session))
+
+
+@router.post(
+    "/breach-incidents",
+    status_code=status.HTTP_201_CREATED,
+    summary="Declare an incident and start its clocks (Legal and Privacy, Administrator). Records only; reports nothing.",
+    responses=_COMMON,
+)
+def declare_breach_incident(
+    body: BreachIncidentBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
+    return idempotency.run(dao, session, "POST /review/breach-incidents", idempotency_key, body, lambda: _breach_call(lambda: dao.declare_breach_incident(session, body.title, body.summary, body.incident_type, body.aware_at, body.occurred_at, body.incident_category, body.affected_systems, body.detected_at, _target(body.reporter_user_id) if body.reporter_user_id else None), status_code=status.HTTP_201_CREATED))
+
+
+@router.get(
+    "/breach-incidents/due-soon",
+    summary="Obligations that are overdue or fall due within the warning window (a read: this API sends nothing)",
+    responses=_COMMON,
+)
+def list_breach_due_soon(within_hours: Optional[float] = None, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    return _breach_call(lambda: dao.list_breach_due_soon(session, within_hours))
+
+
+@router.get(
+    "/breach-incidents/{incident_id}/evidence-bundle",
+    summary="Everything recorded about one incident, with a digest of it (unsigned; counts of people, never names)",
+    responses=_COMMON,
+)
+def export_breach_evidence_bundle(incident_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    return _breach_call(lambda: dao.export_breach_evidence_bundle(session, _target(incident_id)))
+
+
+@router.get("/breach-incidents/{incident_id}", summary="One incident and where each obligation stands", responses=_COMMON)
+def read_breach_incident(incident_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    return _breach_call(lambda: dao.get_breach_incident(session, _target(incident_id)))
+
+
+@router.post(
+    "/breach-incidents/{incident_id}/evidence",
+    status_code=status.HTTP_201_CREATED,
+    summary="Attach evidence by SHA-256 and location (the file is never stored here)",
+    responses=_COMMON,
+)
+def add_breach_evidence(
+    incident_id: str, body: BreachEvidenceBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
+    return idempotency.run(dao, session, f"POST /review/breach-incidents/{incident_id}/evidence", idempotency_key, body, lambda: _breach_call(lambda: dao.add_breach_evidence(session, _target(incident_id), body.description, body.sha256, body.location_ref), status_code=status.HTTP_201_CREATED))
+
+
+@router.post(
+    "/breach-incidents/{incident_id}/affected",
+    status_code=status.HTTP_201_CREATED,
+    summary="Record the affected patients (confirmed or possible), as produced by the breach-impact tool",
+    responses=_COMMON,
+)
+def record_breach_affected(
+    incident_id: str, body: BreachAffectedBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    return _breach_call(lambda: dao.record_breach_affected(session, _target(incident_id), [e.model_dump() for e in body.patients]), status_code=status.HTTP_201_CREATED)
+
+
+@router.get(
+    "/breach-incidents/{incident_id}/notice-worklist",
+    summary="Affected patients not yet recorded as notified (identifiers only)",
+    responses=_COMMON,
+)
+def breach_notice_worklist(incident_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    return _breach_call(lambda: dao.list_breach_notice_worklist(session, _target(incident_id)))
+
+
+@router.post(
+    "/breach-incidents/{incident_id}/notice-deliveries",
+    status_code=status.HTTP_201_CREATED,
+    summary="Record that the approved notice reached, or could not reach, one affected patient (a person did it; this API sends nothing)",
+    responses=_COMMON,
+)
+def record_breach_notice_delivery(
+    incident_id: str, body: BreachDeliveryBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    return _breach_call(lambda: dao.record_breach_notice_delivery(session, _target(incident_id), _target(body.patient_id), body.outcome, body.channel, body.note), status_code=status.HTTP_201_CREATED)
+
+
+@router.post(
+    "/breach-incidents/{incident_id}/reports",
+    status_code=status.HTTP_201_CREATED,
+    summary="Prepare a report (CERT-In, DPDP Board initial or detailed, or the notice to affected people) for approval",
+    responses=_COMMON,
+)
+def prepare_breach_report(
+    incident_id: str, body: BreachReportBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
+    return idempotency.run(dao, session, f"POST /review/breach-incidents/{incident_id}/reports", idempotency_key, body, lambda: _breach_call(lambda: dao.prepare_breach_report(session, _target(incident_id), body.regime, body.content), status_code=status.HTTP_201_CREATED))
+
+
+@router.post(
+    "/breach-reports/{report_id}/decision",
+    status_code=status.HTTP_201_CREATED,
+    summary="Approve or reject a prepared report (not the person who prepared it)",
+    responses=_COMMON,
+)
+def decide_breach_report(
+    report_id: str, body: BreachDecisionBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    return _breach_call(lambda: dao.decide_breach_report(session, _target(report_id), body.decision, body.note), status_code=status.HTTP_201_CREATED)
+
+
+@router.post(
+    "/breach-reports/{report_id}/submission",
+    status_code=status.HTTP_201_CREATED,
+    summary="RECORD that an approved report was submitted elsewhere, by a person, at a stated time. Submits nothing.",
+    responses=_COMMON,
+)
+def record_breach_report_submission(
+    report_id: str, body: BreachSubmissionBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    return _breach_call(lambda: dao.record_breach_report_submission(session, _target(report_id), body.happened_at, body.note, body.reference), status_code=status.HTTP_201_CREATED)
+
+
+@router.post(
+    "/breach-reports/{report_id}/acknowledgement",
+    status_code=status.HTTP_201_CREATED,
+    summary="RECORD the receiving body's acknowledgement and its reference",
+    responses=_COMMON,
+)
+def record_breach_report_acknowledgement(
+    report_id: str, body: BreachAcknowledgementBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    return _breach_call(lambda: dao.record_breach_report_acknowledgement(session, _target(report_id), body.happened_at, body.reference, body.note), status_code=status.HTTP_201_CREATED)

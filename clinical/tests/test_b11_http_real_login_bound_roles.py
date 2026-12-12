@@ -294,7 +294,7 @@ def workflow(world, client):
         step(
             "patient",
             client.post(
-                "/clinic/patients", json={"name": "Bound Patient", "dob": "1990-02-03", "sex": "F"}, cookies=ca
+                "/clinic/patients", json={"name": f"Bound Patient {uuid.uuid4().hex[:8]}", "dob": "1990-02-03", "sex": "F"}, cookies=ca
             ),
             201,
         ).json()

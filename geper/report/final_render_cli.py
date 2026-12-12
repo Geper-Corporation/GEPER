@@ -13,6 +13,8 @@ imports the report stack, and a rendering fault can never take the service down)
      "overrides":     [{"variant_key", "new_classification", "reason", "clinician", "timestamp"}, ...],  # UPHELD disagreements
      "signer":        {"full_name", "registration_number", "hospital"},      # the approving user's own record
      "reviewed_at":   the server's approval timestamp (ISO 8601),
+     "genomic_layers": OPTIONAL: the live analysis-layer documents (geper-genomic-result/1) of the run at approval time,
+                       printed as the "Genomic analysis layers" section of the full PDF,
      "revision":      the report's revision block as the server states it NOW (re-analysis, amendment; `{}` when none),
      "identity":      OPTIONAL (RPT-02, only when the service's switch is on): {"platform_sample_id": the platform's sample id}}
 
@@ -71,6 +73,22 @@ def apply_upheld_overrides(document: Dict[str, Any], overrides: list) -> None:
         variant_result["clinical_report"] = clinical_report
 
 
+def _genomic_layer_flowables(payload: Dict[str, Any], physician: str) -> list:
+    """The analysis-layer section of the full PDF, from the layer documents the server holds (empty list when there are none).
+    A document the shared validator rejects is shown as unavailable by the unified report, never dropped."""
+    layers = payload.get("genomic_layers") or []
+    if not layers:
+        return []
+    from report.summary import _build_stylesheet
+    from report.unified_pdf import clinician_flowables
+    from report.unified_report import build_unified_report
+
+    sample_id = str(layers[0].get("sample_id"))
+    review = {"status": "approved", "reviewer": physician, "signed_at": payload.get("reviewed_at")}
+    report = build_unified_report(layers, sample_id=sample_id, review=review, sample_qc=payload.get("genomic_sample_qc"))
+    return clinician_flowables(report, _build_stylesheet())
+
+
 def render(payload: Dict[str, Any], output_dir: str) -> Dict[str, Any]:
     document = copy.deepcopy(payload["document"])
     apply_upheld_overrides(document, payload.get("overrides") or [])
@@ -100,7 +118,8 @@ def render(payload: Dict[str, Any], output_dir: str) -> Dict[str, Any]:
     # The report's clinical status NOW (a re-analysis or amendment that exists already) is stated in the PDFs and NOT in the signed
     # JSON, exactly as `review.signoff` has always done (`_with_revision`): the signed document never carries current status.
     rendered = apply_report_revision(copy.copy(document), payload["revision"]) if "revision" in payload else document
-    generate_pdf(rendered, os.path.join(output_dir, "full.pdf"), patient_meta=patient_meta)
+    extra = _genomic_layer_flowables(payload, physician)
+    generate_pdf(rendered, os.path.join(output_dir, "full.pdf"), patient_meta=patient_meta, extra_flowables=extra)
     generate_short_pdf(
         rendered,
         os.path.join(output_dir, "short.pdf"),

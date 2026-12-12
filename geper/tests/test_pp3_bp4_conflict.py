@@ -61,6 +61,8 @@ def _ensemble(damaging):
         "agreement_percentage": 95.0,
         "basis": "two_model_consensus",
         "reasoning": "test",
+        # owner ruling: only calibrated models may drive PP3/BP4
+        "individual_scores": {m: {"details": {"calibration_status": "calibrated (fixture)"}} for m in ("enformer", "borzoi")},
     }
 
 

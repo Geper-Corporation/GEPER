@@ -1,0 +1,7 @@
+{
+  "label": "SYNTHETIC negative case: reference-only reads, 1000x; no patient data",
+  "depth": 1000,
+  "sites": [],
+  "qc": true,
+  "population": true
+}

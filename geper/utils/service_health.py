@@ -665,6 +665,9 @@ def is_transient_http_error(exc: Exception) -> bool:
     return True
 
 
+OFFLINE_BUNDLE_SERVICES = frozenset({"ClinVar", "dbSNP", "ClinGen ERepo", "MaveDB"})
+
+
 def default_service_checks() -> List[ServiceCheck]:
     """
     The standard set of external services GEPER's pipeline talks to,
@@ -741,4 +744,10 @@ def default_service_checks() -> List[ServiceCheck]:
                 ),
             )
         )
+    if _CONFIG.offline.ENABLED:
+        # Offline mode reads these four from the local data bundle, so
+        # probing their live endpoints would only report (and, on a
+        # closed hospital network, fail on) a service GEPER will not call.
+        # Ensembl stays: other stages still use it unless set offline.
+        checks = [c for c in checks if c.name not in OFFLINE_BUNDLE_SERVICES]
     return checks

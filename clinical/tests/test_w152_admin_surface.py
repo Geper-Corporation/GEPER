@@ -512,7 +512,7 @@ class TestTheAuthorisedCallSucceeds:
 
     def test_the_approver_basis_rule_is_the_domain_methods_and_is_not_copied(self, client, seeded, reader):
         """
-        Approver without a basis is refused (ISO 15189 7.4.1.5 c), and with a
+        Approver without a basis is refused (NABL 112A 6(j)(i), ISO 15189:2022 Cl. 7.4.1), and with a
         basis it is granted. BOTH halves, because the refusal alone is
         satisfied by a handler that refuses everything.
         """

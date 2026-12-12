@@ -1,0 +1,33 @@
+# SYNTHETIC TEST DATA - not derived from any patient; coordinates are arbitrary, NOT clinical regions
+#assembly=GRCh38
+probe_id	chrom	pos
+synth_cg0001	chr22	1000011
+synth_cg0002	chr22	1000021
+synth_cg0003	chr22	1000031
+synth_cg0004	chr22	1000041
+synth_cg0005	chr22	1000051
+synth_cg0006	chr22	1000061
+synth_cg0007	chr22	2000011
+synth_cg0008	chr22	2000021
+synth_cg0009	chr22	2000031
+synth_cg0010	chr22	2000041
+synth_cg0011	chr22	2000051
+synth_cg0012	chr22	2000061
+synth_cg0013	chr22	3000011
+synth_cg0014	chr22	3000021
+synth_cg0015	chr22	3000031
+synth_cg0016	chr22	3000041
+synth_cg0017	chr22	3000051
+synth_cg0018	chr22	3000061
+synth_cg0019	chr22	4000011
+synth_cg0020	chr22	4000021
+synth_cg0021	chr22	4000031
+synth_cg0022	chr22	4000041
+synth_cg0023	chr22	4000051
+synth_cg0024	chr22	4000061
+synth_cg0025	chr22	5000011
+synth_cg0026	chr22	5000021
+synth_cg0027	chr22	5000031
+synth_cg0028	chr22	5000041
+synth_cg0029	chr22	5000051
+synth_cg0030	chr22	5000061

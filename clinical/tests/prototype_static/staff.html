@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GEPER staff — PROTOTYPE</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#1b2733}
+  .banner{background:#7a1f1f;color:#fff;padding:10px 16px;font-size:14px;line-height:1.4}
+  main{max-width:820px;margin:24px auto;padding:0 16px}
+  .card{background:#fff;border:1px solid #d8dee4;border-radius:8px;padding:16px 20px;margin:16px 0}
+  h1{font-size:22px} h2{font-size:17px;margin-top:0}
+  label{display:block;margin:8px 0 2px;font-size:14px}
+  input,select{width:100%;padding:8px;box-sizing:border-box;border:1px solid #b9c2cb;border-radius:4px}
+  button{margin:8px 8px 0 0;padding:8px 16px;border:0;border-radius:4px;background:#1d5fa8;color:#fff;cursor:pointer}
+  button:disabled{background:#9db3c9;cursor:not-allowed}
+  .muted{color:#5b6b79;font-size:13px} .err{color:#a12020} .ok{color:#17692e}
+  pre{background:#f0f3f6;padding:10px;border-radius:6px;overflow:auto;font-size:12px;max-height:240px}
+  .step{border-left:4px solid #1d5fa8;padding:4px 12px;margin:14px 0}
+  table{border-collapse:collapse;width:100%;font-size:13px} td,th{border-bottom:1px solid #e1e6eb;padding:6px;text-align:left}
+</style>
+</head>
+<body>
+<div class="banner"><strong>PROTOTYPE STAFF SCREEN — synthetic data only, not for any real patient or clinician.</strong>
+The two-step staff sign-in that production requires (MFA) is switched OFF in this demo process, which only listens on your own machine. The patient wording is <strong>not</strong> clinically approved.</div>
+<main>
+  <h1>Staff: review, seal and release</h1>
+  <div class="card" id="login">
+    <h2>Sign in (demo accounts)</h2>
+    <label for="who">Account</label>
+    <select id="who"><option value="approver">Approver (signs, seals the summary, releases)</option><option value="admin">Administrator (reads the cancel-request inbox)</option></select>
+    <label for="password">Password</label><input id="password" type="password" autocomplete="off">
+    <button id="go">Sign in</button> <span id="loginerr" class="err"></span>
+  </div>
+  <div id="app" hidden>
+    <p class="muted">Signed in as <strong id="me"></strong>. <a href="#" id="out">Sign in as someone else</a></p>
+    <div class="card" id="releasecard" hidden>
+      <h2>Report awaiting action (patient two)</h2>
+      <p class="muted">The report is approved. Four steps put it in front of the patient. Each calls the real service; nothing is skipped.</p>
+      <div class="step"><strong>1. Preview the patient summary</strong> <span class="muted">(writes nothing)</span><br><button data-act="preview">Preview</button></div>
+      <div class="step"><strong>2. Generate and store the final signed report</strong> <span class="muted">(renders the PDFs, stores them locked)</span><br><button data-act="finalise">Generate final report</button></div>
+      <div class="step"><strong>3. Seal the patient summary</strong> <span class="muted">(the Approver who signed; text is fixed, you supply none)</span><br><button data-act="seal">Seal summary</button></div>
+      <div class="step"><strong>4. Release to the patient portal</strong> <span class="muted">(refused unless step 2 succeeded)</span><br><button data-act="release">Release</button></div>
+      <pre id="result">Nothing run yet.</pre>
+      <p class="muted" id="next"></p>
+    </div>
+    <div class="card" id="inboxcard" hidden>
+      <h2>Cancel-request inbox</h2>
+      <p class="muted">Patient requests to cancel a test, most urgent first. Reading this sends and cancels nothing.</p>
+      <div id="inbox"></div>
+    </div>
+  </div>
+</main>
+<script>
+let cfg = {}; const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function init() { cfg = await (await fetch('config.json')).json(); $('password').value = cfg.password; }
+init();
+let current = '';
+$('go').onclick = async () => {
+  $('loginerr').textContent = '';
+  const email = $('who').value === 'approver' ? cfg.approver_email : cfg.admin_email;
+  const r = await fetch('/auth/login', {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({email, org_id: cfg.org_id, password: $('password').value})});
+  if (r.status !== 204) { $('loginerr').textContent = 'Sign-in failed (' + r.status + ').'; return; }
+  current = $('who').value; $('me').textContent = email;
+  $('login').hidden = true; $('app').hidden = false;
+  $('releasecard').hidden = current !== 'approver';
+  $('inboxcard').hidden = current !== 'admin';
+  if (current === 'admin') loadInbox();
+};
+$('out').onclick = (e) => { e.preventDefault(); $('app').hidden = true; $('login').hidden = false; };
+
+const acts = {
+  preview: ['GET', 'patient-summary'], finalise: ['POST', 'final-report'], seal: ['POST', 'patient-summary'], release: ['POST', 'release'],
+};
+document.querySelectorAll('button[data-act]').forEach((b) => b.onclick = async () => {
+  const [method, path] = acts[b.dataset.act];
+  b.disabled = true;
+  const r = await fetch('/review/reports/' + cfg.report_awaiting_action + '/' + path, {method, credentials: 'same-origin'});
+  let body = ''; try { body = JSON.stringify(await r.json(), null, 2); } catch (e) { body = await r.text(); }
+  $('result').innerHTML = '<span class="' + (r.ok ? 'ok' : 'err') + '">' + b.textContent + ' → HTTP ' + r.status + '</span>\n' + esc(body.slice(0, 2500));
+  if (b.dataset.act === 'release' && r.ok) $('next').textContent = 'Released. Now open the patient page and sign in as ' + cfg.second_email + ' to see it.';
+  b.disabled = false;
+});
+
+async function loadInbox() {
+  const r = await fetch('/review/data-principal-requests/inbox', {credentials: 'same-origin'});
+  if (!r.ok) { $('inbox').innerHTML = '<p class="err">Could not load (' + r.status + ').</p>'; return; }
+  const d = await r.json();
+  $('inbox').innerHTML = '<p>' + d.counts.open + ' open · ' + d.counts.awaiting_acknowledgement + ' not yet acknowledged · ' + d.counts.overdue + ' overdue · ' + d.counts.due_soon + ' due soon</p>' +
+    (d.items.length ? '<table><tr><th>Submitted</th><th>Due by</th><th>Status</th><th>Needs attention</th></tr>' + d.items.map((i) =>
+      '<tr><td>' + esc(i.submitted_at.slice(0, 10)) + '</td><td>' + esc(i.due_by.slice(0, 10)) + '</td><td>' + esc(i.status) + '</td><td>' + esc(i.needs.join(', ') || '—') + '</td></tr>').join('') + '</table>' : '<p class="muted">Nothing waiting.</p>');
+}
+</script>
+</body>
+</html>

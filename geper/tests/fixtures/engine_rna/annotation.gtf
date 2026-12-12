@@ -1,0 +1,17 @@
+##description: SYNTHETIC test annotation for the GEPER RNA engine (GRCh38), not a real release
+##provider: GEPER tests
+chr1	SYNTH	gene	1000	4100	.	+	.	gene_id "GA"; gene_name "GENEA";
+chr1	SYNTH	transcript	1000	4100	.	+	.	gene_id "GA"; transcript_id "TA1"; gene_name "GENEA";
+chr1	SYNTH	exon	1000	1100	.	+	.	gene_id "GA"; transcript_id "TA1"; gene_name "GENEA"; exon_number "1";
+chr1	SYNTH	exon	2000	2100	.	+	.	gene_id "GA"; transcript_id "TA1"; gene_name "GENEA"; exon_number "2";
+chr1	SYNTH	exon	3000	3100	.	+	.	gene_id "GA"; transcript_id "TA1"; gene_name "GENEA"; exon_number "3";
+chr1	SYNTH	exon	4000	4100	.	+	.	gene_id "GA"; transcript_id "TA1"; gene_name "GENEA"; exon_number "4";
+chr1	SYNTH	exon	10000	10200	.	-	.	gene_id "GB"; transcript_id "TB1"; gene_name "GENEB"; exon_number "3";
+chr1	SYNTH	exon	11000	11100	.	-	.	gene_id "GB"; transcript_id "TB1"; gene_name "GENEB"; exon_number "2";
+chr1	SYNTH	exon	12000	12300	.	-	.	gene_id "GB"; transcript_id "TB1"; gene_name "GENEB"; exon_number "1";
+chr2	SYNTH	exon	5000	5100	.	+	.	gene_id "GC"; transcript_id "TC1"; gene_name "GENEC";
+chr2	SYNTH	exon	6000	6100	.	+	.	gene_id "GC"; transcript_id "TC1"; gene_name "GENEC";
+chr2	SYNTH	exon	7000	7100	.	+	.	gene_id "GC"; transcript_id "TC1"; gene_name "GENEC";
+chr2	SYNTH	exon	20000	21000	.	+	.	gene_id "GD"; transcript_id "TD1"; gene_name "GENED";
+chr3	SYNTH	exon	30000	30100	.	+	.	gene_id "GE"; transcript_id "TE1"; gene_name "GENEE";
+chr3	SYNTH	exon	31000	31100	.	+	.	gene_id "GE"; transcript_id "TE1"; gene_name "GENEE";

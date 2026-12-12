@@ -90,7 +90,7 @@ def test_presented_artifacts_are_recorded_once_by_the_approver_who_signed_and_ca
     body = approval_body(flow["report_id"])
     assert _approval(client, world, flow, body).status_code == 204
     artifacts = {
-        **body,
+        "document_sha256": body["document_sha256"],
         "results_json_sha256": "1" * 64,
         "full_pdf_sha256": "2" * 64,
         "short_pdf_sha256": "3" * 64,

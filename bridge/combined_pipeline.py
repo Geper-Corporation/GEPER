@@ -39,7 +39,7 @@ import math
 import os
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -97,12 +97,12 @@ def _stage_timeout_seconds() -> float:
     return value
 
 
-def _run_stage(stage: str, cmd, cwd: Path) -> "subprocess.CompletedProcess":
+def _run_stage(stage: str, cmd, cwd: Path, env: Optional[Dict[str, str]] = None) -> "subprocess.CompletedProcess":
     """Run one stage with a timeout (JOB-15): a hung child no longer blocks the caller for ever. On expiry the child is killed
     (`subprocess.run` does that) and the stage fails with a named error."""
     timeout = _stage_timeout_seconds()
     try:
-        return subprocess.run(cmd, cwd=str(cwd), timeout=timeout)
+        return subprocess.run(cmd, cwd=str(cwd), timeout=timeout, env=env)
     except subprocess.TimeoutExpired as exc:
         raise BridgeError(stage, f"{stage} stage timed out after {timeout:g}s (cmd={' '.join(map(str, cmd))})") from exc
 
@@ -143,6 +143,11 @@ class CombinedPipelineResult:
     geper_results_json: Optional[str] = None
     geper_report_md: Optional[str] = None
 
+    # Stage 3: every analysis layer in the shared format (bridge/genomic_analysis.py). Never fails the run.
+    genomic_results_dir: Optional[str] = None
+    genomic_results_error: Optional[str] = None
+    genomic_results_problems: List[str] = field(default_factory=list)
+
     success: bool = False
     error: Optional[str] = None
 
@@ -158,6 +163,9 @@ class CombinedPipelineResult:
             "geper_returncode": self.geper_returncode,
             "geper_results_json": self.geper_results_json,
             "geper_report_md": self.geper_report_md,
+            "genomic_results_dir": self.genomic_results_dir,
+            "genomic_results_error": self.genomic_results_error,
+            "genomic_results_problems": list(self.genomic_results_problems),
             "success": self.success,
             "error": self.error,
         }
@@ -634,6 +642,68 @@ def run_geper_vcf_to_report(
 # ─── Combined workflow ──────────────────────────────────────────────────────
 
 
+def run_genomic_analysis(
+    result: CombinedPipelineResult,
+    *,
+    kim_output_dir: str,
+    sample_id: str,
+    assembly: str,
+    reference_fasta: Optional[str],
+    geper_vcf: str,
+    qc_metrics_json: Optional[str],
+    caller_manifest: Optional[str],
+    geper_root: Path,
+    geper_python: Optional[str],
+    lab_analysis_config: Optional[str],
+    case_inputs: Optional[str] = None,
+) -> None:
+    """Stage 3 (bridge/genomic_analysis.py): build the analysis manifest and run engines.workflow. Records, never raises:
+    the small-variant report produced above is the established clinical output and must not be lost to this step."""
+    from bridge import genomic_analysis as ga
+
+    try:
+        lab = ga.load_lab_config(lab_analysis_config) if lab_analysis_config else None
+        case = ga.load_case_inputs(case_inputs) if case_inputs else None
+        checkpoint = _read_kim_checkpoint(kim_output_dir, sample_id)
+        run_id = str(checkpoint.get("run_id") or "")
+        if not run_id:
+            raise BridgeError("genomic_analysis", "Kim checkpoint carries no run_id")
+        reference = {
+            "name": Path(reference_fasta).name if reference_fasta else assembly,
+            "version": assembly,
+            "fasta_sha256": (checkpoint.get("input_manifest") or {}).get("reference_sha256"),
+        }
+        manifest, problems = ga.build_analysis_manifest(
+            sample_id=sample_id,
+            run_id=run_id,
+            assembly=assembly,
+            reference=reference,
+            geper_results_json=str(result.geper_results_json),
+            geper_vcf=geper_vcf,
+            qc_metrics_json=qc_metrics_json,
+            caller_manifest=caller_manifest,
+            kim_work_dir=result.kim_work_dir,
+            lab_config=lab,
+            case_inputs=case,
+        )
+        result.genomic_results_problems = problems
+        out_root = Path(result.geper_output_dir)
+        manifest_path = out_root / "analysis_manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        out_dir = out_root / ga.GENOMIC_RESULTS_DIRNAME
+        env = dict(os.environ)
+        repo_root = str(Path(geper_root).resolve().parent)
+        env["PYTHONPATH"] = os.pathsep.join(x for x in (repo_root, env.get("PYTHONPATH", "")) if x)
+        cmd = ga.workflow_command(geper_python or sys.executable, str(manifest_path), str(out_dir))
+        proc = _run_stage("genomic_analysis", cmd, geper_root, env=env)
+        if proc.returncode != 0:
+            raise BridgeError("genomic_analysis", f"analysis workflow exited with code {proc.returncode}")
+        result.genomic_results_dir = str(out_dir)
+    except (BridgeError, ga.LabConfigError, ga.CaseInputError, OSError, ValueError) as exc:
+        result.genomic_results_error = str(exc)
+        logger.error("genomic analysis step failed; the small-variant report is unaffected: %s", exc)
+
+
 def run_combined(
     fastq_r1: str,
     reference_fasta: str,
@@ -657,6 +727,9 @@ def run_combined(
     hpo_terms: Optional[str] = None,
     phenotype_file: Optional[str] = None,
     negative_result_report: bool = False,
+    lab_analysis_config: Optional[str] = None,
+    case_inputs: Optional[str] = None,
+    genomic_analysis: bool = True,
 ) -> CombinedPipelineResult:
     """Run the complete FASTQ -> Clinical Report workflow:
 
@@ -753,6 +826,22 @@ def run_combined(
         result.geper_results_json = geper_out["geper_results_json"]
         result.geper_report_md = geper_out["geper_report_md"]
         result.success = True
+
+        if genomic_analysis:
+            run_genomic_analysis(
+                result,
+                kim_output_dir=kim_output_dir,
+                sample_id=sample_id,
+                assembly=resolved_assembly,
+                reference_fasta=_abs(reference_fasta),
+                geper_vcf=geper_vcf,
+                qc_metrics_json=qc_metrics_json,
+                caller_manifest=caller_manifest_path,
+                geper_root=geper_root,
+                geper_python=geper_python,
+                lab_analysis_config=_abs(lab_analysis_config),
+                case_inputs=_abs(case_inputs),
+            )
 
     except BridgeError as exc:
         result.success = False

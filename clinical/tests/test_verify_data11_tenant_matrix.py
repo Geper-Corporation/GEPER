@@ -6,7 +6,7 @@ every pin below that moved with it carries a comment naming 0024 and was re-deri
 
 What this file proves, as a matrix over the whole catalogue and not by sampling:
 
-  1. CENSUS         every table with an `org_id` column is derived from the catalogue (41 today), has row-level security enabled and exactly
+  1. CENSUS         every table with an `org_id` column is derived from the catalogue (42 today, since MIGRATION 0026), has row-level security enabled and exactly
                     the expected policies; a new organisation-scoped table WITHOUT them makes the census fail (negative control below).
   2. MATRIX         for each of web / worker / retention, bound to organisation A and then to B, on EACH of the 40 tables: SELECT of the other
                     organisation (and of NULL-organisation rows) shows nothing; UPDATE and DELETE of the other organisation's rows touch no
@@ -45,8 +45,10 @@ from clinical.tests.verify_data11_support import (  # noqa: F401  (fixtures and 
 # ruff: noqa: F811
 
 BOUND_ROLES = (WEB, WORKER, RETENTION)
+# MIGRATION 0044: no application role holds any privilege on the directory table; it is reached only through functions
+NO_PRIVILEGE = ("directory_listings",)
 EXPECTED_ORG_TABLES = (
-    41  # the register / cutover documents said 40 until MIGRATION 0024 added `staff_invitations`; the census below DERIVES the list and pins the count
+    63  # 63 since 0046 added `analysis_requests` (staff UI route 4); 62 since 0045 added `record_provenance` (61 -> 62); 61 since 0044 added `directory_listings`; MIGRATION 0040 (option B1) added `patient_report_summaries` (59 -> 60); MIGRATION 0038 (BE-019) added `idempotency_keys` (58 -> 59); MIGRATION 0035 (QA-BUG-010) added two (55 -> 57) and MIGRATION 0036 (QA-BUG-002) one (-> 58); MIGRATIONS 0029-0031 (INDIA COMPLIANCE ENGINEERING) added eleven more (44 -> 55); the register / cutover documents said 40 until MIGRATION 0024 added `staff_invitations` (41), MIGRATION 0026 `genomic_result_documents` (42) and MIGRATION 0027 the two DPDP request tables (44); the census below DERIVES the list and pins the count
 )
 
 
@@ -113,6 +115,8 @@ def census_findings(conn) -> list[str]:
             expected["provision_insert"] = ({"clinical_app"}, "INSERT")
         if table in PLATFORM_POLICIES:
             expected[PLATFORM_POLICIES[table][0]] = ({"clinical_platform"}, "SELECT")
+        if table == "audit_log":  # MIGRATION 0028: the independent verifier's read of the audit rows (an audit reads every organisation); SELECT only
+            expected["audit_verifier_read"] = ({"clinical_audit_verifier"}, "SELECT")
         if set(policies) != set(expected):
             findings.append(f"{table}: policies {sorted(policies)} != expected {sorted(expected)}")
             continue
@@ -135,7 +139,7 @@ def census_findings(conn) -> list[str]:
 
 
 class TestTheCensus:
-    def test_the_list_is_derived_from_the_catalogue_and_is_the_forty_tables(self, world):  # 41 since 0024; the test name keeps its history
+    def test_the_list_is_derived_from_the_catalogue_and_is_the_forty_tables(self, world):  # 41 since 0024, 42 since 0026; the test name keeps its history
         tables = org_scoped_tables(world.conn)
         assert len(tables) == EXPECTED_ORG_TABLES, tables
         assert world.tables == tables
@@ -163,7 +167,8 @@ class TestTheCensus:
                 )
                 for role in rs
             }
-            assert named <= set(ALL_ROLES), (table, named)
+            # 0028: the NOLOGIN read-only verifier role has one policy on audit_log (audit_verifier_read); it is not a login role
+            assert named <= set(ALL_ROLES) | {"clinical_audit_verifier"}, (table, named)
             assert {WEB, WORKER, AUTH, RETENTION} <= named, (table, named)
 
     def test_negative_control_a_new_organisation_scoped_table_without_rls_fails_the_census(self, world):
@@ -207,7 +212,9 @@ class TestTheCensus:
         ]
         # MIGRATION 0024: the operator namespace has no organisation by design (an operator belongs to the platform, not to a hospital): three tables, each
         # exempt from organisation scoping with a written reason in data_access.TABLES_EXEMPT_FROM_ORG_SCOPING, reachable only by clinical_platform and the definer functions
-        assert names == ["platform_operator_backup_codes", "platform_operators", "platform_sessions", "schema_migrations"], names
+        # MIGRATION 0032 (BE-008): `rate_limit_windows` counts attempts of callers who are not yet anyone's (hashed keys, no organisation); no role may touch it, only the definer function
+        # MIGRATION 0028: the three audit-anchor ledger tables describe the audit log as a whole and carry no organisation, user or content column
+        assert names == ["audit_anchor_batches", "audit_anchor_events", "audit_anchor_receipts", "platform_operator_backup_codes", "platform_operators", "platform_sessions", "rate_limit_windows", "schema_migrations"], names
         # and no view, materialised view or foreign table in public (a view runs with its owner's rights and would bypass RLS)
         assert (
             world.conn.execute(
@@ -232,7 +239,7 @@ class TestTheCensus:
             "SELECT rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolinherit FROM pg_roles WHERE rolname = ANY(%s)",
             (list(ALL_ROLES),),
         ).fetchall()
-        assert len(rows) == 6  # MIGRATION 0024: the sixth role, clinical_platform
+        assert len(rows) == 7  # MIGRATION 0024: clinical_platform; MIGRATION 0044: clinical_directory
         for name, sup, bypass, createrole, createdb, repl, _inherit in rows:
             assert not (sup or bypass or createrole or createdb or repl), name
         assert (
@@ -393,7 +400,7 @@ class TestCrossTenantMatrix:
         assert snapshot(world.conn, world.tables) == before  # and nothing was persisted by any of it
         if role == WEB or role == WORKER:
             # MIGRATION 0024: the worker also holds nothing on `staff_invitations`; the request role reads it column by column (no token hash)
-            closed = list(CREDENTIAL_TABLES) + (list(WORKER_EXTRA_CLOSED) if role == WORKER else [])
+            closed = list(CREDENTIAL_TABLES) + list(NO_PRIVILEGE) + (list(WORKER_EXTRA_CLOSED) if role == WORKER else [])
             assert sorted(result["select_denied_by_privilege"]) == sorted(closed)
             assert (
                 result["own_rows_visible"] >= 37
@@ -439,7 +446,7 @@ class TestTheMatrixIsDiscriminating:
             for t in world.tables:
                 conn.execute(f"ALTER POLICY tenant_bound ON public.{t} USING (true) WITH CHECK (true)")  # noqa: S608
             result = attack_matrix(world, role, "a", "b")
-            readable = [t for t in world.tables if t not in CREDENTIAL_TABLES and not (role == WORKER and t in WORKER_EXTRA_CLOSED)]
+            readable = [t for t in world.tables if t not in CREDENTIAL_TABLES + NO_PRIVILEGE and not (role == WORKER and t in WORKER_EXTRA_CLOSED)]
             for t in readable:
                 assert any(v.startswith(f"{t}:") for v in result["violations"]), (
                     f"the matrix did not notice the open policy on {t}"
@@ -572,11 +579,11 @@ class TestTheAuthenticatorReachIsExactlyWhatTheMigrationGave:
     }  # fmt: skip
     LOGINS_SELECT = {
         "patient_login_id", "patient_id", "org_id", "email", "password_hash", "password_reset_required", "failed_login_attempts",
-        "locked_until", "disabled",
+        "locked_until", "disabled", "phone", "phone_verified_at",  # 0042: the sign-in phone, authenticator only
     }  # fmt: skip
     LOGINS_UPDATE = {
         "password_hash", "password_changed_at", "password_reset_required", "failed_login_attempts", "locked_until", "updated_at",
-        "auth_verified_at",
+        "auth_verified_at", "phone", "phone_verified_at",
     }  # fmt: skip
     EXPECTED_TABLE_PRIVILEGES = {
         "users": {f"SELECT({c})" for c in USERS_SELECT} | {f"UPDATE({c})" for c in USERS_UPDATE},

@@ -1,0 +1,72 @@
+{
+  "schema": "geper.validation_plan/1",
+  "geper_version": "<release tag>",
+  "laboratory": "<NABL-accredited laboratory>",
+  "studies": {
+    "V-1": {
+      "data_origin": "reference_material",
+      "site": "<lab>",
+      "performed_by": "<name>",
+      "inputs": {
+        "truth_vcf": "HG002_GRCh38_benchmark.vcf.gz",
+        "confident_regions_bed": "HG002_GRCh38_benchmark.bed",
+        "query_vcf": "HG002_lab_run.vcf.gz"
+      }
+    },
+    "V-2": {
+      "data_origin": "laboratory_specimen",
+      "inputs": {
+        "replicate_vcfs": [
+          "rep1.vcf.gz",
+          "rep2.vcf.gz",
+          "rep3.vcf.gz"
+        ],
+        "replicate_result_documents": [
+          "rep1_geper_results.json",
+          "rep2_geper_results.json"
+        ]
+      }
+    },
+    "V-3": {
+      "data_origin": "reference_material",
+      "inputs": {
+        "truth_labels_csv": "vcep_truth.csv",
+        "geper_labels_csv": "geper_calls.csv",
+        "blinded": true
+      }
+    },
+    "V-4": {
+      "data_origin": "laboratory_specimen",
+      "inputs": {
+        "truth_labels_csv": "signed_out_cases.csv",
+        "geper_results_json": "cohort_geper_results.json",
+        "blinded": true
+      }
+    },
+    "V-5": {
+      "data_origin": "laboratory_specimen",
+      "external_result": {
+        "scheme": "<EQA scheme>",
+        "round": "<round>",
+        "outcome": "<as scored>",
+        "reference": "<certificate>"
+      }
+    },
+    "V-6": {
+      "data_origin": "laboratory_specimen",
+      "inputs": {
+        "negative_result_documents": [
+          "neg01_geper_results.json"
+        ]
+      }
+    },
+    "V-7": {
+      "data_origin": "laboratory_specimen",
+      "external_result": {
+        "checklist": "docs/india_readiness/09_POST_INSTALLATION_VERIFICATION.md",
+        "sample_types_verified": null,
+        "signed_by": null
+      }
+    }
+  }
+}

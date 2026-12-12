@@ -1,0 +1,15 @@
+{
+  "_synthetic": "SYNTHETIC QC metrics fixture",
+  "bases_at_20x": {
+    "status": "found",
+    "value": 96.0
+  },
+  "mean_coverage_depth": {
+    "status": "found",
+    "value": 42.0
+  },
+  "q30_score": {
+    "status": "found",
+    "value": 91.0
+  }
+}

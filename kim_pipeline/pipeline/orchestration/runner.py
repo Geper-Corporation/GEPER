@@ -56,6 +56,11 @@ from pipeline.annotation.stage import AnnotationStage
 from pipeline.config_validator import validate_config
 from pipeline.fastq.errors import FastqPipelineError
 from pipeline.fastq.validator import FastqValidator
+from pipeline.genomic_extensions.stage import (
+    GenomicExtensionsCancelled,
+    GenomicExtensionsStage,
+)
+from pipeline.genomic_extensions.stage import settings_from_config as _genomic_extensions_settings
 from pipeline.qc.stage import QCStage, QCThresholdError
 from pipeline.reporting.stage import ReportingStage
 from shared.process_control import _CURRENT_KILL_CALLBACK
@@ -88,6 +93,7 @@ _STAGES_IN_ORDER = [
     "fastq_validation",
     "alignment",
     "variant_calling",
+    "genomic_extensions",
     "annotation",
     "reporting",
 ]
@@ -192,6 +198,16 @@ def _config_fingerprint(cfg: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+# The configuration section whose addition changed every config fingerprint without changing any BAM or VCF: the genomic_extensions
+# stage runs AFTER variant calling, writes only its own files under <work_dir>/genomic_extensions/ and never alters the BAM, the VCF
+# or any earlier stage's output (see config/default.yaml). A checkpoint made before the section existed was fingerprinted without it.
+_EXTENSIONS_SECTION = "genomic_extensions"
+
+
+def _config_fingerprint_without_extensions(cfg: dict) -> str:
+    return _config_fingerprint({k: v for k, v in cfg.items() if k != _EXTENSIONS_SECTION})
+
+
 def _build_input_manifest(
     fastq_r1: str,
     fastq_r2: str | None,
@@ -219,6 +235,7 @@ def _build_input_manifest(
         "reference_size": _file_size(reference_fasta),
         "pipeline_version": f"{PIPELINE_VERSION} ({VERSION})",
         "config_sha256": _config_fingerprint(cfg),
+        "config_sha256_without_genomic_extensions": _config_fingerprint_without_extensions(cfg),
         "mode": mode,
     }
 
@@ -259,6 +276,19 @@ def _verify_input_manifest(
             "inputs cannot be verified. Restart without --resume (the stale intermediates are not reused)."
         )
     changed = sorted(k for k in _MANIFEST_COMPARED if saved.get(k) != current.get(k))
+    if (
+        changed == ["config_sha256"]
+        and saved.get("config_sha256") == current.get("config_sha256_without_genomic_extensions")
+    ):
+        # EXPLICIT COMPATIBILITY, not a relaxation: the only difference is the genomic_extensions section, which did not exist
+        # when this checkpoint was made and cannot have influenced any stage it completed. Every other input, the pipeline
+        # version, the tool versions and every reused artefact digest are still verified; any other config change still refuses.
+        logger.warning(
+            "[%s] Resuming a checkpoint made before the genomic_extensions config section existed: the section is the only "
+            "configuration difference and it cannot affect the completed stages.",
+            sample_id,
+        )
+        return
     if changed:
         raise RuntimeError(
             f"[{sample_id}] Cannot resume: inputs or configuration changed since this checkpoint was made "
@@ -395,6 +425,9 @@ class PipelineResult:
     qc_r2: dict | None = None
     alignment: dict | None = None
     variant_calling: dict | None = None
+    # Stage 3c (pipeline/genomic_extensions): summary of the chrM pileup / idxstats / bcftools-stats
+    # artefacts and their manifest; {"status": "disabled"} when not enabled. Never affects `success`.
+    genomic_extensions: dict | None = None
     annotation: dict | None = None
     acmg_results: list[dict] | None = None
     report: dict | None = None
@@ -456,6 +489,90 @@ class PipelineRunner:
         it -- ruled 2026-09-02, "silence must fail, not pass silently."
         """
         self._kill_callback = callback
+
+    def _run_genomic_extensions(
+        self,
+        *,
+        checkpoint: dict[str, Any],
+        completed_stages: set[str],
+        result: PipelineResult,
+        work_dir: Path,
+        sample_id: str,
+        bam_path: str,
+        vcf_path: str,
+        reference_fasta: str,
+    ) -> dict[str, Any]:
+        """Stage 3c, "genomic_extensions" (docs/engines/KIM_GENOMIC_EXTENSIONS.md).
+
+        FAIL-SAFE: any failure is recorded (per artefact in the manifest, or {"status": "failed"}
+        here) and the pipeline continues with its outputs unchanged. Only GenomicExtensionsCancelled
+        -- a tool terminated by the SIGTERM a DELETE sends -- propagates, so cancellation still
+        stops the run.
+
+        Resume: a checkpointed result is reused only if its manifest, artefacts, inputs (BAM / VCF /
+        reference digests), settings and tool versions all still match; otherwise the stage is
+        recomputed (never refused). The stage is marked complete only when no artefact failed, so a
+        failure is retried on the next resume.
+        """
+        stage = "genomic_extensions"
+        if not _genomic_extensions_settings(self._cfg)["enabled"]:
+            logger.info("[%s] Stage 3c: Genomic extensions disabled", sample_id)
+            return {"status": "disabled"}
+        t0 = time.monotonic()
+        digests = checkpoint.get("artifact_digests") or {}
+
+        def _digest_for(key: str, path: str) -> str | None:
+            rec = digests.get(key) or {}
+            return rec.get("sha256") if rec.get("path") == str(path) else None
+
+        try:
+            ext = GenomicExtensionsStage(self._cfg)
+            inputs = {
+                "run_id": checkpoint["run_id"],
+                "bam_sha256": _digest_for("alignment", bam_path) or _sha256_of_file(bam_path),
+                "vcf_sha256": _digest_for("variant_calling", vcf_path) or _sha256_of_file(vcf_path),
+                "reference_sha256": (checkpoint.get("input_manifest") or {}).get("reference_sha256")
+                or _sha256_of_file(reference_fasta),
+            }
+            if stage in completed_stages:
+                problem = ext.reuse_problem(checkpoint.get(stage), **inputs)
+                if problem is None:
+                    logger.info(
+                        "[%s] Stage 3c: Genomic extensions — SKIPPED (checkpoint)", sample_id
+                    )
+                    result.stages_skipped.append(stage)
+                    return dict(checkpoint.get(stage) or {})
+                logger.info(
+                    "[%s] Stage 3c: Genomic extensions — recomputing (%s)", sample_id, problem
+                )
+                completed_stages.discard(stage)
+                checkpoint["completed_stages"] = list(completed_stages)
+            logger.info("[%s] Stage 3c: Genomic extensions", sample_id)
+            summary = ext.run(
+                bam_path=bam_path,
+                vcf_path=vcf_path,
+                reference_fasta=reference_fasta,
+                output_dir=str(work_dir / "genomic_extensions"),
+                sample_id=sample_id,
+                detected_build=checkpoint.get("detected_genome_build"),
+                **inputs,
+            )
+        except GenomicExtensionsCancelled:
+            raise
+        except Exception as exc:  # fail-safe: this stage must never fail the pipeline
+            logger.warning("[%s] Genomic extensions failed (non-fatal): %s", sample_id, exc)
+            summary = {"status": "failed", "reason": f"{type(exc).__name__}: {exc}"}
+        checkpoint[stage] = summary
+        if summary.get("status") == "completed":
+            completed_stages.add(stage)
+            result.stages_completed.append(stage)
+        checkpoint["completed_stages"] = list(completed_stages)
+        try:
+            _save_checkpoint(work_dir, checkpoint)
+        except OSError as exc:
+            logger.warning("[%s] checkpoint not saved after genomic extensions: %s", sample_id, exc)
+        logger.info("[TIMING] stage=%s elapsed=%.2fs", stage, time.monotonic() - t0)
+        return summary
 
     _VALID_MODES = ("full", "vcf_only")
     _VALID_STOP_AFTER = ("variant_calling",)
@@ -850,6 +967,20 @@ class PipelineRunner:
                 logger.debug("[%s] Genome build detection failed: %s", sample_id, _build_exc)
             checkpoint["detected_genome_build"] = detected_build
             _save_checkpoint(work_dir, checkpoint)
+
+            # ── Stage 3c: Genomic extensions (chrM pileup, idxstats, bcftools stats) ──
+            # Before the vcf_only early stop, so the bridge's runs produce them too. Fail-safe (see
+            # _run_genomic_extensions): never raises except on cancellation; never touches BAM/VCF.
+            result.genomic_extensions = self._run_genomic_extensions(
+                checkpoint=checkpoint,
+                completed_stages=completed_stages,
+                result=result,
+                work_dir=work_dir,
+                sample_id=sample_id,
+                bam_path=sorted_bam,
+                vcf_path=filtered_vcf,
+                reference_fasta=reference_fasta,
+            )
 
             # ── Early stop (mode="vcf_only" / stop_after="variant_calling") ──
             # Kim acting purely as the FASTQ-to-VCF engine: QC, Alignment, and

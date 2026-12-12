@@ -291,7 +291,7 @@ class TestPut:
         assert _written(env, hospital.org, since) == []
         reasons = [r[5]["reason"] for r in env.audit(hospital.org, "admin_step_up_refused", since)]
         assert sorted(reasons) == ["invalid_code", "ticket_missing"]
-        assert "000000" not in env.whole_audit_text()
+        assert env.audit_exposes("000000") == []
 
     def test_a_replayed_code_is_the_same_refusal(self, env, hospital, admin):
         code = _code(env, hospital)

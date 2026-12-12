@@ -94,6 +94,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from config import CONFIG
+from pipeline import offline_bundle
 from pipeline.variant_normalization import bare_spdi
 from pipeline.vcf_parser import Variant
 from utils.exceptions import ExternalAPIError
@@ -228,12 +229,12 @@ class ClinVarClient:
         """
         position_term = self._positional_search_term(variant, assembly)
         queries_run = [position_term]
-        uids = list(self._esearch(position_term))
+        uids = list(self._search_position(position_term, variant, assembly))
 
         if rsid:
             rsid_term = f"{rsid}[rs]"
             queries_run.append(rsid_term)
-            for uid in self._esearch(rsid_term):
+            for uid in self._search_rsid(rsid_term, rsid):
                 if uid not in uids:
                     uids.append(uid)
 
@@ -416,6 +417,25 @@ class ClinVarClient:
             return "chrpos37"
         return "chrpos38"
 
+    def _search_position(self, term: str, variant: Variant, assembly: Optional[str]) -> list:
+        """
+        UIDs of the records at the variant's position: Entrez `esearch` online, or the offline bundle's position index
+        (the same window `_positional_search_term` asks Entrez for: the position, or position +/-1 for an indel).
+        """
+        if not offline_bundle.offline_enabled():
+            return self._esearch(term)
+        store, _ = offline_bundle.clinvar_store()
+        lo, hi = variant.pos, variant.pos
+        if len(variant.ref) != len(variant.alt) and variant.pos > 1:
+            lo, hi = variant.pos - 1, variant.pos + 1
+        return store.uids_at(offline_bundle.canonical_build(assembly), variant.chrom, lo, hi)
+
+    def _search_rsid(self, term: str, rsid: str) -> list:
+        if not offline_bundle.offline_enabled():
+            return self._esearch(term)
+        store, _ = offline_bundle.clinvar_store()
+        return store.uids_for_rsid(rsid)
+
     def _esearch(self, term: str) -> list:
         params = {
             "db": self.db,
@@ -456,10 +476,16 @@ class ClinVarClient:
         if CONFIG.api.NCBI_API_KEY:
             params["api_key"] = CONFIG.api.NCBI_API_KEY
 
-        payload = self._request_json(f"{self.base_url}/esummary.fcgi", params)
-        # An error body, a per-record error or a short answer is a FAILED lookup (raises ExternalAPIError),
-        # never "no individual-variant record" (EVD-04).
-        result = validated_esummary_result(payload, uids, source="ClinVarClient")
+        if offline_bundle.offline_enabled():
+            # The bundle stores each record in esummary's own entry shape, so everything below (record type, role,
+            # allele matching, eligibility) runs unchanged on it.
+            store, _ = offline_bundle.clinvar_store()
+            result = store.esummary_result(uids)
+        else:
+            payload = self._request_json(f"{self.base_url}/esummary.fcgi", params)
+            # An error body, a per-record error or a short answer is a FAILED lookup (raises ExternalAPIError),
+            # never "no individual-variant record" (EVD-04).
+            result = validated_esummary_result(payload, uids, source="ClinVarClient")
         records = []
         for uid in result.get("uids", []):
             entry = result.get(uid, {})
@@ -520,6 +546,10 @@ class ClinVarClient:
         computed before calling this.
         """
         if not uids:
+            return {}
+        if offline_bundle.offline_enabled():
+            # NCBI's bulk files carry no submitter organisation names; offline, submitters stay unset (the same
+            # outcome as a failed online lookup, which this method already treats as supplementary).
             return {}
         params = {
             "db": self.db,

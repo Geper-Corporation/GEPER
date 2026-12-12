@@ -688,7 +688,10 @@ class TestTheWrongSourceProducesNothing:
         # legitimate key INSIDE a stage and a text search cannot tell them
         # apart.
         order = response.json()[0]
-        assert set(order) == {"order_id", "created_at", "placed_at", "cancelled_at", "stages"}, order
+        assert set(order) == {
+            "order_id", "created_at", "placed_at", "cancelled_at", "cancellation_reason", "stages",
+            "progress", "sample_received_at", "qc_recorded_at",
+        }, order
 
         # THE POSITIVE TWIN, in the same row because the absence above is
         # otherwise satisfied by an empty body: the derived picture says the

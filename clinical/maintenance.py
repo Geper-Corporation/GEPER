@@ -124,11 +124,11 @@ def verify_reports(connection, org_id: Optional[uuid.UUID] = None) -> Dict[str, 
     where, params = ("WHERE r.org_id = %s", (org_id,)) if org_id is not None else ("", ())
     with connection.cursor() as cur:
         cur.execute(
-            "SELECT r.org_id, r.id, r.state, r.content_hash FROM reports r " + where + " ORDER BY r.org_id, r.id",  # noqa: S608 -- constant text
+            "SELECT r.org_id, r.id, r.state, r.content_hash, r.approved_at FROM reports r " + where + " ORDER BY r.org_id, r.id",  # noqa: S608 -- constant text
             params,
         )
         reports = cur.fetchall()
-    for report_org, report_id, state, stored_hash in reports:
+    for report_org, report_id, state, stored_hash, approved_at in reports:
         counts["reports"] += 1
         try:
             with connection.cursor() as cur:
@@ -169,9 +169,16 @@ def verify_reports(connection, org_id: Optional[uuid.UUID] = None) -> Dict[str, 
                     counts["unsealed_not_yet_approved"] += 1
             else:
                 counts["sealed"] += 1
-                if dao._report_hash_digest(run_document, claim_rows, _claim_timestamp_utc) == stored_hash:
+                layers: list = []
+                if approved_at is not None:
+                    with connection.cursor() as cur:
+                        cur.execute(dao.REPORT_GENOMIC_LAYERS_SQL, (report_org, report_id, approved_at, approved_at))
+                        layers = dao._genomic_layer_entries(cur.fetchall())
+                digest_args = (run_document, claim_rows, _claim_timestamp_utc)
+                digest = dao._report_hash_digest(*digest_args, genomic_layers=layers) if layers else dao._report_hash_digest(*digest_args)
+                if digest == stored_hash:
                     counts["seal_match"] += 1
-                elif dao._legacy_zone_reproducing(run_document, claim_rows, stored_hash) is not None:
+                elif dao._legacy_zone_reproducing(run_document, claim_rows, stored_hash, layers) is not None:
                     counts["seal_match_legacy_zone"] += 1  # the stored hash was made by an approval in a non-UTC session; content unchanged
                 else:
                     counts["seal_no_match"] += 1

@@ -64,6 +64,13 @@ PLATFORM_FUNCTIONS = {
     "platform_operator_recovery_approve(uuid,text,text,text,text,timestamp with time zone)",
     "platform_register_organisation(text,text,jsonb)",
     "platform_update_organisation(uuid,jsonb,timestamp with time zone)",
+    "platform_set_organisation_timezone(uuid,text)",  # MIGRATION 0037
+    # 0044: the hospital directory listing
+    "platform_directory_get(uuid)",
+    "platform_directory_save(uuid,jsonb,timestamp with time zone)",
+    "platform_directory_set_logo(uuid,bytea,timestamp with time zone)",
+    "platform_directory_publish(uuid,text,timestamp with time zone)",
+    "platform_directory_withdraw(uuid,text)",
     "platform_organisation_request_reactivation(uuid,text)",
     "platform_set_organisation_status(uuid,text,text)",
     "platform_invite_initial_administrator(uuid,text,bytea,timestamp with time zone)",
@@ -95,6 +102,11 @@ INTERNAL_FUNCTIONS = {  # nobody holds EXECUTE: helpers, the maintenance purge, 
     "sessions_require_active_organisation()",
     "organisations_maintain()",
     "role_assignments_no_self_approver()",
+    "_directory_synthetic(uuid)",  # 0044
+    "_directory_non_production()",  # 0044
+    "_directory_visible(boolean)",  # 0044
+    "_directory_operator_view(uuid)",  # 0044
+    "_directory_current(uuid,timestamp with time zone)",  # 0044
 }
 NEW_FUNCTIONS = PLATFORM_FUNCTIONS | TENANT_FUNCTIONS | AUTH_FUNCTIONS | INTERNAL_FUNCTIONS
 
@@ -521,10 +533,10 @@ class TestTheNewFunctionsHaveExactlyTheDesignedExecuteGrants:
         new = created_here - existing_before_0024
         assert new == NEW_FUNCTIONS, new ^ NEW_FUNCTIONS
         assert (
-            len(PLATFORM_FUNCTIONS) == 31  # 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
+            len(PLATFORM_FUNCTIONS) == 37  # +5 directory listing (0044); +1 for 0037 (platform_set_organisation_timezone); 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
             and len(TENANT_FUNCTIONS) == 5
             and len(AUTH_FUNCTIONS) == 3
-            and len(INTERNAL_FUNCTIONS) == 12
+            and len(INTERNAL_FUNCTIONS) == 17
         )
 
     def test_each_new_function_is_executable_by_exactly_its_designed_role_and_public_holds_none(self, world):
@@ -546,7 +558,7 @@ class TestTheNewFunctionsHaveExactlyTheDesignedExecuteGrants:
             checked += 1
         assert checked == len(NEW_FUNCTIONS)
 
-    def test_the_platform_role_can_execute_nothing_but_its_22_functions(self, world):
+    def test_the_platform_role_can_execute_nothing_but_its_23_functions(self, world):
         conn = world.conn
         held = {
             sig
@@ -554,7 +566,10 @@ class TestTheNewFunctionsHaveExactlyTheDesignedExecuteGrants:
             if conn.execute("SELECT has_function_privilege(%s, %s::oid, 'EXECUTE')", (PLATFORM, oid)).fetchone()[0]
             and conn.execute("SELECT prosecdef FROM pg_proc WHERE oid = %s", (oid,)).fetchone()[0]
         }
-        assert held == PLATFORM_FUNCTIONS, held ^ PLATFORM_FUNCTIONS
+        # MIGRATION 0032 (BE-008): the operator service throttles its own sign-in through the one counter function, so the platform role holds EXACTLY
+        # that one function beyond its own family (named here, not subtracted: any other addition still fails).
+        throttle = {"rate_limit_hit(text,text,integer,integer)"}
+        assert held == PLATFORM_FUNCTIONS | throttle, held ^ (PLATFORM_FUNCTIONS | throttle)
 
     def test_no_other_role_can_execute_a_platform_function_and_a_refused_call_is_42501_before_the_body_runs(
         self, world

@@ -536,6 +536,15 @@ only after the seed is already lost:
   claim to: everything above restores or repairs an *existing* seed.
   Cold-cache acquisition is the separate question below.
 
+**Update: the model part now has a script.** `scripts/build_model_cache_seed.py fetch --dest DIR`
+(run inside `geper:latest`, with internet) downloads ESM2, HyenaDNA and RNA-FM into an empty
+directory through the same loaders and checksum manifest the pipeline uses, writes `refs/main`
+exactly, and checks the layout below (`check`, and `pack` for a tarball that keeps the symlinks).
+That covers the four-model acceptance set of `scripts/verify_offline_models.py` (MMSplice ships in
+the image). It does **not** fetch the AlphaMissense, Ensembl or SpliceFormer rows of the table
+below; at a site those come from their own local-file settings. It has been tested on fake seeds
+only, not yet by a real download. Steps: `docs/ONSITE_OFFLINE_INSTALL.md`.
+
 **How to regenerate it if lost.** No single script populates this
 cache -- searched the tracked file list, not assumed; acquisition is
 spread across each loader and the per-source `*/bootstrap.py` modules --

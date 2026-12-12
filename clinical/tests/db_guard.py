@@ -113,3 +113,60 @@ def reset_schema(connection) -> None:
             cur.execute(statement)
         cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
     connection.commit()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# One test run per database (QA isolation finding)
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Every database fixture runs `DROP SCHEMA public CASCADE` on the database the DSN names. Two runs against ONE database (the clinical suite
+# and geper/api/tests, a developer's second terminal, a QA run) therefore erase each other's schema mid-test and fail with 401s, missing
+# tables and `KeyError: 'total'` -- reproduced: two concurrent runs of one 38-test file gave 25 spurious failures between them while the same
+# file alone passed 38/38. The guard below makes the second run STOP, at session start, with a message that says why.
+#
+# MECHANISM: a session-level PostgreSQL advisory lock on a fixed key, held by one dedicated connection for the life of the process (a
+# lock dies with its connection, so a crashed run never leaves a stale claim). Advisory locks are scoped to the database, so runs against
+# different databases never conflict, and DROP SCHEMA does not release it. A CHILD pytest started by a test (several tests do) inherits
+# CLAIM_TOKEN_ENV from the holder and is let through; an independent run has no such variable.
+CLAIM_KEY = 0x4745504552544442  # "GEPERTDB": the same key in every suite that shares the schema
+CLAIM_TOKEN_ENV = "CLINICAL_TEST_DB_CLAIM_TOKEN"
+_claims: dict = {}
+
+
+def claim_message(dsn: str) -> str:
+    return "\n".join(
+        [
+            "",
+            f"Another test run is already using the database {_address(dsn)}.",
+            "",
+            "Every database test in this repository runs `DROP SCHEMA public CASCADE` on it, so two runs at once erase each other's",
+            "tables and fail at random. Wait for the other run to finish, or give this run its own database: a second",
+            "`CREATE DATABASE` on the same server, or a separate container, and point CLINICAL_TEST_DSN at it.",
+            "",
+        ]
+    )
+
+
+def claim_database(dsn: str) -> None:
+    """Take the one-run-per-database claim for this process (idempotent), or stop the session with exit code 4 when another run holds it.
+    Call only after exit_unless_disposable has passed."""
+    import hashlib
+
+    address = _address(dsn)
+    token = hashlib.sha256(address.encode()).hexdigest()[:16]
+    if address in _claims or os.environ.get(CLAIM_TOKEN_ENV) == token:
+        return  # already ours, or a child of the run that holds it
+    import psycopg
+
+    try:
+        conn = psycopg.connect(dsn, autocommit=True)
+    except Exception:  # noqa: BLE001 - an unreachable database is the reachability gate's message to give, not this guard's
+        return
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_try_advisory_lock(%s)", (CLAIM_KEY,))
+        got = cur.fetchone()[0]
+    if not got:
+        conn.close()
+        pytest.exit(claim_message(dsn), returncode=4)
+    _claims[address] = conn  # held (not closed) until the process exits
+    os.environ[CLAIM_TOKEN_ENV] = token

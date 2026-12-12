@@ -13,7 +13,7 @@ character (the replay set-up and every disclosed deviation; the engine construct
 protected driver is a script with side effects at import) and not edited in place: a structural test
 (`TestReplacementDriverStaysInStepWithTheProtectedDriver`) compares them with the protected file and fails if either side drifts.
 
-`--sites-only` writes the protected driver's own 8-column VCF instead (no FORMAT, no sample) and records what `signoff.approve` then does
+`--sites-only` writes the 8-column sites-only VCF the protected driver used to write (no FORMAT, no sample) and records what `signoff.approve` then does
 (the RPT-10 refusal `sample_identity_missing`, and that the run directory is byte-identical across the refusal). It exists so that the
 refusal of an unlinked sites-only run is shown through the REAL engine, not only through a hand-made document; it never signs.
 """
@@ -120,7 +120,7 @@ for cls in set(orch.MODEL_REGISTRY.values()):
 
 os.makedirs(a.out, exist_ok=True)
 vcf = os.path.join(a.out, "input.vcf")
-if a.sites_only:  # the protected driver's VCF, byte for byte: 8 columns, no FORMAT, no sample
+if a.sites_only:  # the sites-only shape the protected driver wrote BEFORE the QA-BUG-005 correction: 8 columns, no FORMAT, no sample
     header = f'##fileformat=VCFv4.2\n##reference={a.build}\n##INFO=<ID=GENE,Number=1,Type=String,Description="Gene symbol hint">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
     suffix = ""
 else:  # D-02: FORMAT and exactly one sample column, named by the platform sample UUID

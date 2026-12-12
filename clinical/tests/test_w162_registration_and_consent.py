@@ -622,7 +622,9 @@ class TestTheThreeVerbsAreNowReachableAndFromExactlyOnePlace:
     @pytest.mark.parametrize("name", THE_THREE)
     def test_each_has_exactly_one_production_caller_and_it_is_the_clinic_router(self, name):
         sites = _production_call_sites(name)
-        assert [path for path, _ in sites] == ["clinical/clinic_endpoints.py"], (name, sites)
+        # QA-BUG-002: `create_patient` is also called by the duplicate-registration route, in the same router
+        expected = ["clinical/clinic_endpoints.py"] * (2 if name == "create_patient" else 1)
+        assert [path for path, _ in sites] == expected, (name, sites)
 
     def test_the_twin_the_census_finds_other_wired_methods_and_none_for_a_name_nobody_calls(self):
         """Standing Rule 4: a census that found nothing would satisfy every

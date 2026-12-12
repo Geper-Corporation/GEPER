@@ -1,0 +1,9 @@
+# SYNTHETIC pedigree for geper/tests/test_engine_sample_qc_identity.py (matches synthetic_vcf.family())
+FAM1 F 0 0 1 1
+FAM1 M 0 0 2 1
+FAM1 M2 0 0 2 1
+FAM1 U 0 0 1 1
+FAM1 C1 F M 2 2
+FAM1 C2 F M 1 1
+FAM1 H F M2 1 1
+FAM1 G U C1 2 1

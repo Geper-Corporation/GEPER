@@ -107,9 +107,15 @@ def purgeable(su, dao, world):
 
 
 def _qc(su, w, run, status):
-    with su.cursor() as cur:
-        cur.execute("UPDATE samples SET qc_status = %s WHERE sample_id = %s", (status, run.sample))
-    su.commit()
+    # Owner-level edit. A FAILED verdict is final for every ordinary path (migration 0035, QA-BUG-010), so restoring 'passed' lifts that guard
+    # for the statement, as `tamper` does for every owner-level edit; the guard itself is covered by test_qa_bug_010_failed_qc_is_final.py.
+    tamper(
+        su,
+        "UPDATE samples SET qc_status = %s WHERE sample_id = %s",
+        (status, run.sample),
+        table="samples",
+        trigger="trg_samples_failed_qc_is_final",
+    )
 
 
 def _order_state(su, run, new_state):

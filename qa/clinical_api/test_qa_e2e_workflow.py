@@ -81,6 +81,11 @@ def test_full_clinical_workflow(env, make_client):
     print("QC_AFTER_SECOND", after.get("qc_status"), after.get("qc_reason"))
     flip = lab.post(f"/lab/samples/{sid}/qc", json={"qc_status": "passed"})
     print("FAILED_TO_PASSED_FLIP", flip.status_code, lab.get(f"/lab/samples/{sid}").json().get("qc_status"))
+    # QA-BUG-010: a FAILED verdict is final. Recording passed over it is refused and the sample stays failed; only the
+    # two-person correction route (a Lab technician's request and a different Approver's decision) can change it.
+    assert again.status_code in (200, 201, 204), again.text  # passed -> failed stays allowed (the conservative direction)
+    assert flip.status_code == 409, flip.text
+    assert lab.get(f"/lab/samples/{sid}").json().get("qc_status") == "failed"
     n = env.scalar("SELECT count(*) FROM audit_log WHERE org_id=%s AND resource_id=%s AND action ILIKE '%%qc%%'", (h.org, sid))
     print("QC_AUDIT_ROWS", n)
     # order is visible to the orderer, not to the outsider

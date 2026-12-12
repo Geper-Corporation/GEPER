@@ -40,8 +40,12 @@ def test_an_oversize_login_email_is_refused_and_writes_nothing_to_the_audit_log(
     a = world["a"]
     before = _count(conn, "SELECT count(*) FROM audit_log")
     for path in ("/auth/login", "/portal/login"):
-        response = client.post(path, json={"email": "x" * 5_000_000, "org_id": str(a["org_id"]), "password": "p"})
+        # An email far over the field bound but under the request ceiling is refused by the FIELD validator (422)...
+        response = client.post(path, json={"email": "x" * 1_000_000, "org_id": str(a["org_id"]), "password": "p"})
         assert response.status_code == 422, (path, response.status_code)
+        # ...and one over the request ceiling (BE-006, default 4 MiB) is refused earlier still, as 413, before any parsing. Either way: refused, nothing audited.
+        response = client.post(path, json={"email": "x" * 5_000_000, "org_id": str(a["org_id"]), "password": "p"})
+        assert response.status_code == 413, (path, response.status_code)
     assert _count(conn, "SELECT count(*) FROM audit_log") == before
     assert _count(conn, "SELECT coalesce(max(length(details::text)), 0) FROM audit_log") < 10_000
 

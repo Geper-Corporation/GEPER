@@ -1,0 +1,136 @@
+{
+  "schema": "geper-repeat-catalogue/1",
+  "catalogue_id": "geper-repeat-expansion-loci",
+  "version": "0.1.0",
+  "created": "2026-12-08",
+  "units": "repeat units of the stated motif; every category bound is INCLUSIVE; max_units null means unbounded",
+  "coordinates": "none: loci are matched by the caller's locus identifier (ExpansionHunter VARID, else REPID). Coordinates are carried only from the input file.",
+  "sign_off": {
+    "status": "pending",
+    "required_role": "laboratory director",
+    "note": "No threshold in this file may be used clinically until a laboratory director has checked it against the cited chapter and signed off."
+  },
+  "loci": [
+    {
+      "locus_id": "HTT",
+      "gene": "HTT",
+      "motif": "CAG",
+      "caller_locus_ids": ["HTT"],
+      "inheritance": "autosomal_dominant",
+      "condition": "Huntington disease",
+      "categories": [
+        {"name": "normal", "min_units": 0, "max_units": 26, "condition_note": "normal allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Huntington Disease", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1305/"}},
+        {"name": "intermediate", "min_units": 27, "max_units": 35, "condition_note": "intermediate allele; not expected to cause HD; may expand on paternal transmission",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Huntington Disease", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1305/"}},
+        {"name": "reduced_penetrance", "min_units": 36, "max_units": 39, "condition_note": "reduced-penetrance HD allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Huntington Disease", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1305/"}},
+        {"name": "full_penetrance", "min_units": 40, "max_units": null, "condition_note": "full-penetrance HD allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Huntington Disease", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1305/"}}
+      ],
+      "review_status": "unverified_pending_laboratory_director_review",
+      "verified_against": null,
+      "verification_attempt": "2026-12-08: automated fetch of the chapter on NCBI Bookshelf returned a browser-verification (reCAPTCHA) page, so the threshold text could not be read. The chapter URL was confirmed through a web-search index. Values are as recalled in the engineering brief, NOT transcribed from the chapter.",
+      "search_snippet_note": "A web-search summary of NBK1305 (not a direct read of the chapter) stated the same four ranges."
+    },
+    {
+      "locus_id": "FMR1",
+      "gene": "FMR1",
+      "motif": "CGG",
+      "caller_locus_ids": ["FMR1"],
+      "inheritance": "x_linked",
+      "condition": "FMR1 disorders: fragile X syndrome (FXS), fragile X-associated tremor/ataxia syndrome (FXTAS), FMR1 primary ovarian insufficiency (FXPOI)",
+      "categories": [
+        {"name": "normal", "min_units": 0, "max_units": 44, "condition_note": "normal allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "FMR1 Disorders", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1384/"}},
+        {"name": "intermediate", "min_units": 45, "max_units": 54, "condition_note": "intermediate (gray-zone) allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "FMR1 Disorders", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1384/"}},
+        {"name": "premutation", "min_units": 55, "max_units": 200, "condition_note": "premutation: risk of FXTAS and FXPOI; may expand to a full mutation on maternal transmission",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "FMR1 Disorders", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1384/"}},
+        {"name": "full_mutation", "min_units": 201, "max_units": null, "condition_note": "full mutation: fragile X syndrome (expression depends on sex, methylation and mosaicism, none of which is assessed)",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "FMR1 Disorders", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1384/"}}
+      ],
+      "review_status": "unverified_pending_laboratory_director_review",
+      "verified_against": null,
+      "verification_attempt": "2026-12-08: automated fetch of the chapter on NCBI Bookshelf returned a browser-verification (reCAPTCHA) page, so the threshold text could not be read. The chapter URL was confirmed through a web-search index. Values are as recalled in the engineering brief, NOT transcribed from the chapter.",
+      "search_snippet_note": "A web-search summary of NBK1384 (not a direct read) stated that most alleles with more than 200 repeats are abnormally methylated; the other cut-offs were not seen."
+    },
+    {
+      "locus_id": "DMPK",
+      "gene": "DMPK",
+      "motif": "CTG",
+      "caller_locus_ids": ["DMPK"],
+      "inheritance": "autosomal_dominant",
+      "condition": "Myotonic dystrophy type 1 (DM1)",
+      "categories": [
+        {"name": "normal", "min_units": 0, "max_units": 34, "condition_note": "normal allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Myotonic Dystrophy Type 1", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1165/"}},
+        {"name": "premutation", "min_units": 35, "max_units": 49, "condition_note": "mutable normal (premutation) allele; may expand in offspring",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Myotonic Dystrophy Type 1", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1165/"}},
+        {"name": "pathogenic", "min_units": 50, "max_units": null, "condition_note": "DM1 allele (the chapter subdivides this range by phenotype; not modelled)",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Myotonic Dystrophy Type 1", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1165/"}}
+      ],
+      "review_status": "unverified_pending_laboratory_director_review",
+      "verified_against": null,
+      "verification_attempt": "2026-12-08: automated fetch of the chapter on NCBI Bookshelf returned a browser-verification (reCAPTCHA) page, so the threshold text could not be read. The chapter URL was confirmed through a web-search index. Values are as recalled in the engineering brief, NOT transcribed from the chapter.",
+      "search_snippet_note": "A web-search summary of NBK1165 (not a direct read) stated 5-34 CTG normal and 35-49 mutable normal (premutation); the >=50 cut-off was not seen."
+    },
+    {
+      "locus_id": "FXN",
+      "gene": "FXN",
+      "motif": "GAA",
+      "caller_locus_ids": ["FXN"],
+      "inheritance": "autosomal_recessive",
+      "condition": "Friedreich ataxia (requires two pathogenic FXN alleles)",
+      "categories": [
+        {"name": "normal", "min_units": 0, "max_units": 33, "condition_note": "normal allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Friedreich Ataxia", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1281/"}},
+        {"name": "premutation", "min_units": 34, "max_units": 65, "condition_note": "mutable normal (premutation) allele; a borderline sub-range is not modelled",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Friedreich Ataxia", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1281/"}},
+        {"name": "full_penetrance", "min_units": 66, "max_units": null, "condition_note": "full-penetrance allele; one such allele alone indicates a carrier",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Friedreich Ataxia", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1281/"}}
+      ],
+      "review_status": "unverified_pending_laboratory_director_review",
+      "verified_against": null,
+      "verification_attempt": "2026-12-08: automated fetch of the chapter on NCBI Bookshelf returned a browser-verification (reCAPTCHA) page, so the threshold text could not be read. The chapter URL was confirmed through a web-search index. Values are as recalled in the engineering brief, NOT transcribed from the chapter."
+    },
+    {
+      "locus_id": "ATXN3",
+      "gene": "ATXN3",
+      "motif": "CAG",
+      "caller_locus_ids": ["ATXN3"],
+      "inheritance": "autosomal_dominant",
+      "condition": "Spinocerebellar ataxia type 3 (Machado-Joseph disease)",
+      "categories": [
+        {"name": "normal", "min_units": 0, "max_units": 44, "condition_note": "normal allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Spinocerebellar Ataxia Type 3", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1196/"}},
+        {"name": "intermediate", "min_units": 45, "max_units": 59, "condition_note": "intermediate allele of uncertain penetrance",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Spinocerebellar Ataxia Type 3", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1196/"}},
+        {"name": "full_penetrance", "min_units": 60, "max_units": null, "condition_note": "full-penetrance SCA3 allele",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "Spinocerebellar Ataxia Type 3", "url": "https://www.ncbi.nlm.nih.gov/books/NBK1196/"}}
+      ],
+      "review_status": "unverified_pending_laboratory_director_review",
+      "verified_against": null,
+      "verification_attempt": "2026-12-08: automated fetch of the chapter on NCBI Bookshelf returned a browser-verification (reCAPTCHA) page, so the threshold text could not be read. The chapter URL was confirmed through a web-search index. Values are as recalled in the engineering brief, NOT transcribed from the chapter."
+    },
+    {
+      "locus_id": "C9orf72",
+      "gene": "C9orf72",
+      "motif": "GGGGCC",
+      "caller_locus_ids": ["C9ORF72", "C9orf72"],
+      "inheritance": "autosomal_dominant",
+      "condition": "C9orf72 frontotemporal dementia and/or amyotrophic lateral sclerosis",
+      "categories": [
+        {"name": "normal", "min_units": 0, "max_units": 24, "condition_note": "normal allele (laboratory cut-offs vary)",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "C9orf72 Frontotemporal Dementia and/or Amyotrophic Lateral Sclerosis", "url": "https://www.ncbi.nlm.nih.gov/books/NBK268647/"}},
+        {"name": "intermediate", "min_units": 25, "max_units": 30, "condition_note": "intermediate allele of uncertain significance (laboratory cut-offs vary)",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "C9orf72 Frontotemporal Dementia and/or Amyotrophic Lateral Sclerosis", "url": "https://www.ncbi.nlm.nih.gov/books/NBK268647/"}},
+        {"name": "pathogenic", "min_units": 31, "max_units": null, "condition_note": "pathogenic expansion; commonly hundreds to thousands of repeats, far beyond short-read sizing",
+         "citation": {"source": "GeneReviews (NCBI Bookshelf)", "chapter": "C9orf72 Frontotemporal Dementia and/or Amyotrophic Lateral Sclerosis", "url": "https://www.ncbi.nlm.nih.gov/books/NBK268647/"}}
+      ],
+      "review_status": "unverified_pending_laboratory_director_review",
+      "verified_against": null,
+      "verification_attempt": "2026-12-08: automated fetch of the chapter on NCBI Bookshelf returned a browser-verification (reCAPTCHA) page, so the threshold text could not be read. The chapter URL was confirmed through a web-search index. Values are as recalled in the engineering brief, NOT transcribed from the chapter."
+    }
+  ]
+}

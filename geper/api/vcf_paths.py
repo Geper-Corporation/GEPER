@@ -48,6 +48,13 @@ _PUBLIC_MESSAGES = {
     "vcf_path_not_a_file": "vcf_path does not name a VCF file.",
 }
 
+# Per-case analysis inputs (`resolve_org_input`). Kept apart from `_PUBLIC_MESSAGES`: those codes are VCF-submission refusals that the
+# worker maps to clinical exception reasons; an analysis input is refused at the API (400) and never becomes an order exception.
+_ANALYSIS_INPUT_MESSAGES = {
+    "analysis_input_invalid": "An analysis input is not an approved file location for this organisation.",
+    "analysis_input_wrong_type": "An analysis input has a file type that is not accepted for that input.",
+}
+
 
 class VcfPathError(Exception):
     """A submitted VCF path the policy refuses. `code` is stable; `public_message` is safe to return to the caller."""
@@ -55,7 +62,7 @@ class VcfPathError(Exception):
     def __init__(self, code: str, detail: str = ""):
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
-        self.public_message = _PUBLIC_MESSAGES[code]
+        self.public_message = _PUBLIC_MESSAGES.get(code) or _ANALYSIS_INPUT_MESSAGES[code]
 
 
 def vcf_root_from_env() -> Path:
@@ -108,4 +115,35 @@ def resolve_vcf_path(raw: object, org_id: Union[str, uuid.UUID], root: Optional[
         raise VcfPathError("vcf_path_not_a_vcf")
     if resolved.exists() and not resolved.is_file():
         raise VcfPathError("vcf_path_not_a_file")
+    return resolved
+
+
+def resolve_org_input(raw: object, org_id: Union[str, uuid.UUID], suffixes: tuple, root: Optional[Path] = None) -> Path:
+    """
+    The canonical path of a per-case ANALYSIS INPUT (an idxstats table, a chrM pileup, a PED file, a parent's VCF, a fingerprint
+    file) this organisation may use, or `VcfPathError`. Same containment rule as `resolve_vcf_path` (the organisation's directory
+    under the approved root, every symlink resolved, no `..`), with the caller naming which suffixes that input may have. Unlike a
+    VCF, the file must already exist: nothing downstream turns a missing analysis input into an operator exception, and an input
+    that is not there is reported by the workflow as that layer being unavailable, never as a negative result.
+    """
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw or len(raw) > MAX_PATH_LENGTH:
+        raise VcfPathError("analysis_input_invalid")
+    if ".." in _components(raw):
+        raise VcfPathError("analysis_input_invalid")
+    if os.name == "nt":
+        rest = raw[2:] if len(raw) >= 2 and raw[1] == ":" else raw
+        if ":" in rest:
+            raise VcfPathError("analysis_input_invalid")
+    org_dir = organisation_directory(org_id, root)
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = org_dir / candidate
+    try:
+        resolved = candidate.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        raise VcfPathError("analysis_input_invalid") from None
+    if resolved == org_dir or not resolved.is_relative_to(org_dir) or not resolved.is_file():
+        raise VcfPathError("analysis_input_invalid")
+    if not resolved.name.lower().endswith(tuple(suffixes)):
+        raise VcfPathError("analysis_input_wrong_type")
     return resolved

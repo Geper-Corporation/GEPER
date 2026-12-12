@@ -268,9 +268,11 @@ def _clinical_database_is_reachable() -> None:
     # FIRST, before any connection: every database fixture in this package
     # drops the schema of the database the DSN names. A DSN alone is not
     # consent to that -- see clinical/tests/db_guard.py.
-    from clinical.tests.db_guard import exit_unless_disposable
+    from clinical.tests.db_guard import claim_database, exit_unless_disposable
 
     exit_unless_disposable(dsn)
+    # ... and one run per database: a second run would DROP SCHEMA under this one (db_guard.claim_database).
+    claim_database(dsn)
 
     try:
         import psycopg
@@ -340,6 +342,30 @@ def _readiness_cache_is_off_and_connection_gates_are_fresh(monkeypatch):
     endpoints = sys.modules.get("clinical.endpoints")
     if endpoints is not None:
         endpoints._reset_connection_gates()
+
+
+@pytest.fixture(autouse=True)
+def _login_throttles_start_empty_and_in_process(monkeypatch):
+    """
+    BE-008. Two pins, both per test.
+
+    1. EMPTY COUNTERS. The login throttles are process-global (a 10-per-minute window per source address), so a test that logged in
+       repeatedly left its attempts for whichever test ran next from the same address. `test_onb_platform_separation ...
+       operator_password_is_no_tenant_password` answered 429 instead of 401 in a large combined run and passed alone: that was this
+       leak, not a defect in the test. Every throttle is cleared before and after every test, so no test depends on what ran before it.
+    2. IN-PROCESS BACKEND. The suite runs the throttle's in-process layer only (`CLINICAL_THROTTLE_BACKEND=memory`), so ~4,000 tests do not
+       share one database table of counters. The shared backend is proved by test_be008_shared_throttle.py, which selects it explicitly.
+    """
+    import sys
+
+    monkeypatch.setenv("CLINICAL_THROTTLE_BACKEND", "memory")
+    shared = sys.modules.get("clinical.shared_throttle")
+    if shared is not None:
+        shared.reset_all()
+    yield
+    shared = sys.modules.get("clinical.shared_throttle")
+    if shared is not None:
+        shared.reset_all()
 
 
 #: the production value, read ONCE at collection (before any fixture has pinned anything): what the restore branches put back, so the

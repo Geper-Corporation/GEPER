@@ -367,7 +367,7 @@ class _NorthernSummerClock:
 
 def _legacy_dao_on(connection):
     class LegacyDataAccess(DataAccess):
-        def _compute_report_content_hash(self, session, report_id):
+        def _compute_report_content_hash(self, session, report_id, cutoff=None):
             return _previous_algorithm_from_the_database(connection, report_id)
 
     return LegacyDataAccess(connection, clock=_NorthernSummerClock(), password_hasher=BcryptHasher(rounds=4))

@@ -1,0 +1,409 @@
+{
+  "_synthetic": "SYNTHETIC FIXTURE for geper/engines/small_variant tests. Shaped like report/json_builder.py output; invented loci, genes and values; no patient data.",
+  "assembly": "GRCh38",
+  "assembly_note": null,
+  "carried_forward_provenance": [],
+  "caveats": [],
+  "code_version": "synthetic-code-version",
+  "findings_classification": {
+    "category": "mixed_pathogenic_and_vus",
+    "counts": {
+      "benign_or_likely_benign": 1,
+      "pathogenic_or_likely_pathogenic": 1,
+      "uncertain_significance": 1,
+      "unclassified": 0
+    },
+    "negative_eligible": false,
+    "schema": "geper-findings-classification/1"
+  },
+  "generated_at": "2026-12-08T00:00:00+00:00",
+  "geper_version": "1.0.0",
+  "input_vcf": "synthetic_calls.vcf",
+  "model_checkpoints": {},
+  "provenance": [
+    {
+      "content_hash": null,
+      "endpoint": null,
+      "hash_algorithm": null,
+      "notes": null,
+      "query_timestamp": null,
+      "release_date": null,
+      "retrieval": null,
+      "source": "ClinGen (dosage sensitivity)",
+      "status": "version_known",
+      "version": "SYNTH-2026-01"
+    },
+    {
+      "content_hash": null,
+      "endpoint": null,
+      "hash_algorithm": null,
+      "notes": "SYNTHETIC: served from cache",
+      "query_timestamp": "2026-12-08T00:00:00+00:00",
+      "release_date": null,
+      "retrieval": null,
+      "source": "ClinVar",
+      "status": "timestamp_only",
+      "version": null
+    },
+    {
+      "content_hash": null,
+      "endpoint": null,
+      "hash_algorithm": null,
+      "notes": null,
+      "query_timestamp": null,
+      "release_date": null,
+      "retrieval": null,
+      "source": "gnomAD",
+      "status": "version_known",
+      "version": "gnomad_r4"
+    }
+  ],
+  "qc_assessment": {
+    "failed": [],
+    "metrics": {
+      "bases_at_20x": {
+        "placeholder_default": 90.0,
+        "status": "found",
+        "threshold": 90.0,
+        "threshold_configured": true,
+        "value": 96.0,
+        "verdict": "pass"
+      },
+      "mean_coverage_depth": {
+        "placeholder_default": 30.0,
+        "status": "found",
+        "threshold": 30.0,
+        "threshold_configured": true,
+        "value": 42.0,
+        "verdict": "pass"
+      },
+      "q30_score": {
+        "placeholder_default": 85.0,
+        "status": "found",
+        "threshold": 85.0,
+        "threshold_configured": true,
+        "value": 91.0,
+        "verdict": "pass"
+      }
+    },
+    "not_assessed": [],
+    "overall": "pass"
+  },
+  "qc_metrics": {
+    "bases_at_20x": {
+      "reason": null,
+      "status": "found",
+      "value": 96.0
+    },
+    "mean_coverage_depth": {
+      "reason": null,
+      "status": "found",
+      "value": 42.0
+    },
+    "q30_score": {
+      "reason": null,
+      "status": "found",
+      "value": 91.0
+    }
+  },
+  "review_status": "draft",
+  "run_complete": true,
+  "run_fingerprint": {
+    "assembly": "GRCh38",
+    "vcf_samples": [
+      "SYNTH_S1"
+    ],
+    "vcf_sha256": "3f048c846606e81228de3ce661191a724d2aee1cb676d5c99594f772025c3660"
+  },
+  "run_status": {
+    "exit_code": 0,
+    "reasons": [],
+    "status": "complete"
+  },
+  "variant_count": 3,
+  "variants": [
+    {
+      "errors": [],
+      "interpretation": {
+        "acmg_evaluation": {
+          "benign_points": 0,
+          "classification": "Pathogenic",
+          "interpretation_outcome": "classified",
+          "net_points": 10,
+          "not_evaluated_criteria": [
+            {
+              "category": "data_unavailable",
+              "code": "PS2",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [],
+              "rationale": "SYNTHETIC",
+              "status": "not_evaluated",
+              "strength": "strong",
+              "supporting_evidence": []
+            },
+            {
+              "category": "out_of_scope",
+              "code": "PM3",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [],
+              "rationale": "SYNTHETIC",
+              "status": "not_evaluated",
+              "strength": "moderate",
+              "supporting_evidence": []
+            }
+          ],
+          "not_triggered_criteria": [
+            {
+              "code": "BA1",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "benign",
+              "evidence_sources": [
+                "gnomAD"
+              ],
+              "rationale": "SYNTHETIC",
+              "status": "not_triggered",
+              "strength": "stand_alone",
+              "supporting_evidence": []
+            }
+          ],
+          "pathogenic_points": 10,
+          "review_required_reasons": [],
+          "triggered_criteria": [
+            {
+              "code": "PVS1",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [
+                "transcript_cds",
+                "ClinGen"
+              ],
+              "rationale": "SYNTHETIC",
+              "status": "triggered",
+              "strength": "very_strong",
+              "supporting_evidence": []
+            },
+            {
+              "code": "PM2",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [
+                "gnomAD"
+              ],
+              "rationale": "SYNTHETIC",
+              "status": "triggered",
+              "strength": "supporting",
+              "supporting_evidence": []
+            }
+          ]
+        },
+        "gene": "SYNTHGENE1",
+        "summary": "SYNTHETIC"
+      },
+      "variant": {
+        "alt": "A",
+        "chrom": "7",
+        "filter": "PASS",
+        "id": ".",
+        "info": {},
+        "pos": 117559590,
+        "qual": "60",
+        "ref": "G",
+        "variant_allele_fractions": {
+          "SYNTH_S1": {
+            "alt_depth": 30,
+            "depth": 60,
+            "dp": 60,
+            "reason": null,
+            "source": "format_ad",
+            "status": "found",
+            "value": 0.5
+          }
+        },
+        "variant_type": "SNV"
+      }
+    },
+    {
+      "errors": [],
+      "interpretation": {
+        "acmg_evaluation": {
+          "benign_points": 0,
+          "classification": "Uncertain Significance",
+          "interpretation_outcome": "classified",
+          "net_points": 1,
+          "not_evaluated_criteria": [
+            {
+              "category": "data_unavailable",
+              "code": "PS2",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [],
+              "rationale": "SYNTHETIC",
+              "status": "not_evaluated",
+              "strength": "strong",
+              "supporting_evidence": []
+            },
+            {
+              "category": "out_of_scope",
+              "code": "PM3",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [],
+              "rationale": "SYNTHETIC",
+              "status": "not_evaluated",
+              "strength": "moderate",
+              "supporting_evidence": []
+            }
+          ],
+          "not_triggered_criteria": [
+            {
+              "code": "PP3",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [
+                "AlphaMissense"
+              ],
+              "rationale": "SYNTHETIC",
+              "status": "not_triggered",
+              "strength": "supporting",
+              "supporting_evidence": []
+            }
+          ],
+          "pathogenic_points": 1,
+          "review_required_reasons": [],
+          "triggered_criteria": [
+            {
+              "code": "PM2",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [
+                "gnomAD"
+              ],
+              "rationale": "SYNTHETIC",
+              "status": "triggered",
+              "strength": "supporting",
+              "supporting_evidence": []
+            }
+          ]
+        },
+        "gene": "SYNTHGENE2",
+        "summary": "SYNTHETIC"
+      },
+      "variant": {
+        "alt": "T",
+        "chrom": "13",
+        "filter": "PASS",
+        "id": ".",
+        "info": {},
+        "pos": 32338100,
+        "qual": "60",
+        "ref": "C",
+        "variant_allele_fractions": {
+          "SYNTH_S1": {
+            "alt_depth": 32,
+            "depth": 60,
+            "dp": 60,
+            "reason": null,
+            "source": "format_ad",
+            "status": "found",
+            "value": 0.5333333333333333
+          }
+        },
+        "variant_type": "SNV"
+      }
+    },
+    {
+      "errors": [],
+      "interpretation": {
+        "acmg_evaluation": {
+          "benign_points": -4,
+          "classification": "Likely Benign",
+          "interpretation_outcome": "classified",
+          "net_points": -4,
+          "not_evaluated_criteria": [
+            {
+              "category": "data_unavailable",
+              "code": "PS2",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [],
+              "rationale": "SYNTHETIC",
+              "status": "not_evaluated",
+              "strength": "strong",
+              "supporting_evidence": []
+            },
+            {
+              "category": "out_of_scope",
+              "code": "PM3",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "pathogenic",
+              "evidence_sources": [],
+              "rationale": "SYNTHETIC",
+              "status": "not_evaluated",
+              "strength": "moderate",
+              "supporting_evidence": []
+            }
+          ],
+          "not_triggered_criteria": [],
+          "pathogenic_points": 0,
+          "review_required_reasons": [],
+          "triggered_criteria": [
+            {
+              "code": "BS1",
+              "confidence": null,
+              "conflicting_evidence": [],
+              "direction": "benign",
+              "evidence_sources": [
+                "gnomAD"
+              ],
+              "rationale": "SYNTHETIC",
+              "status": "triggered",
+              "strength": "strong",
+              "supporting_evidence": []
+            }
+          ]
+        },
+        "gene": "SYNTHGENE3",
+        "summary": "SYNTHETIC"
+      },
+      "variant": {
+        "alt": "C",
+        "chrom": "17",
+        "filter": "PASS",
+        "id": ".",
+        "info": {},
+        "pos": 43094298,
+        "qual": "60",
+        "ref": "A",
+        "variant_allele_fractions": {
+          "SYNTH_S1": {
+            "alt_depth": 9,
+            "depth": 50,
+            "dp": 50,
+            "reason": null,
+            "source": "format_ad",
+            "status": "found",
+            "value": 0.18
+          }
+        },
+        "variant_type": "SNV"
+      }
+    }
+  ],
+  "vcf_records_not_analysed": null,
+  "vcf_samples": [
+    "SYNTH_S1"
+  ]
+}

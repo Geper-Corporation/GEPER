@@ -99,13 +99,19 @@ for cls in set(orch.MODEL_REGISTRY.values()):
 
 os.makedirs(a.out, exist_ok=True)
 vcf = os.path.join(a.out, "input.vcf")
+# QA-BUG-005 (owner-approved correction of this protected fixture): the VCF carries FORMAT and exactly ONE sample column named by a
+# platform-shaped sample UUID (the D-02 shape `DataAccess.validate_vcf_sample_column` enforces), so the engine records
+# `vcf_samples == [<uuid>]` and the PRODUCTION `signoff.approve` below signs it through the unchanged RPT-10 gate. The gate is not
+# touched, bypassed or patched; a sites-only VCF is still refused (see c3_platform_identity_driver.py --sites-only).
+C3_SAMPLE_ID = "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3"
 with open(vcf, "w", encoding="utf-8") as fh:
     fh.write(
-        f'##fileformat=VCFv4.2\n##reference={a.build}\n##INFO=<ID=GENE,Number=1,Type=String,Description="Gene symbol hint">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n'
+        f'##fileformat=VCFv4.2\n##reference={a.build}\n##INFO=<ID=GENE,Number=1,Type=String,Description="Gene symbol hint">\n'
+        f'##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{C3_SAMPLE_ID}\n'
     )
     for label, coords in sorted(QUERIES.items(), key=lambda kv: kv[1][idx][0]):
         pos, ref, alt = coords[idx]
-        fh.write(f"17\t{pos}\t.\t{ref}\t{alt}\t.\t.\tGENE=BRCA1\n")
+        fh.write(f"17\t{pos}\t.\t{ref}\t{alt}\t.\t.\tGENE=BRCA1\tGT\t0/1\n")
 outdir = os.path.join(a.out, "run")
 status = {"aborted": None}
 try:

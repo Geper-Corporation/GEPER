@@ -19,6 +19,7 @@ from typing import Dict, List, Optional, Tuple
 import requests
 
 from config import CONFIG
+from pipeline import offline_bundle
 from pipeline.ensembl_build import EnsemblBuildMismatchError, require_sequence_build
 from pipeline.vcf_parser import Variant
 from utils.exceptions import ExternalAPIError, SequenceGenerationError
@@ -231,6 +232,8 @@ class SequenceContextGenerator:
         any failure just means this batch contributes zero cache hits
         and every one of its variants falls back to a normal GET.
         """
+        if offline_bundle.offline_enabled():
+            return 0  # offline mode reads the local reference per region; there is nothing to batch
         if HEALTH.is_offline("Ensembl"):
             HEALTH.note_skip("Ensembl")
             return 0
@@ -296,6 +299,11 @@ class SequenceContextGenerator:
 
     def _fetch_region(self, chrom: str, start: int, end: int) -> str:
         region = f"{chrom}:{start}-{end}"
+        if offline_bundle.offline_enabled():
+            # Offline mode: the bundle's FASTA for this generator's build, never the network. A bundle without that
+            # build refuses rather than serving another build's bases (the same rule PIPE-07 applies to Ensembl).
+            fasta, _ = offline_bundle.reference_fasta(self.assembly)
+            return fasta.fetch(chrom, start, end)
         url = f"{self.base_url}/sequence/region/{self.species}/{region}"
         params = {"content-type": "application/json"}
         if self.assembly:

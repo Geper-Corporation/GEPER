@@ -133,6 +133,20 @@ analysis: discard, quarantine or keep):
 4. A database-level constraint or trigger.
 5. Read-time withholding with the evidence kept, as rule 3 does for staff genome reads.
 
+### 5a. Optional record-time refusal (India readiness, not enabled by default)
+
+Place 1 above now exists as an **opt-in**, so that D4 can be decided without further engineering. With
+`CLINICAL_WITHDRAWAL_RECORDING_POLICY=refuse`, `clinical/data_access.py::record_pipeline_result` calls
+`clinical/data_access.py::_refuse_recording_unless_consent_holds` inside its transaction. That method reuses the
+Policy C predicate (`_CALLSET_CONSENT_OK_SQL`). On a withdrawn consent or a cancelled order it raises
+`ConsentNoLongerValidError`, writes nothing, and the worker cancels the submission with reason `consent_withdrawn` or
+`order_cancelled`. The default, `record_blocked_draft`, keeps the current behaviour (founder decision 14, reading
+R-b); an unknown value fails closed. Choosing between them is D4. Tests: `TestTheWindowUnderReadingRaRefuse` and
+`test_under_reading_ra_a_withdrawal_while_the_engine_runs_cancels_the_submission_and_records_nothing`.
+
+The patient can now read a summary of their own consents and of the recipients of their released reports through
+`clinical/portal_endpoints.py::get_my_data_summary` (DPDP s.11). See `docs/india_readiness/06_DPDP_GAP_CLOSURE.md`.
+
 ## 6. Decisions this document does not make
 
 | # | Open question | Owner |

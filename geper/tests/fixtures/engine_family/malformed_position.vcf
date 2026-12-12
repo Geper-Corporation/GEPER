@@ -1,0 +1,4 @@
+##fileformat=VCFv4.2
+##source=SYNTHETIC malformed record (non-numeric POS)
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	CHILD	DAD	MOM
+1	NOTANUMBER	.	A	G	50	PASS	.	GT	0/1	0/0	0/0

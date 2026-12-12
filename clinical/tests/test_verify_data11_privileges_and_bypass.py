@@ -37,6 +37,13 @@ from clinical.tests.verify_data11_support import (  # noqa: F401  (fixtures and 
 
 # role -> the definer functions it may EXECUTE (signature without schema). Every other (role, function) pair must be refused.
 EXPECTED_EXECUTE = {
+    # 0028: the six audit-anchor functions are executable only by clinical_audit_anchor (outside ALL_ROLES), so no role here holds them
+    "audit_anchor_seal(integer)": set(),
+    "audit_anchor_pending(text)": set(),
+    "audit_anchor_record_receipt(bigint,text,text,text,text,text)": set(),
+    "audit_anchor_record_event(bigint,text,jsonb)": set(),
+    "audit_anchor_status()": set(),
+    "audit_anchor_recent_check(integer)": set(),
     "bound_tenant()": {WEB, WORKER, RETENTION},
     "bound_principal()": {WEB, WORKER},
     "bind_tenant(bytea)": {WEB, WORKER},
@@ -62,6 +69,7 @@ EXPECTED_EXECUTE = {
     "auth_role_assignments(uuid,uuid)": {AUTH},  # VF-14: the authenticator's narrow read of ONE user's roles in ONE organisation
     "bind_retention_tenant(uuid)": {RETENTION},
     "retention_policy_schedule()": {RETENTION},
+    "rate_limit_hit(text,text,integer,integer)": {AUTH, PLATFORM},  # 0032 (BE-008): shared login throttle counter; the two credential-checking planes only
     # nobody: internal helpers, the retired worker binder, the administrator's purge, the trigger function
     "_tenant_bind(uuid,text,uuid)": set(),
     "_tenant_admin()": set(),
@@ -89,6 +97,22 @@ EXPECTED_EXECUTE = {
     "platform_operator_recovery_approve(uuid,text,text,text,text,timestamp with time zone)": {PLATFORM},
     "platform_register_organisation(text,text,jsonb)": {PLATFORM},
     "platform_update_organisation(uuid,jsonb,timestamp with time zone)": {PLATFORM},
+    "platform_set_organisation_timezone(uuid,text)": {PLATFORM},  # MIGRATION 0037
+    # 0044 (hospital directory): operator writes, the four public reads, and internal helpers
+    "platform_directory_get(uuid)": {PLATFORM},
+    "platform_directory_save(uuid,jsonb,timestamp with time zone)": {PLATFORM},
+    "platform_directory_set_logo(uuid,bytea,timestamp with time zone)": {PLATFORM},
+    "platform_directory_publish(uuid,text,timestamp with time zone)": {PLATFORM},
+    "platform_directory_withdraw(uuid,text)": {PLATFORM},
+    "directory_search(text,text,text,text,integer,integer,boolean)": {"clinical_directory"},
+    "directory_detail(uuid,boolean)": {"clinical_directory"},
+    "directory_logo(uuid,boolean)": {"clinical_directory"},
+    "directory_locations(boolean)": {"clinical_directory"},
+    "_directory_synthetic(uuid)": set(),
+    "_directory_non_production()": set(),
+    "_directory_visible(boolean)": set(),
+    "_directory_operator_view(uuid)": set(),
+    "_directory_current(uuid,timestamp with time zone)": set(),
     "platform_organisation_request_reactivation(uuid,text)": {PLATFORM},
     "platform_set_organisation_status(uuid,text,text)": {PLATFORM},
     "platform_invite_initial_administrator(uuid,text,bytea,timestamp with time zone)": {PLATFORM},
@@ -194,12 +218,12 @@ def _dummy(argtype: str, w):
 
 
 class TestTheExecuteMatrixIsExact:
-    def test_there_are_exactly_these_definer_functions_and_the_count_is_80(self, world):
+    def test_there_are_exactly_these_definer_functions_and_the_count_is_87(self, world):
         found = {_signature(k) for k in definer_functions(world.conn)}
         assert found == set(EXPECTED_EXECUTE), found ^ set(EXPECTED_EXECUTE)
         assert (
-            len(found) == 80
-        )  # 12 from 0022, 18 from 0023 (the 16th, provisioning_may_insert, is the R-7 fix; the 17th and 18th, auth_role_assignments and auth_recovery_request_details, are VF-14), 1 earlier trigger function = 31; + 38 from 0024 (22 platform [21 + the WP1b read-policy predicate], 5 tenant, 3 authenticator, 8 internal) = 69; + 11 from 0025 (9 platform, 2 internal) = 80
+            len(found) == 102
+        )  # 0044: + 14 hospital directory functions (5 operator, 4 public, 5 internal). 0032: rate_limit_hit (BE-008). 12 from 0022, 18 from 0023 (the 16th, provisioning_may_insert, is the R-7 fix; the 17th and 18th, auth_role_assignments and auth_recovery_request_details, are VF-14), 1 earlier trigger function = 31; + 38 from 0024 (22 platform [21 + the WP1b read-policy predicate], 5 tenant, 3 authenticator, 8 internal) = 69; + 11 from 0025 (9 platform, 2 internal) = 80  # +1 for 0037 (platform_set_organisation_timezone): 87 -> 88
 
     def test_the_catalogue_grants_each_role_exactly_the_expected_set_and_public_holds_none(self, world):
         conn = world.conn
@@ -237,8 +261,8 @@ class TestTheExecuteMatrixIsExact:
             finally:
                 c.close()
         trigger_functions = 2  # call_sets_require_redaction_audit (earlier) and 0024's sessions_require_active_organisation: a trigger function cannot be called directly
-        # six roles (0024 added clinical_platform) x 80 functions (WP1b: one more; 0025: eleven more); every (role, function) pair that is not a grant, minus the trigger functions, is called and refused
-        assert refused == called == 6 * 80 - sum(len(v) for v in EXPECTED_EXECUTE.values()) - 6 * trigger_functions
+        # six roles (0024 added clinical_platform) x 80 functions (WP1b: one more; 0025: eleven more); every (role, function) pair that is not a grant, minus the trigger functions, is called and refused; 0032 (BE-008) adds rate_limit_hit (87); 0037 adds platform_set_organisation_timezone (88)
+        assert refused == called == 7 * 102 - sum(len(v) for v in EXPECTED_EXECUTE.values()) - 7 * trigger_functions
 
 
 class TestTheDefinerFunctionsAreHardened:
@@ -268,8 +292,11 @@ class TestTheDefinerFunctionsAreHardened:
             re.IGNORECASE,
         )
         for key, info in definer_functions(world.conn).items():
-            for ref in pattern.findall(re.sub(r"--[^\n]*", "", info["src"])):
-                if ref.lower() in ("distinct",):
+            body = re.sub(r"--[^\n]*", "", info["src"])
+            ctes = {n.lower() for n in re.findall(r"(?:\bWITH|,)\s*([A-Za-z_][A-Za-z0-9_]*)\s+AS\s*\(", body, re.IGNORECASE)}
+            for ref in pattern.findall(body):
+                # `LATERAL` is a join modifier and a CTE name is a query-local alias (0028's audit_anchor_status/recent_check): neither is a relation
+                if ref.lower() in ("distinct", "lateral") or ref.lower() in ctes:
                     continue
                 if not ref.lower().startswith(("public.", "clinical_private.", "pg_catalog.")):
                     offenders.append((key, ref))

@@ -68,11 +68,29 @@ class TestPm2PopulationPriority(unittest.TestCase):
     def test_priority_af_rare_triggers_with_population_named(self):
         _patch_config(POPULATION_PRIORITY="sas")
         result = ACMGRuleEngine._pm2(
-            {"skipped": False, "found": True, "global_af": 0.2, "population_breakdown": {"sas": {"af": 0.00001}}}
+            {"skipped": False, "found": True, "global_af": 0.00002, "population_breakdown": {"sas": {"af": 0.00001}}}
         )
         self.assertEqual(result.status, "triggered")
         self.assertIn("AF_sas", result.rationale)
         self.assertIn("South Asian", result.rationale)
+
+    def test_priority_af_rare_but_global_common_does_not_award_pm2(self):
+        # India-readiness F-1. This exact input (AF_sas=1e-5, global AF=0.2) used to TRIGGER PM2: the priority population
+        # replaced the whole control set. A priority may narrow PM2, never award it against the wider control population.
+        _patch_config(POPULATION_PRIORITY="sas")
+        result = ACMGRuleEngine._pm2(
+            {"skipped": False, "found": True, "global_af": 0.2, "population_breakdown": {"sas": {"af": 0.00001}}}
+        )
+        self.assertEqual(result.status, "not_triggered")
+        self.assertIn("AF_sas", result.rationale)
+        self.assertIn("global allele frequency (2.00e-01) exceeds", result.rationale)
+
+    def test_priority_rare_and_global_unreported_still_triggers(self):
+        _patch_config(POPULATION_PRIORITY="sas")
+        result = ACMGRuleEngine._pm2(
+            {"skipped": False, "found": True, "global_af": None, "population_breakdown": {"sas": {"af": 0.00001}}}
+        )
+        self.assertEqual(result.status, "triggered")
 
     def test_priority_af_common_does_not_trigger_even_if_global_looked_rare(self):
         # The key scenario: global AF alone would have called this rare
@@ -165,6 +183,31 @@ class TestBa1Bs1PopulationPriority(unittest.TestCase):
         )
         self.assertEqual(ba1.status, "triggered")
         self.assertIn("used gnomAD global AF instead", ba1.rationale)
+
+    def test_priority_af_rare_does_not_remove_ba1_from_a_common_popmax(self):
+        # India-readiness F-1. This used to return BA1 not_triggered (AF_sas=0.001 replaced popmax=0.2): a population
+        # priority removed stand-alone benign evidence. It may add benign frequency evidence, never remove it.
+        _patch_config(POPULATION_PRIORITY="sas", USE_POPMAX_FOR_BA1_BS1=True)
+        ba1, bs1 = ACMGRuleEngine._ba1_bs1(
+            {
+                "skipped": False,
+                "found": True,
+                "global_af": 0.03,
+                "population_breakdown": {"sas": {"af": 0.001}, "afr": {"af": 0.2}},
+            }
+        )
+        self.assertEqual(ba1.status, "triggered")
+        self.assertIn("(popmax)", ba1.rationale)
+        self.assertIn("AF_sas=1.00e-03, is lower", ba1.rationale)
+
+    def test_priority_af_rare_does_not_remove_bs1_from_a_common_global(self):
+        _patch_config(POPULATION_PRIORITY="sas", USE_POPMAX_FOR_BA1_BS1=False)
+        ba1, bs1 = ACMGRuleEngine._ba1_bs1(
+            {"skipped": False, "found": True, "global_af": 0.02, "population_breakdown": {"sas": {"af": 0.0001}}}
+        )
+        self.assertEqual(ba1.status, "not_triggered")
+        self.assertEqual(bs1.status, "triggered")
+        self.assertIn("(global)", bs1.rationale)
 
     def test_not_found_unaffected_by_priority(self):
         _patch_config(POPULATION_PRIORITY="sas")

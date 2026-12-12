@@ -6422,6 +6422,2053 @@ REVOKE UPDATE (failed_login_attempts, locked_until, auth_verified_at, totp_last_
 REVOKE SELECT (code_id, operator_id, code_hash, created_at, used_at) ON platform_operator_backup_codes FROM clinical_platform;
 REVOKE UPDATE (used_at) ON platform_operator_backup_codes FROM clinical_platform;
 
+-- ── from 0026_genomic_result_documents.sql ──
+-- clinical/migrations/0026_genomic_result_documents.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- STORAGE FOR ANALYSIS-LAYER RESULT DOCUMENTS (`geper-genomic-result/1`): one immutable row per sequencing run and analysis layer
+-- (small_variant, copy_number_variant, structural_variant, mitochondrial, repeat_expansion, rna, methylation). A re-analysis of the
+-- same run and layer inserts a NEW row that SUPERSEDES the previous one; nothing is ever updated or deleted.
+--
+-- ADDITIVE. One new table, one trigger function and its two triggers, grants and row-level security. No existing table, column,
+-- constraint, row, policy or grant is altered. GEPER prepares and tests this package; nothing here is approved or assessed, and no
+-- database but scratch ones has run it. Design and threat notes: docs/engines/CLINICAL_GENOMIC_RESULT_STORAGE.md.
+--
+-- WHAT THE DATABASE ENFORCES
+--   * TENANT ISOLATION exactly as every other organisation-scoped table since 0022/0024 (hand-written, as 0024 did for
+--     `staff_invitations`, because 0022's loop only covered the tables that existed then): RLS enabled, `tenant_bound` for
+--     clinical_web / clinical_worker, `tenant_bound_retention` for clinical_retention, `auth_all` for clinical_auth.
+--   * LEAST PRIVILEGE: clinical_worker (the pipeline worker's System principal) may SELECT and INSERT (column-limited); clinical_web
+--     may SELECT; nobody may UPDATE or DELETE; clinical_app, clinical_auth, clinical_retention and clinical_platform hold nothing.
+--   * IMMUTABILITY: a BEFORE UPDATE / BEFORE DELETE trigger refuses every change, whatever the privilege (defence in depth beside the
+--     grants; the table owner and a superuser can disable triggers and are outside every rule here, as for call_sets).
+--   * THE ENVELOPE: the JSONB document is an object whose schema_version, analysis_type, sample_id, run_id, section_state,
+--     validation_status.validation_state, digest_sha256 and `performed` agree with the row's columns; its text is bounded (32 MiB).
+--   * ONE LIVE ROW PER (organisation, run, layer): a linear supersede chain. The first row of a (run, layer) has no predecessor and
+--     is unique; every later row names the row it supersedes, of the SAME run and layer (composite foreign key), and a row can be
+--     superseded at most once. The live row is the one nothing supersedes.
+--
+-- WHAT IT DOES NOT ENFORCE (the data layer does: clinical/data_access.py::record_genomic_result_documents): the digest itself
+-- (recomputed from the canonical JSON by clinical/genomic_results.py before the insert and again on every read), the binding of the
+-- document's pipeline sample identifier to the run's VCF sample, and the System-role gate.
+--
+-- NOT SETTLED HERE (policy, not mechanism): retention / erasure of these documents (they are not tombstoned or redacted by the
+-- retention principal yet) and any patient exposure (there is none: no portal route reads this table).
+--
+-- ROLLBACK: clinical/migrations_rollback/0026_genomic_result_documents.rollback.sql (drops the table, its rows included).
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- MIGRATION-ASSERT: to_regclass('public.genomic_result_documents') IS NOT NULL
+-- MIGRATION-ASSERT: (SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('public.genomic_result_documents'))
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'genomic_result_documents') = 3 AND (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'genomic_result_documents' AND ((policyname = 'tenant_bound' AND roles = '{clinical_web,clinical_worker}') OR (policyname = 'tenant_bound_retention' AND roles = '{clinical_retention}')) AND cmd = 'ALL' AND qual LIKE '%bound_tenant()%' AND with_check LIKE '%bound_tenant()%') = 2 AND EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'genomic_result_documents' AND policyname = 'auth_all' AND roles = '{clinical_auth}')
+-- MIGRATION-ASSERT: has_table_privilege('clinical_web', 'public.genomic_result_documents', 'SELECT') AND has_table_privilege('clinical_worker', 'public.genomic_result_documents', 'SELECT') AND has_column_privilege('clinical_worker', 'public.genomic_result_documents', 'document', 'INSERT')
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_web', 'public.genomic_result_documents', 'INSERT') AND NOT has_any_column_privilege('clinical_web', 'public.genomic_result_documents', 'UPDATE') AND NOT has_any_column_privilege('clinical_worker', 'public.genomic_result_documents', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'public.genomic_result_documents', 'DELETE') AND NOT has_table_privilege('clinical_worker', 'public.genomic_result_documents', 'DELETE')
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_app', 'public.genomic_result_documents', 'SELECT') AND NOT has_any_column_privilege('clinical_app', 'public.genomic_result_documents', 'INSERT') AND NOT has_any_column_privilege('clinical_auth', 'public.genomic_result_documents', 'SELECT') AND NOT has_any_column_privilege('clinical_retention', 'public.genomic_result_documents', 'SELECT') AND NOT has_any_column_privilege('clinical_platform', 'public.genomic_result_documents', 'SELECT')
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.genomic_result_documents') AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgfoid = to_regprocedure('public.genomic_result_documents_immutable()')) = 2
+-- MIGRATION-ASSERT: (SELECT p.proconfig::text LIKE '%search_path=pg_catalog, public, pg_temp%' AND NOT p.prosecdef FROM pg_proc p WHERE p.oid = to_regprocedure('public.genomic_result_documents_immutable()'))
+
+-- ─── preflight: refuse, and change nothing, if what this file builds on is not there ─────────────────────────────────────────────────
+DO $$
+DECLARE
+    missing TEXT;
+BEGIN
+    SELECT string_agg(r, ', ') INTO missing
+      FROM unnest(ARRAY['clinical_web', 'clinical_worker', 'clinical_auth', 'clinical_retention']) AS r
+     WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r);
+    IF missing IS NOT NULL THEN
+        RAISE EXCEPTION 'migration 0026 refused: role(s) % do not exist (migrations 0022/0023 first); nothing was changed', missing;
+    END IF;
+    IF to_regprocedure('public.bound_tenant()') IS NULL THEN
+        RAISE EXCEPTION 'migration 0026 refused: public.bound_tenant() does not exist (migration 0022 first); nothing was changed';
+    END IF;
+    SELECT string_agg(t, ', ') INTO missing
+      FROM unnest(ARRAY['public.sequencing_runs', 'public.users']) AS t
+     WHERE to_regclass(t) IS NULL;
+    IF missing IS NOT NULL THEN
+        RAISE EXCEPTION 'migration 0026 refused: parent table(s) % do not exist; nothing was changed', missing;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = to_regclass('public.sequencing_runs') AND i.indisunique
+                    AND (SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(i.indkey) WITH ORDINALITY k(attnum, ord)
+                           JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum) = ARRAY['org_id', 'id']) THEN
+        RAISE EXCEPTION 'migration 0026 refused: sequencing_runs has no unique (org_id, id); nothing was changed';
+    END IF;
+    IF to_regclass('public.genomic_result_documents') IS NOT NULL THEN
+        RAISE EXCEPTION 'migration 0026 refused: a relation named genomic_result_documents already exists outside the migration mechanism; nothing was changed';
+    END IF;
+END
+$$;
+
+-- ─── genomic_result_documents: immutable, tenant-scoped, one live row per (organisation, run, layer) ─────────────────────────────────
+CREATE TABLE public.genomic_result_documents (
+    org_id              UUID        NOT NULL,
+    id                  UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    sequencing_run_id   UUID        NOT NULL,
+    analysis_type       TEXT        NOT NULL CHECK (analysis_type IN (
+        'small_variant', 'copy_number_variant', 'structural_variant', 'mitochondrial', 'repeat_expansion', 'rna', 'methylation', 'roh', 'aneuploidy')),
+    schema_version      TEXT        NOT NULL CHECK (schema_version = 'geper-genomic-result/1'),
+    -- the pipeline's OPAQUE identifiers, as the document carries them (no patient identity); bound to the clinical run by the data layer
+    pipeline_sample_id  TEXT        NOT NULL CHECK (pipeline_sample_id = btrim(pipeline_sample_id) AND length(pipeline_sample_id) BETWEEN 1 AND 200),
+    pipeline_run_id     TEXT        NOT NULL CHECK (pipeline_run_id = btrim(pipeline_run_id) AND length(pipeline_run_id) BETWEEN 1 AND 200),
+    section_state       TEXT        NOT NULL CHECK (section_state IN ('positive', 'negative', 'uncertain', 'unavailable', 'not_tested')),
+    validation_state    TEXT        NOT NULL CHECK (validation_state IN (
+        'not_validated', 'technically_tested', 'analytically_validated', 'clinically_validated')),
+    digest_sha256       CHAR(64)    NOT NULL CHECK (digest_sha256 ~ '^[0-9a-f]{64}$'),
+    document            JSONB       NOT NULL,
+    supersedes_id       UUID,
+    created_at          TIMESTAMPTZ NOT NULL,
+    created_by          UUID        NOT NULL,
+
+    CONSTRAINT fk_grd_run     FOREIGN KEY (org_id, sequencing_run_id) REFERENCES public.sequencing_runs (org_id, id),
+    CONSTRAINT fk_grd_creator FOREIGN KEY (org_id, created_by)        REFERENCES public.users (org_id, user_id),
+    CONSTRAINT uk_grd_org_id  UNIQUE (org_id, id),
+    CONSTRAINT uk_grd_lineage UNIQUE (org_id, id, sequencing_run_id, analysis_type),
+    -- a successor names a row of the SAME organisation, run and layer
+    CONSTRAINT fk_grd_supersedes FOREIGN KEY (org_id, supersedes_id, sequencing_run_id, analysis_type)
+        REFERENCES public.genomic_result_documents (org_id, id, sequencing_run_id, analysis_type),
+    CONSTRAINT grd_not_self_superseding CHECK (supersedes_id IS NULL OR supersedes_id <> id),
+    CONSTRAINT grd_document_envelope CHECK (
+        jsonb_typeof(document) = 'object'
+        AND document->>'schema_version' = schema_version
+        AND document->>'analysis_type'  = analysis_type
+        AND document->>'sample_id'      = pipeline_sample_id
+        AND document->>'run_id'         = pipeline_run_id
+        AND document->>'section_state'  = section_state
+        AND document->'validation_status'->>'validation_state' = validation_state
+        AND document->>'digest_sha256'  = digest_sha256::text
+        AND jsonb_typeof(document->'performed') = 'boolean'
+        AND (document->>'performed')::boolean = (section_state <> 'not_tested')
+        AND octet_length(document::text) <= 33554432)
+);
+-- linear supersede chain: one first row per (organisation, run, layer), and each row superseded at most once
+CREATE UNIQUE INDEX grd_one_first_per_layer ON public.genomic_result_documents (org_id, sequencing_run_id, analysis_type) WHERE supersedes_id IS NULL;
+CREATE UNIQUE INDEX grd_one_successor       ON public.genomic_result_documents (org_id, supersedes_id) WHERE supersedes_id IS NOT NULL;
+CREATE INDEX        grd_run                 ON public.genomic_result_documents (org_id, sequencing_run_id);
+
+-- ─── TRIGGER: immutability. No column of any row ever changes, and no row is ever deleted. ─────────────────────────────────────────
+CREATE FUNCTION public.genomic_result_documents_immutable() RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    RAISE EXCEPTION 'genomic_result_documents: rows are immutable; a re-analysis inserts a new row that supersedes this one (row %)', OLD.id
+        USING ERRCODE = 'P0001';
+END $$;
+CREATE TRIGGER trg_grd_immutable_update BEFORE UPDATE ON public.genomic_result_documents
+    FOR EACH ROW EXECUTE FUNCTION public.genomic_result_documents_immutable();
+CREATE TRIGGER trg_grd_immutable_delete BEFORE DELETE ON public.genomic_result_documents
+    FOR EACH ROW EXECUTE FUNCTION public.genomic_result_documents_immutable();
+
+-- ─── GRANTS: the worker inserts (column-limited) and reads; the request role reads; nobody updates or deletes ──────────────────────
+REVOKE ALL ON public.genomic_result_documents FROM PUBLIC;
+GRANT SELECT ON public.genomic_result_documents TO clinical_web, clinical_worker;
+GRANT INSERT (org_id, id, sequencing_run_id, analysis_type, schema_version, pipeline_sample_id, pipeline_run_id, section_state, validation_state,
+              digest_sha256, document, supersedes_id, created_at, created_by)
+    ON public.genomic_result_documents TO clinical_worker;
+
+-- ─── ROW-LEVEL SECURITY: the 0022 policy set, written by hand (the 0024 pattern for a table created after 0022's loop) ─────────────
+ALTER TABLE public.genomic_result_documents ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON public.genomic_result_documents FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON public.genomic_result_documents FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON public.genomic_result_documents FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0027_data_principal_requests.sql ──
+-- clinical/migrations/0027_data_principal_requests.sql
+-- ─────────────────────────────────────────────────────────────────────
+-- INDIA READINESS, DPDP gap closure (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, gaps G-2, G-4, G-5).
+--
+-- WHAT. A tracked record of every request a Data Principal (the patient) makes about their personal data: a grievance (DPDP Act s.13),
+-- a request for correction or erasure (s.12), a request to withdraw consent (s.6(4)), a nomination (s.14), access (s.11) or other.
+-- Each request is due within 90 days of submission (DPDP Rules 2025, Rule 14(3), the outer limit the Rules give for grievances;
+-- applied to every request kind here until Legal sets shorter ones).
+--
+-- WHAT IT DOES NOT DO. It does not erase, correct or withdraw anything by itself. Those acts stay with the existing, separately
+-- controlled paths (withdraw_consent, the retention purge, amendments), because erasure conflicts with NABL 112A record retention and
+-- needs a Legal ruling (gap G-4). This table makes the request, its clock and its outcome auditable.
+--
+-- SHAPE. `data_principal_requests` is the immutable submission; `data_principal_request_events` is an append-only history of status
+-- changes (acknowledged, resolved, rejected). Neither table can be updated or deleted by an application role, so the history is the
+-- record. The current status is derived from the latest event.
+--
+-- ROLES. Post-cutover request role `clinical_web` reads and inserts both tables, bound to its organisation by the tenant policy;
+-- `clinical_worker` reads (for an overdue report); `clinical_retention` reads. No role may UPDATE or DELETE.
+--
+-- ROLLBACK: clinical/migrations_rollback/0027_data_principal_requests.rollback.sql.
+--
+-- MIGRATION-ASSERT: to_regclass('data_principal_requests') IS NOT NULL
+-- MIGRATION-ASSERT: to_regclass('data_principal_request_events') IS NOT NULL
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'data_principal_requests', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'data_principal_requests', 'DELETE')
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'data_principal_request_events', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'data_principal_request_events', 'DELETE')
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('data_principal_requests', 'data_principal_request_events') AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 2
+
+CREATE TABLE data_principal_requests (
+    org_id             UUID        NOT NULL,
+    request_id         UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    patient_id         UUID        NOT NULL,
+    kind               TEXT        NOT NULL CHECK (kind IN ('grievance', 'access', 'correction', 'erasure', 'consent_withdrawal', 'nomination', 'other')),
+    channel            TEXT        NOT NULL CHECK (channel IN ('portal', 'staff')),
+    details            TEXT        NOT NULL CHECK (btrim(details) <> '' AND char_length(details) <= 4000),
+    submitted_at       TIMESTAMPTZ NOT NULL,
+    submitted_by_user  UUID,
+    due_by             TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT data_principal_requests_channel_actor CHECK ((channel = 'staff') = (submitted_by_user IS NOT NULL)),
+    CONSTRAINT data_principal_requests_due_within_90_days CHECK (due_by > submitted_at AND due_by <= submitted_at + INTERVAL '90 days'),
+    CONSTRAINT data_principal_requests_patient_fk FOREIGN KEY (patient_id, org_id) REFERENCES patients (patient_id, org_id),
+    CONSTRAINT data_principal_requests_staff_fk FOREIGN KEY (org_id, submitted_by_user) REFERENCES users (org_id, user_id),
+    CONSTRAINT data_principal_requests_org_unique UNIQUE (org_id, request_id)
+);
+CREATE INDEX data_principal_requests_by_patient ON data_principal_requests (org_id, patient_id, submitted_at);
+CREATE INDEX data_principal_requests_by_due ON data_principal_requests (org_id, due_by);
+
+CREATE TABLE data_principal_request_events (
+    org_id       UUID        NOT NULL,
+    event_id     UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    request_id   UUID        NOT NULL,
+    event        TEXT        NOT NULL CHECK (event IN ('acknowledged', 'resolved', 'rejected')),
+    actor_id     UUID        NOT NULL,
+    recorded_at  TIMESTAMPTZ NOT NULL,
+    note         TEXT        NOT NULL CHECK (btrim(note) <> '' AND char_length(note) <= 4000),
+
+    CONSTRAINT data_principal_request_events_request_fk FOREIGN KEY (org_id, request_id) REFERENCES data_principal_requests (org_id, request_id),
+    CONSTRAINT data_principal_request_events_actor_fk FOREIGN KEY (org_id, actor_id) REFERENCES users (org_id, user_id)
+);
+-- a request is closed at most once
+CREATE UNIQUE INDEX data_principal_request_closed_once ON data_principal_request_events (org_id, request_id) WHERE event IN ('resolved', 'rejected');
+CREATE INDEX data_principal_request_events_by_request ON data_principal_request_events (org_id, request_id, recorded_at);
+
+REVOKE ALL ON data_principal_requests, data_principal_request_events FROM PUBLIC;
+GRANT SELECT, INSERT ON data_principal_requests, data_principal_request_events TO clinical_web, clinical_worker;
+GRANT SELECT ON data_principal_requests, data_principal_request_events TO clinical_retention;
+
+ALTER TABLE data_principal_requests       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE data_principal_request_events ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON data_principal_requests FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON data_principal_request_events FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON data_principal_requests FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON data_principal_request_events FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON data_principal_requests FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON data_principal_request_events FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0028_audit_log_anchoring.sql ──
+-- clinical/migrations/0028_audit_log_anchoring.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- AUDIT-LOG TAMPER EVIDENCE (QA-FINDING-003, tracked as QA-BUG-003): append-only triggers on `audit_log`, an ordered batch ledger the
+-- database seals, and the two least-privilege roles that seal and verify it. The ledger is only HALF of the control: the signed
+-- copies of each batch live OUTSIDE PostgreSQL (clinical/audit_anchor*.py; docs/AUDIT_LOG_EXTERNAL_ANCHOR_DESIGN.md), and that external
+-- copy is the only part a PostgreSQL superuser cannot rewrite. GEPER prepares and tests this package; nothing here is approved or
+-- assessed, and no database but scratch ones has run it.
+--
+-- WHAT THIS ADDS
+--   1. BEFORE UPDATE / BEFORE DELETE (row) and BEFORE TRUNCATE (statement) triggers on `audit_log` that refuse for everyone. Until now the
+--      protection was grants only, so the table owner could rewrite history without any trigger firing.
+--   2. `audit_anchor_batches`: one immutable row per sealed, ordered, contiguous range of audit_log rows -- (after_log_id, last_log_id] --
+--      with the row count, a digest over the range, the previous batch's digest (a hash chain) and the sealing time.
+--      `audit_anchor_receipts`: one immutable row per (batch, external store) saying the signed anchor was written there.
+--      `audit_anchor_events`: an immutable log of publish failures, lag and conflict alarms. All three are append-only (same triggers).
+--      A batch with no receipt is, by definition, PENDING: nothing is ever "marked failed" or deleted, so no event can vanish.
+--   3. Two NOLOGIN roles (the DBA grants LOGIN):
+--        clinical_audit_anchor   -- the sealing service. EXECUTE on six `audit_anchor_*` functions and SELECT on the three ledger tables.
+--                                   NO privilege of any kind on `audit_log` or on any patient or tenant table, and no row policy.
+--        clinical_audit_verifier -- the auditor. SELECT on `audit_log` (every organisation: that is what an audit is) and on the ledger.
+--                                   NOT used by the sealing service. It exists so the independent verifier needs no superuser.
+--   4. Seven SECURITY DEFINER functions (`audit_anchor_*` and the row-canonical form). The sealing service never sees an audit row's
+--      content: it receives counts, ids and digests.
+--
+-- WHAT IT DOES NOT AND CANNOT DO. A PostgreSQL superuser, the table owner, and anyone who can `ALTER TABLE ... DISABLE TRIGGER`, set
+-- `session_replication_role = replica`, redefine these functions or rewrite the ledger tables can still change this database. Nothing
+-- in PostgreSQL stops them. What changes is that the change is DETECTED: every sealed batch is signed with a key the database
+-- administrator does not hold and written to storage the database administrator cannot rewrite, and the independent verifier compares
+-- the live table with those copies. Rows written after the newest anchor, and rows altered BEFORE they were sealed, are not covered.
+--
+-- ORDERING GUARANTEE THE SEALER RELIES ON (and why it checks it). log_id is a BIGSERIAL, so ids are assigned in the order of nextval()
+-- but become visible in the order of COMMIT. A batch must never be cut below an id that a still-open transaction holds. The sealing
+-- function (a) reads the highest visible id it will seal to, then (b) checks `pg_locks` for any other backend holding a row-exclusive
+-- lock on audit_log (every in-flight INSERT holds one from the start of its statement until commit) and seals NOTHING while one exists.
+-- An id handed out after (b) is larger than the bound read at (a). The check needs the sequence to have CACHE 1 (a larger cache lets one
+-- session hold ids below another's); the migration refuses otherwise.
+--
+-- ROLLBACK: clinical/migrations_rollback/0028_audit_log_anchoring.rollback.sql (drops the three tables, the functions, the triggers and
+-- the two roles' privileges; the roles themselves are left in place -- they are cluster-wide). It loses the ledger, NOT the audit rows.
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- MIGRATION-ASSERT: to_regclass('public.audit_anchor_batches') IS NOT NULL AND to_regclass('public.audit_anchor_receipts') IS NOT NULL AND to_regclass('public.audit_anchor_events') IS NOT NULL
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_trigger t WHERE t.tgrelid = to_regclass('public.audit_log') AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgfoid = to_regprocedure('public.audit_log_append_only()')) = 3
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_trigger t WHERE t.tgrelid IN (to_regclass('public.audit_anchor_batches'), to_regclass('public.audit_anchor_receipts'), to_regclass('public.audit_anchor_events')) AND NOT t.tgisinternal AND t.tgenabled = 'O' AND t.tgfoid = to_regprocedure('public.audit_anchor_append_only()')) = 9
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_audit_anchor', 'public.audit_log', 'SELECT') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.audit_log', 'INSERT') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.audit_log', 'UPDATE') AND NOT has_table_privilege('clinical_audit_anchor', 'public.audit_log', 'DELETE') AND NOT has_table_privilege('clinical_audit_anchor', 'public.audit_log', 'TRUNCATE') AND NOT has_table_privilege('clinical_audit_anchor', 'public.audit_log', 'TRIGGER')
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_audit_anchor', 'public.patients', 'SELECT') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.reports', 'SELECT') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.users', 'SELECT') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.genomic_result_documents', 'SELECT')
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_audit_anchor', 'public.audit_anchor_batches', 'INSERT') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.audit_anchor_batches', 'UPDATE') AND NOT has_table_privilege('clinical_audit_anchor', 'public.audit_anchor_batches', 'DELETE') AND NOT has_table_privilege('clinical_audit_anchor', 'public.audit_anchor_batches', 'TRUNCATE') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.audit_anchor_receipts', 'INSERT') AND NOT has_any_column_privilege('clinical_audit_anchor', 'public.audit_anchor_events', 'INSERT')
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_audit_verifier', 'public.audit_log', 'INSERT') AND NOT has_any_column_privilege('clinical_audit_verifier', 'public.audit_log', 'UPDATE') AND NOT has_table_privilege('clinical_audit_verifier', 'public.audit_log', 'DELETE') AND NOT has_table_privilege('clinical_audit_verifier', 'public.audit_log', 'TRUNCATE') AND NOT has_table_privilege('clinical_audit_verifier', 'public.audit_log', 'TRIGGER') AND NOT has_table_privilege('clinical_audit_verifier', 'public.patients', 'SELECT') AND NOT has_any_column_privilege('clinical_audit_verifier', 'public.reports', 'SELECT')
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname IN ('audit_anchor_seal', 'audit_anchor_pending', 'audit_anchor_record_receipt', 'audit_anchor_record_event', 'audit_anchor_status', 'audit_anchor_recent_check') AND p.prosecdef AND p.proconfig::text LIKE '%search_path=pg_catalog, public, pg_temp%' AND has_function_privilege('clinical_audit_anchor', p.oid, 'EXECUTE') AND NOT has_function_privilege('clinical_web', p.oid, 'EXECUTE') AND NOT has_function_privilege('clinical_app', p.oid, 'EXECUTE') AND NOT has_function_privilege('clinical_retention', p.oid, 'EXECUTE') AND NOT has_function_privilege('clinical_platform', p.oid, 'EXECUTE')) = 6
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'public.audit_anchor_batches', 'SELECT') AND NOT has_table_privilege('clinical_worker', 'public.audit_anchor_receipts', 'SELECT') AND NOT has_table_privilege('clinical_app', 'public.audit_anchor_events', 'SELECT') AND NOT has_table_privilege('clinical_platform', 'public.audit_anchor_batches', 'SELECT')
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'audit_log' AND policyname = 'audit_verifier_read' AND roles = '{clinical_audit_verifier}' AND cmd = 'SELECT')
+-- MIGRATION-ASSERT: (SELECT seqcache FROM pg_sequence WHERE seqrelid = 'public.audit_log_log_id_seq'::regclass) = 1
+
+-- ─── preflight: refuse, and change nothing, if what this file builds on is not there or something stands in its way ─────────────────
+DO $$
+DECLARE
+    missing TEXT;
+    r TEXT;
+BEGIN
+    SELECT string_agg(x, ', ') INTO missing
+      FROM unnest(ARRAY['clinical_web', 'clinical_worker', 'clinical_auth', 'clinical_app', 'clinical_retention', 'clinical_platform']) AS x
+     WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = x);
+    IF missing IS NOT NULL THEN
+        RAISE EXCEPTION 'migration 0028 refused: role(s) % do not exist (migrations 0022-0024 first); nothing was changed', missing;
+    END IF;
+    IF to_regclass('public.audit_log') IS NULL OR to_regclass('public.audit_log_log_id_seq') IS NULL THEN
+        RAISE EXCEPTION 'migration 0028 refused: audit_log or its sequence does not exist; nothing was changed';
+    END IF;
+    IF (SELECT seqcache FROM pg_sequence WHERE seqrelid = 'public.audit_log_log_id_seq'::regclass) <> 1 THEN
+        RAISE EXCEPTION 'migration 0028 refused: audit_log_log_id_seq has CACHE <> 1, so ids can become visible out of order across sessions and the sealing guarantee would not hold (ALTER SEQUENCE public.audit_log_log_id_seq CACHE 1, then rerun); nothing was changed';
+    END IF;
+    IF to_regclass('public.audit_anchor_batches') IS NOT NULL OR to_regclass('public.audit_anchor_receipts') IS NOT NULL
+       OR to_regclass('public.audit_anchor_events') IS NOT NULL OR to_regprocedure('public.audit_log_append_only()') IS NOT NULL THEN
+        RAISE EXCEPTION 'migration 0028 refused: an audit_anchor_* relation or audit_log_append_only() already exists outside the migration mechanism; nothing was changed';
+    END IF;
+    FOREACH r IN ARRAY ARRAY['clinical_audit_anchor', 'clinical_audit_verifier'] LOOP
+        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+            BEGIN
+                EXECUTE format('CREATE ROLE %I NOLOGIN', r);
+            EXCEPTION WHEN insufficient_privilege THEN
+                RAISE EXCEPTION 'role % does not exist and this role cannot create it: create it (CREATE ROLE % NOLOGIN) and rerun', r, r;
+            END;
+        END IF;
+    END LOOP;
+END
+$$;
+
+-- ─── 1. audit_log is append-only for EVERY role, not just the ones without a grant ───────────────────────────────────────────────
+CREATE FUNCTION public.audit_log_append_only() RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    RAISE EXCEPTION 'audit_log is append-only: % is refused (a correction is a new row)', TG_OP USING ERRCODE = '55000';
+END $$;
+CREATE TRIGGER trg_audit_log_no_update   BEFORE UPDATE   ON public.audit_log FOR EACH ROW       EXECUTE FUNCTION public.audit_log_append_only();
+CREATE TRIGGER trg_audit_log_no_delete   BEFORE DELETE   ON public.audit_log FOR EACH ROW       EXECUTE FUNCTION public.audit_log_append_only();
+CREATE TRIGGER trg_audit_log_no_truncate BEFORE TRUNCATE ON public.audit_log FOR EACH STATEMENT EXECUTE FUNCTION public.audit_log_append_only();
+
+CREATE FUNCTION public.audit_anchor_append_only() RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    RAISE EXCEPTION '%: rows are append-only; % is refused', TG_TABLE_NAME, TG_OP USING ERRCODE = '55000';
+END $$;
+
+-- ─── 2. the ledger ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- Not tenant data: ids, counts, digests and times only. No organisation, user, resource or content column, so there is nothing to isolate.
+CREATE TABLE audit_anchor_batches (
+    seq               BIGINT      PRIMARY KEY CHECK (seq >= 1),
+    -- the batch covers every audit_log row with after_log_id < log_id <= last_log_id (ids missing from it were never committed)
+    after_log_id      BIGINT      NOT NULL CHECK (after_log_id >= 0),
+    first_log_id      BIGINT      NOT NULL,
+    last_log_id       BIGINT      NOT NULL,
+    row_count         BIGINT      NOT NULL CHECK (row_count >= 1),
+    range_digest      CHAR(64)    NOT NULL CHECK (range_digest      ~ '^[0-9a-f]{64}$'),
+    prev_batch_digest CHAR(64)    NOT NULL CHECK (prev_batch_digest ~ '^[0-9a-f]{64}$'),
+    batch_digest      CHAR(64)    NOT NULL UNIQUE CHECK (batch_digest ~ '^[0-9a-f]{64}$'),
+    sealed_at         TIMESTAMPTZ NOT NULL,
+    CONSTRAINT aab_ids_ordered CHECK (after_log_id < first_log_id AND first_log_id <= last_log_id),
+    CONSTRAINT aab_count_fits  CHECK (row_count <= last_log_id - after_log_id)
+);
+CREATE TABLE audit_anchor_receipts (
+    receipt_id    BIGSERIAL   PRIMARY KEY,
+    seq           BIGINT      NOT NULL REFERENCES public.audit_anchor_batches (seq),
+    store_id      TEXT        NOT NULL CHECK (length(store_id) BETWEEN 1 AND 300),
+    object_key    TEXT        NOT NULL CHECK (length(object_key) BETWEEN 1 AND 1000),
+    version_id    TEXT        NOT NULL CHECK (length(version_id) BETWEEN 1 AND 1000),
+    object_sha256 CHAR(64)    NOT NULL CHECK (object_sha256 ~ '^[0-9a-f]{64}$'),
+    signing_key_id TEXT       NOT NULL CHECK (length(signing_key_id) BETWEEN 1 AND 200),
+    published_at  TIMESTAMPTZ NOT NULL,
+    CONSTRAINT aar_one_per_store UNIQUE (seq, store_id)
+);
+CREATE TABLE audit_anchor_events (
+    event_id    BIGSERIAL   PRIMARY KEY,
+    seq         BIGINT,
+    kind        TEXT        NOT NULL CHECK (kind IN (
+        'seal_busy', 'publish_failed', 'publish_conflict', 'publish_adopted', 'late_rows_detected', 'anchor_lag', 'publish_backlog',
+        'table_behind_anchor', 'verification_failed', 'store_unreachable', 'configuration_problem')),
+    detail      JSONB       NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(detail) = 'object' AND octet_length(detail::text) <= 8192),
+    recorded_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX aae_recorded ON public.audit_anchor_events (recorded_at);
+
+CREATE TRIGGER trg_aab_append_only_u BEFORE UPDATE   ON public.audit_anchor_batches  FOR EACH ROW       EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aab_append_only_d BEFORE DELETE   ON public.audit_anchor_batches  FOR EACH ROW       EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aab_append_only_t BEFORE TRUNCATE ON public.audit_anchor_batches  FOR EACH STATEMENT EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aar_append_only_u BEFORE UPDATE   ON public.audit_anchor_receipts FOR EACH ROW       EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aar_append_only_d BEFORE DELETE   ON public.audit_anchor_receipts FOR EACH ROW       EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aar_append_only_t BEFORE TRUNCATE ON public.audit_anchor_receipts FOR EACH STATEMENT EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aae_append_only_u BEFORE UPDATE   ON public.audit_anchor_events   FOR EACH ROW       EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aae_append_only_d BEFORE DELETE   ON public.audit_anchor_events   FOR EACH ROW       EXECUTE FUNCTION public.audit_anchor_append_only();
+CREATE TRIGGER trg_aae_append_only_t BEFORE TRUNCATE ON public.audit_anchor_events   FOR EACH STATEMENT EXECUTE FUNCTION public.audit_anchor_append_only();
+
+-- the chain: each batch continues exactly where the last one stopped (the only writer is audit_anchor_seal, which holds the advisory lock)
+CREATE FUNCTION public.audit_anchor_batches_chain() RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE v_prev public.audit_anchor_batches%ROWTYPE;
+BEGIN
+    SELECT * INTO v_prev FROM public.audit_anchor_batches ORDER BY seq DESC LIMIT 1;
+    IF NOT FOUND THEN
+        IF NEW.seq <> 1 OR NEW.after_log_id <> 0 OR NEW.prev_batch_digest <> repeat('0', 64) THEN
+            RAISE EXCEPTION 'audit_anchor_batches: the first batch must be seq 1, after_log_id 0, with the zero previous digest' USING ERRCODE = '23514';
+        END IF;
+    ELSIF NEW.seq <> v_prev.seq + 1 OR NEW.after_log_id <> v_prev.last_log_id OR NEW.prev_batch_digest <> v_prev.batch_digest
+          OR NEW.sealed_at < v_prev.sealed_at THEN
+        RAISE EXCEPTION 'audit_anchor_batches: batch % does not continue batch % (seq, range, digest chain and time must follow on)', NEW.seq, v_prev.seq USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER trg_aab_chain BEFORE INSERT ON public.audit_anchor_batches FOR EACH ROW EXECUTE FUNCTION public.audit_anchor_batches_chain();
+
+-- ─── 3. the canonical form of an audit row (the one both the sealer and the independent verifier hash) ───────────────────────────
+-- Every field is length-prefixed in UTF-8 bytes (NULL is '-'), so no value can shift a field boundary; the timestamp is UTC to the
+-- microsecond. The verifier in clinical/audit_anchor.py rebuilds this byte for byte from raw columns and hashes it in Python, so it
+-- does NOT depend on this function being unmodified; a test pins the two together.
+CREATE FUNCTION public.audit_anchor_field(v TEXT) RETURNS TEXT
+LANGUAGE sql IMMUTABLE PARALLEL SAFE
+SET search_path = pg_catalog, public, pg_temp
+AS $$ SELECT CASE WHEN v IS NULL THEN '-' ELSE pg_catalog.octet_length(pg_catalog.convert_to(v, 'UTF8'))::text || ':' || v END $$;
+
+CREATE FUNCTION public.audit_log_row_canonical(a public.audit_log) RETURNS TEXT
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT 'geper-audit-row/1'
+        || E'\n' || public.audit_anchor_field(a.log_id::text)
+        || E'\n' || public.audit_anchor_field(a.org_id::text)
+        || E'\n' || public.audit_anchor_field(a.user_id::text)
+        || E'\n' || public.audit_anchor_field(pg_catalog.to_char(a."timestamp" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+        || E'\n' || public.audit_anchor_field(a.actor_role)
+        || E'\n' || public.audit_anchor_field(a.action)
+        || E'\n' || public.audit_anchor_field(a.resource_type)
+        || E'\n' || public.audit_anchor_field(a.resource_id)
+        || E'\n' || public.audit_anchor_field(a.outcome)
+        || E'\n' || public.audit_anchor_field(a.details::text)
+        || E'\n' || public.audit_anchor_field(a.ip_address::text)
+$$;
+
+-- ─── 4. the functions the sealing service may call ───────────────────────────────────────────────────────────────────────────────
+-- Seal the next contiguous range, if it is safe to. status: 'sealed' | 'nothing' (no new committed rows) | 'busy' (an INSERT into audit_log
+-- is in flight, retry shortly) | 'locked' (another sealer holds the advisory lock). The caller runs it in READ COMMITTED.
+CREATE FUNCTION public.audit_anchor_seal(p_max_rows INTEGER DEFAULT 50000)
+RETURNS TABLE (status TEXT, seq BIGINT, after_log_id BIGINT, first_log_id BIGINT, last_log_id BIGINT, row_count BIGINT,
+               range_digest TEXT, prev_batch_digest TEXT, batch_digest TEXT, sealed_at TIMESTAMPTZ)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_prev   public.audit_anchor_batches%ROWTYPE;
+    v_after  BIGINT;
+    v_hi     BIGINT;
+    v_busy   INTEGER;
+    v_count  BIGINT;
+    v_first  BIGINT;
+    v_last   BIGINT;
+    v_range  TEXT;
+    v_prevd  TEXT;
+    v_now    TIMESTAMPTZ;
+    v_seq    BIGINT;
+    v_bd     TEXT;
+BEGIN
+    IF p_max_rows IS NULL OR p_max_rows < 1 OR p_max_rows > 1000000 THEN
+        RAISE EXCEPTION 'audit_anchor_seal: p_max_rows must be between 1 and 1000000' USING ERRCODE = '22023';
+    END IF;
+    IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'audit_anchor_seal: run it in READ COMMITTED (it relies on each statement taking a fresh snapshot)' USING ERRCODE = '25000';
+    END IF;
+    IF (SELECT s.seqcache FROM pg_catalog.pg_sequence s WHERE s.seqrelid = 'public.audit_log_log_id_seq'::regclass) <> 1 THEN
+        RAISE EXCEPTION 'audit_anchor_seal: audit_log_log_id_seq has CACHE <> 1; refusing to seal' USING ERRCODE = '55000';
+    END IF;
+    IF NOT pg_catalog.pg_try_advisory_xact_lock(7027001) THEN
+        RETURN QUERY SELECT 'locked'::text, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::text, NULL::text, NULL::text, NULL::timestamptz;
+        RETURN;
+    END IF;
+
+    SELECT * INTO v_prev FROM public.audit_anchor_batches b ORDER BY b.seq DESC LIMIT 1;
+    v_after := COALESCE(v_prev.last_log_id, 0);
+    v_prevd := COALESCE(v_prev.batch_digest, pg_catalog.repeat('0', 64));
+
+    -- (a) the highest committed id we will seal to
+    SELECT pg_catalog.max(s.log_id) INTO v_hi
+      FROM (SELECT a.log_id FROM public.audit_log a WHERE a.log_id > v_after ORDER BY a.log_id LIMIT p_max_rows) s;
+    IF v_hi IS NULL THEN
+        RETURN QUERY SELECT 'nothing'::text, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::text, NULL::text, NULL::text, NULL::timestamptz;
+        RETURN;
+    END IF;
+    -- (b) no other transaction may be in the middle of an INSERT into audit_log (it could still commit an id below v_hi)
+    SELECT pg_catalog.count(*)::integer INTO v_busy
+      FROM pg_catalog.pg_locks l
+     WHERE l.locktype = 'relation' AND l.relation = 'public.audit_log'::regclass AND l.granted
+       AND l.mode IN ('RowExclusiveLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')
+       AND l.pid IS DISTINCT FROM pg_catalog.pg_backend_pid();
+    IF v_busy > 0 THEN
+        RETURN QUERY SELECT 'busy'::text, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::text, NULL::text, NULL::text, NULL::timestamptz;
+        RETURN;
+    END IF;
+
+    -- (c) read the range with a fresh snapshot, now that nothing below v_hi can still arrive
+    SELECT pg_catalog.count(*), pg_catalog.min(x.log_id), pg_catalog.max(x.log_id),
+           pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+               pg_catalog.string_agg(x.log_id::text || ':' || x.d, E'\n' ORDER BY x.log_id) || E'\n', 'UTF8')), 'hex')
+      INTO v_count, v_first, v_last, v_range
+      FROM (SELECT a.log_id, pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(public.audit_log_row_canonical(a), 'UTF8')), 'hex') AS d
+              FROM public.audit_log a WHERE a.log_id > v_after AND a.log_id <= v_hi) x;
+    IF v_count IS NULL OR v_count < 1 THEN
+        RETURN QUERY SELECT 'nothing'::text, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::bigint, NULL::text, NULL::text, NULL::text, NULL::timestamptz;
+        RETURN;
+    END IF;
+
+    v_now := pg_catalog.clock_timestamp();
+    IF v_prev.sealed_at IS NOT NULL AND v_now < v_prev.sealed_at THEN
+        v_now := v_prev.sealed_at;   -- the database clock went backwards: keep the ledger monotonic
+    END IF;
+    v_seq := COALESCE(v_prev.seq, 0) + 1;
+    v_bd := public.audit_anchor_batch_digest(v_seq, v_after, v_first, v_last, v_count, v_range, v_prevd, v_now);
+    INSERT INTO public.audit_anchor_batches (seq, after_log_id, first_log_id, last_log_id, row_count, range_digest, prev_batch_digest, batch_digest, sealed_at)
+         VALUES (v_seq, v_after, v_first, v_last, v_count, v_range, v_prevd, v_bd, v_now);
+    RETURN QUERY SELECT 'sealed'::text, v_seq, v_after, v_first, v_last, v_count, v_range, v_prevd, v_bd, v_now;
+END $$;
+
+-- the canonical header the signature covers; clinical/audit_anchor.py rebuilds it identically
+CREATE FUNCTION public.audit_anchor_batch_digest(p_seq BIGINT, p_after BIGINT, p_first BIGINT, p_last BIGINT, p_count BIGINT,
+                                                 p_range TEXT, p_prev TEXT, p_sealed TIMESTAMPTZ) RETURNS TEXT
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+           'geper-audit-batch/1' || E'\n' || 'seq=' || p_seq || E'\n' || 'after_log_id=' || p_after || E'\n' || 'first_log_id=' || p_first || E'\n'
+        || 'last_log_id=' || p_last || E'\n' || 'row_count=' || p_count || E'\n' || 'range_digest=' || p_range || E'\n'
+        || 'prev_batch_digest=' || p_prev || E'\n'
+        || 'sealed_at_us=' || (extract(epoch FROM p_sealed) * 1000000)::numeric(40, 0)::text, 'UTF8')), 'hex')
+$$;
+
+-- batches with no receipt for this store, oldest first (the publisher retries these; a failure never removes one)
+CREATE FUNCTION public.audit_anchor_pending(p_store_id TEXT)
+RETURNS TABLE (seq BIGINT, after_log_id BIGINT, first_log_id BIGINT, last_log_id BIGINT, row_count BIGINT, range_digest TEXT,
+               prev_batch_digest TEXT, batch_digest TEXT, sealed_at TIMESTAMPTZ)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT b.seq, b.after_log_id, b.first_log_id, b.last_log_id, b.row_count, b.range_digest::text, b.prev_batch_digest::text, b.batch_digest::text, b.sealed_at
+      FROM public.audit_anchor_batches b
+     WHERE NOT EXISTS (SELECT 1 FROM public.audit_anchor_receipts r WHERE r.seq = b.seq AND r.store_id = p_store_id)
+     ORDER BY b.seq
+$$;
+
+-- idempotent: recording the SAME receipt again is a no-op, a DIFFERENT one for the same (seq, store) is refused and raised
+CREATE FUNCTION public.audit_anchor_record_receipt(p_seq BIGINT, p_store_id TEXT, p_object_key TEXT, p_version_id TEXT, p_object_sha256 TEXT, p_signing_key_id TEXT)
+RETURNS BOOLEAN
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE v_existing public.audit_anchor_receipts%ROWTYPE;
+BEGIN
+    SELECT * INTO v_existing FROM public.audit_anchor_receipts r WHERE r.seq = p_seq AND r.store_id = p_store_id;
+    IF FOUND THEN
+        IF v_existing.object_key = p_object_key AND v_existing.version_id = p_version_id AND v_existing.object_sha256 = p_object_sha256 THEN
+            RETURN FALSE;
+        END IF;
+        RAISE EXCEPTION 'audit_anchor_record_receipt: batch % already has a different receipt in %', p_seq, p_store_id USING ERRCODE = '23505';
+    END IF;
+    INSERT INTO public.audit_anchor_receipts (seq, store_id, object_key, version_id, object_sha256, signing_key_id, published_at)
+         VALUES (p_seq, p_store_id, p_object_key, p_version_id, p_object_sha256, p_signing_key_id, pg_catalog.clock_timestamp());
+    RETURN TRUE;
+END $$;
+
+CREATE FUNCTION public.audit_anchor_record_event(p_seq BIGINT, p_kind TEXT, p_detail JSONB) RETURNS BIGINT
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    INSERT INTO public.audit_anchor_events (seq, kind, detail, recorded_at)
+         VALUES (p_seq, p_kind, COALESCE(p_detail, '{}'::jsonb), pg_catalog.clock_timestamp()) RETURNING event_id
+$$;
+
+-- one row of facts for the lag and health checks. No audit row content: ids, counts and times.
+CREATE FUNCTION public.audit_anchor_status()
+RETURNS TABLE (last_seq BIGINT, last_sealed_log_id BIGINT, last_sealed_at TIMESTAMPTZ, max_log_id BIGINT, unanchored_rows BIGINT,
+               oldest_unanchored_at TIMESTAMPTZ, unpublished_batches BIGINT, oldest_unpublished_at TIMESTAMPTZ, db_now TIMESTAMPTZ)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    WITH lb AS (SELECT b.seq, b.last_log_id, b.sealed_at FROM public.audit_anchor_batches b ORDER BY b.seq DESC LIMIT 1),
+         lim  AS (SELECT COALESCE((SELECT last_log_id FROM lb), 0) AS id)
+    SELECT (SELECT seq FROM lb), (SELECT id FROM lim), (SELECT sealed_at FROM lb),
+           (SELECT pg_catalog.max(a.log_id) FROM public.audit_log a),
+           (SELECT pg_catalog.count(*) FROM public.audit_log a WHERE a.log_id > (SELECT id FROM lim)),
+           (SELECT a."timestamp" FROM public.audit_log a WHERE a.log_id > (SELECT id FROM lim) ORDER BY a.log_id LIMIT 1),
+           (SELECT pg_catalog.count(*) FROM public.audit_anchor_batches b WHERE NOT EXISTS (SELECT 1 FROM public.audit_anchor_receipts r WHERE r.seq = b.seq)),
+           (SELECT pg_catalog.min(b.sealed_at) FROM public.audit_anchor_batches b WHERE NOT EXISTS (SELECT 1 FROM public.audit_anchor_receipts r WHERE r.seq = b.seq)),
+           pg_catalog.clock_timestamp()
+$$;
+
+-- database-side early warning (NOT the independent verification): re-count and re-digest the newest p_batches batches. A row that
+-- committed late INTO an already sealed range, or any change, shows here. A superuser who also edits the ledger defeats THIS check; the
+-- external signed copies are what the independent verifier compares against.
+CREATE FUNCTION public.audit_anchor_recent_check(p_batches INTEGER DEFAULT 5)
+RETURNS TABLE (seq BIGINT, expected_rows BIGINT, actual_rows BIGINT, digest_matches BOOLEAN)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT b.seq, b.row_count, c.n, (c.rd IS NOT DISTINCT FROM b.range_digest::text)
+      FROM (SELECT * FROM public.audit_anchor_batches ORDER BY seq DESC LIMIT GREATEST(1, LEAST(COALESCE(p_batches, 5), 1000))) b
+      CROSS JOIN LATERAL (
+          SELECT pg_catalog.count(*) AS n,
+                 pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+                     pg_catalog.string_agg(x.log_id::text || ':' || x.d, E'\n' ORDER BY x.log_id) || E'\n', 'UTF8')), 'hex') AS rd
+            FROM (SELECT a.log_id, pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(public.audit_log_row_canonical(a), 'UTF8')), 'hex') AS d
+                    FROM public.audit_log a WHERE a.log_id > b.after_log_id AND a.log_id <= b.last_log_id) x) c
+     ORDER BY b.seq
+$$;
+
+-- ─── 5. privileges ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+REVOKE ALL ON public.audit_anchor_batches, public.audit_anchor_receipts, public.audit_anchor_events FROM PUBLIC;
+REVOKE ALL ON SEQUENCE public.audit_anchor_receipts_receipt_id_seq, public.audit_anchor_events_event_id_seq FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO clinical_audit_anchor, clinical_audit_verifier;
+GRANT SELECT ON public.audit_anchor_batches, public.audit_anchor_receipts, public.audit_anchor_events TO clinical_audit_anchor, clinical_audit_verifier;
+
+REVOKE ALL ON FUNCTION public.audit_log_append_only(), public.audit_anchor_append_only(), public.audit_anchor_batches_chain(),
+              public.audit_anchor_field(TEXT), public.audit_log_row_canonical(public.audit_log),
+              public.audit_anchor_batch_digest(BIGINT, BIGINT, BIGINT, BIGINT, BIGINT, TEXT, TEXT, TIMESTAMPTZ) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.audit_anchor_seal(INTEGER), public.audit_anchor_pending(TEXT),
+              public.audit_anchor_record_receipt(BIGINT, TEXT, TEXT, TEXT, TEXT, TEXT), public.audit_anchor_record_event(BIGINT, TEXT, JSONB),
+              public.audit_anchor_status(), public.audit_anchor_recent_check(INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.audit_anchor_seal(INTEGER), public.audit_anchor_pending(TEXT),
+              public.audit_anchor_record_receipt(BIGINT, TEXT, TEXT, TEXT, TEXT, TEXT), public.audit_anchor_record_event(BIGINT, TEXT, JSONB),
+              public.audit_anchor_status(), public.audit_anchor_recent_check(INTEGER) TO clinical_audit_anchor;
+-- the verifier reads the table itself, so it needs the canonical-row function's inputs only through plain SELECT, and may run the checks
+GRANT EXECUTE ON FUNCTION public.audit_anchor_status(), public.audit_anchor_recent_check(INTEGER) TO clinical_audit_verifier;
+
+-- the verifier reads every organisation's audit rows (that is what an audit is); it can write nothing. Column list, as clinical_platform's.
+GRANT SELECT (log_id, org_id, user_id, "timestamp", actor_role, action, resource_type, resource_id, outcome, details, ip_address)
+    ON public.audit_log TO clinical_audit_verifier;
+CREATE POLICY audit_verifier_read ON public.audit_log FOR SELECT TO clinical_audit_verifier USING (true);
+
+-- ── from 0029_guardian_consent.sql ──
+-- clinical/migrations/0029_guardian_consent.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- INDIA READINESS, DPDP gap closure: consent for a CHILD (a patient under the age of majority) through a guardian
+-- (docs/india_readiness/26_MINORS_AND_GUARDIANS_VERIFICATION.md; DPDP Act s.9(1); DPDP Rules 2025 Rules 10-12, in force from 13 May 2027).
+--
+-- WHAT. A record of WHO consented for a child and on what footing: the guardian (name, relationship), an authorisation by that guardian
+-- for a consent scope, its verification (an outcome recorded by a different person, with a reference), its withdrawal, and the append-only
+-- history of all of that. A consent given for a minor points at the authorisation that backs it.
+--
+-- WHAT IT DOES NOT DO, AND MUST NOT BE READ AS DOING. It does NOT define or invent a legally sufficient way of verifying a guardian.
+-- Rule 10 requires "due diligence" that the person is an identifiable adult and the parent or lawful guardian; WHICH methods meet that
+-- is a decision for the organisation with Indian counsel. So the methods an organisation accepts are DATA, set per organisation and empty
+-- by default: until the organisation lists a method, no guardian authorisation can be verified and no minor's consent can be recorded
+-- (fail closed). Everything the legal position could change is a column of `guardian_consent_policy_versions`: the age of majority, whether
+-- verification is required, the accepted method codes, whether the verifier must differ from the recorder, an optional validity period,
+-- and a mode (`enforce` | `record_only` | `off`). Each change is a new row; none is overwritten.
+--
+-- SHAPE. `guardians` and `guardian_authorisations` are immutable; `guardian_authorisation_events` (verified | rejected | withdrawn) is
+-- append-only and carries the history; current status is derived from it. No application role can UPDATE or DELETE any of the four new
+-- tables. `consents` gains one nullable column, `authorised_by`, naming the backing authorisation for a minor's consent.
+--
+-- ROLES. As 0027: `clinical_web` and `clinical_worker` read and insert, bound to their organisation by the tenant policy;
+-- `clinical_retention` reads; `clinical_auth` carries the `auth_all` policy and no grant.
+--
+-- ROLLBACK: clinical/migrations_rollback/0029_guardian_consent.rollback.sql.
+--
+-- MIGRATION-ASSERT: to_regclass('guardians') IS NOT NULL AND to_regclass('guardian_authorisations') IS NOT NULL
+-- MIGRATION-ASSERT: to_regclass('guardian_authorisation_events') IS NOT NULL AND to_regclass('guardian_consent_policy_versions') IS NOT NULL
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'guardians', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'guardian_authorisations', 'DELETE')
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'guardian_authorisation_events', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'guardian_consent_policy_versions', 'UPDATE')
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = 'public.consents'::regclass AND attname = 'authorised_by' AND NOT attisdropped)
+
+CREATE TABLE guardian_consent_policy_versions (
+    org_id                    UUID        NOT NULL,
+    policy_id                 UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    mode                      TEXT        NOT NULL CHECK (mode IN ('enforce', 'record_only', 'off')),
+    age_of_majority           INTEGER     NOT NULL CHECK (age_of_majority BETWEEN 1 AND 25),
+    verification_required     BOOLEAN     NOT NULL,
+    accepted_methods          TEXT[]      NOT NULL,
+    require_separate_verifier BOOLEAN     NOT NULL,
+    authorisation_valid_days  INTEGER     CHECK (authorisation_valid_days IS NULL OR authorisation_valid_days BETWEEN 1 AND 3650),
+    legal_basis_note          TEXT        NOT NULL CHECK (char_length(legal_basis_note) <= 2000),
+    set_by                    UUID        NOT NULL,
+    set_at                    TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT guardian_consent_policy_versions_org_unique UNIQUE (org_id, policy_id),
+    CONSTRAINT guardian_consent_policy_versions_user_fk FOREIGN KEY (org_id, set_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX guardian_consent_policy_versions_current ON guardian_consent_policy_versions (org_id, set_at DESC);
+
+CREATE TABLE guardians (
+    org_id                  UUID        NOT NULL,
+    guardian_id             UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    patient_id              UUID        NOT NULL,
+    full_name               TEXT        NOT NULL CHECK (btrim(full_name) <> '' AND char_length(full_name) <= 200),
+    relationship            TEXT        NOT NULL CHECK (relationship IN ('mother', 'father', 'legal_guardian', 'court_appointed_guardian', 'other_lawful_guardian')),
+    contact                 TEXT        CHECK (contact IS NULL OR char_length(contact) <= 200),
+    -- A REFERENCE to the evidence the organisation holds (e.g. a document register number). Never the document, never an identity number.
+    identity_evidence_ref   TEXT        CHECK (identity_evidence_ref IS NULL OR char_length(identity_evidence_ref) <= 200),
+    recorded_by             UUID        NOT NULL,
+    recorded_at             TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT guardians_org_unique UNIQUE (org_id, guardian_id),
+    CONSTRAINT guardians_patient_fk FOREIGN KEY (patient_id, org_id) REFERENCES patients (patient_id, org_id),
+    CONSTRAINT guardians_user_fk FOREIGN KEY (org_id, recorded_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX guardians_by_patient ON guardians (org_id, patient_id);
+
+CREATE TABLE guardian_authorisations (
+    org_id           UUID        NOT NULL,
+    authorisation_id UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    patient_id       UUID        NOT NULL,
+    guardian_id      UUID        NOT NULL,
+    scope            TEXT        NOT NULL CHECK (btrim(scope) <> '' AND char_length(scope) <= 200),
+    -- the verification method the guardian was put forward under: a code from the organisation's accepted list at the time
+    method           TEXT        NOT NULL CHECK (btrim(method) <> '' AND char_length(method) <= 60),
+    valid_until      TIMESTAMPTZ,
+    recorded_by      UUID        NOT NULL,
+    recorded_at      TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT guardian_authorisations_org_unique UNIQUE (org_id, authorisation_id),
+    CONSTRAINT guardian_authorisations_guardian_fk FOREIGN KEY (org_id, guardian_id) REFERENCES guardians (org_id, guardian_id),
+    CONSTRAINT guardian_authorisations_patient_fk FOREIGN KEY (patient_id, org_id) REFERENCES patients (patient_id, org_id),
+    CONSTRAINT guardian_authorisations_user_fk FOREIGN KEY (org_id, recorded_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX guardian_authorisations_by_patient ON guardian_authorisations (org_id, patient_id, scope);
+
+CREATE TABLE guardian_authorisation_events (
+    org_id           UUID        NOT NULL,
+    event_id         UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    authorisation_id UUID        NOT NULL,
+    event            TEXT        NOT NULL CHECK (event IN ('verified', 'rejected', 'withdrawn')),
+    actor_id         UUID        NOT NULL,
+    recorded_at      TIMESTAMPTZ NOT NULL,
+    -- a reference to the verification evidence the organisation holds: required for `verified`, absent otherwise
+    verification_ref TEXT        CHECK (verification_ref IS NULL OR (btrim(verification_ref) <> '' AND char_length(verification_ref) <= 200)),
+    note             TEXT        NOT NULL CHECK (btrim(note) <> '' AND char_length(note) <= 2000),
+
+    CONSTRAINT guardian_authorisation_events_ref_for_verified CHECK ((event = 'verified') = (verification_ref IS NOT NULL)),
+    CONSTRAINT guardian_authorisation_events_authorisation_fk FOREIGN KEY (org_id, authorisation_id) REFERENCES guardian_authorisations (org_id, authorisation_id),
+    CONSTRAINT guardian_authorisation_events_actor_fk FOREIGN KEY (org_id, actor_id) REFERENCES users (org_id, user_id)
+);
+-- an authorisation is judged once (verified or rejected) and withdrawn at most once
+CREATE UNIQUE INDEX guardian_authorisation_judged_once ON guardian_authorisation_events (org_id, authorisation_id) WHERE event IN ('verified', 'rejected');
+CREATE UNIQUE INDEX guardian_authorisation_withdrawn_once ON guardian_authorisation_events (org_id, authorisation_id) WHERE event = 'withdrawn';
+CREATE INDEX guardian_authorisation_events_by_authorisation ON guardian_authorisation_events (org_id, authorisation_id, recorded_at);
+
+ALTER TABLE consents ADD COLUMN authorised_by UUID;
+ALTER TABLE consents ADD CONSTRAINT consents_authorised_by_fk
+    FOREIGN KEY (org_id, authorised_by) REFERENCES guardian_authorisations (org_id, authorisation_id);
+
+REVOKE ALL ON guardian_consent_policy_versions, guardians, guardian_authorisations, guardian_authorisation_events FROM PUBLIC;
+GRANT SELECT, INSERT ON guardian_consent_policy_versions, guardians, guardian_authorisations, guardian_authorisation_events TO clinical_web, clinical_worker;
+GRANT SELECT ON guardian_consent_policy_versions, guardians, guardian_authorisations, guardian_authorisation_events TO clinical_retention;
+
+ALTER TABLE guardian_consent_policy_versions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE guardians                        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE guardian_authorisations          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE guardian_authorisation_events    ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON guardian_consent_policy_versions FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON guardians FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON guardian_authorisations FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON guardian_authorisation_events FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON guardian_consent_policy_versions FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON guardians FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON guardian_authorisations FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON guardian_authorisation_events FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON guardian_consent_policy_versions FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON guardians FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON guardian_authorisations FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON guardian_authorisation_events FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0030_data_principal_request_periods.sql ──
+-- clinical/migrations/0030_data_principal_request_periods.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- INDIA READINESS, DPDP gap closure: a response period PER KIND of Data-Principal request, set by the organisation and published to the
+-- patient (docs/india_readiness/20_LEGAL_TIMELINE_AND_DEADLINES.md section 3; DPDP Rules 2025, Rule 14).
+--
+-- WHY. Migration 0027 applied the Rule 14(3) outer limit for GRIEVANCES (a "reasonable period not exceeding ninety days") to every kind of
+-- request. The Rules give a numeric limit for grievances only; no period was found for access, correction, erasure, consent withdrawal or
+-- nomination. So: the 90-day ceiling stays, for grievances only, as a database CHECK; the period actually promised, per kind, is now DATA
+-- (append-only versions) that the organisation sets, with a recorded basis, and that the portal shows the patient.
+--
+-- WHAT IT DOES NOT DO. It does not say what the right period for any kind is. The engineering defaults (code, not this table) are NOT
+-- statutory periods and are not presented as such; the organisation sets its own with Legal. A flat outer limit of 365 days applies to the
+-- kinds with no statutory ceiling, as a sanity bound that the organisation is not prevented from tightening, only from exceeding by accident.
+--
+-- ROLLBACK: clinical/migrations_rollback/0030_data_principal_request_periods.rollback.sql.
+--
+-- MIGRATION-ASSERT: to_regclass('data_principal_request_period_versions') IS NOT NULL
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'data_principal_request_period_versions', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'data_principal_request_period_versions', 'DELETE')
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'data_principal_requests_due_window') AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'data_principal_requests_due_within_90_days')
+
+CREATE TABLE data_principal_request_period_versions (
+    org_id      UUID        NOT NULL,
+    period_id   UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    kind        TEXT        NOT NULL CHECK (kind IN ('grievance', 'access', 'correction', 'erasure', 'consent_withdrawal', 'nomination', 'other')),
+    due_days    INTEGER     NOT NULL CHECK (due_days BETWEEN 1 AND 365),
+    basis_note  TEXT        NOT NULL CHECK (btrim(basis_note) <> '' AND char_length(basis_note) <= 2000),
+    set_by      UUID        NOT NULL,
+    set_at      TIMESTAMPTZ NOT NULL,
+
+    -- DPDP Rules 2025, Rule 14(3): a grievance is answered within a reasonable period NOT EXCEEDING NINETY DAYS
+    CONSTRAINT data_principal_request_period_versions_grievance_cap CHECK (kind <> 'grievance' OR due_days <= 90),
+    CONSTRAINT data_principal_request_period_versions_org_unique UNIQUE (org_id, period_id),
+    CONSTRAINT data_principal_request_period_versions_user_fk FOREIGN KEY (org_id, set_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX data_principal_request_period_versions_current ON data_principal_request_period_versions (org_id, kind, set_at DESC);
+
+-- the 90-day ceiling now binds GRIEVANCES; the other kinds are held to the sanity bound only
+ALTER TABLE data_principal_requests DROP CONSTRAINT data_principal_requests_due_within_90_days;
+ALTER TABLE data_principal_requests ADD CONSTRAINT data_principal_requests_due_window CHECK (
+    due_by > submitted_at AND due_by <= submitted_at + (CASE WHEN kind = 'grievance' THEN INTERVAL '90 days' ELSE INTERVAL '365 days' END)
+);
+
+REVOKE ALL ON data_principal_request_period_versions FROM PUBLIC;
+GRANT SELECT, INSERT ON data_principal_request_period_versions TO clinical_web, clinical_worker;
+GRANT SELECT ON data_principal_request_period_versions TO clinical_retention;
+
+ALTER TABLE data_principal_request_period_versions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON data_principal_request_period_versions FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON data_principal_request_period_versions FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON data_principal_request_period_versions FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0031_breach_reporting_workflow.sql ──
+-- clinical/migrations/0031_breach_reporting_workflow.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- INDIA READINESS, breach operations: record an incident, prepare and approve the reports, and RECORD (never send) their submission and
+-- acknowledgement (docs/india_readiness/10_BREACH_RESPONSE_RUNBOOK.md; scripts/compliance/breach_clock.py, breach_notices.py).
+--
+-- WHAT THIS IS. A ledger. A person declares an incident (with the moment the organisation became aware, which starts the clocks), attaches
+-- evidence by hash, records which patients are affected (the output of `python -m scripts.compliance.breach_impact`), prepares a report
+-- (CERT-In, DPDP Board initial, DPDP Board detailed, or the notice to affected people), a DIFFERENT person approves it, and a person records
+-- that it was submitted outside the system, and later that it was acknowledged. Every step carries who and when. Nothing is transmitted by
+-- this system, and nothing here decides that an event is a reportable incident.
+--
+-- ROLLBACK: clinical/migrations_rollback/0031_breach_reporting_workflow.rollback.sql.
+--
+-- MIGRATION-ASSERT: to_regclass('breach_incidents') IS NOT NULL AND to_regclass('breach_evidence') IS NOT NULL AND to_regclass('breach_reports') IS NOT NULL
+-- MIGRATION-ASSERT: to_regclass('breach_report_events') IS NOT NULL AND to_regclass('breach_affected_persons') IS NOT NULL AND to_regclass('breach_notice_deliveries') IS NOT NULL
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name IN ('breach_incidents', 'breach_evidence', 'breach_reports', 'breach_report_events', 'breach_affected_persons', 'breach_notice_deliveries') AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth', 'clinical_platform') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename LIKE 'breach\_%' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 6
+
+CREATE TABLE breach_incidents (
+    org_id         UUID        NOT NULL,
+    incident_id    UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    title          TEXT        NOT NULL CHECK (btrim(title) <> '' AND char_length(title) <= 200),
+    summary        TEXT        NOT NULL CHECK (btrim(summary) <> '' AND char_length(summary) <= 4000),
+    incident_type  TEXT        NOT NULL CHECK (btrim(incident_type) <> '' AND char_length(incident_type) <= 200),
+    occurred_at    TIMESTAMPTZ,
+    aware_at       TIMESTAMPTZ NOT NULL,
+    declared_by    UUID        NOT NULL,
+    declared_at    TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT breach_incidents_org_unique UNIQUE (org_id, incident_id),
+    CONSTRAINT breach_incidents_user_fk FOREIGN KEY (org_id, declared_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX breach_incidents_by_aware ON breach_incidents (org_id, aware_at DESC);
+
+CREATE TABLE breach_evidence (
+    org_id       UUID        NOT NULL,
+    evidence_id  UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    incident_id  UUID        NOT NULL,
+    description  TEXT        NOT NULL CHECK (btrim(description) <> '' AND char_length(description) <= 1000),
+    sha256       TEXT        NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+    location_ref TEXT        NOT NULL CHECK (btrim(location_ref) <> '' AND char_length(location_ref) <= 500),
+    recorded_by  UUID        NOT NULL,
+    recorded_at  TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT breach_evidence_incident_fk FOREIGN KEY (org_id, incident_id) REFERENCES breach_incidents (org_id, incident_id),
+    CONSTRAINT breach_evidence_user_fk FOREIGN KEY (org_id, recorded_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX breach_evidence_by_incident ON breach_evidence (org_id, incident_id, recorded_at);
+
+-- A prepared report. The content is frozen with its hash: what was approved is what was recorded as submitted.
+CREATE TABLE breach_reports (
+    org_id         UUID        NOT NULL,
+    report_id      UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    incident_id    UUID        NOT NULL,
+    regime         TEXT        NOT NULL CHECK (regime IN ('cert_in', 'dpdp_board_initial', 'dpdp_board_detailed', 'dpdp_principal_notice')),
+    content        JSONB       NOT NULL,
+    content_sha256 TEXT        NOT NULL CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+    due_at         TIMESTAMPTZ,
+    due_basis      TEXT        NOT NULL CHECK (btrim(due_basis) <> '' AND char_length(due_basis) <= 500),
+    in_force       BOOLEAN     NOT NULL,
+    prepared_by    UUID        NOT NULL,
+    prepared_at    TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT breach_reports_org_unique UNIQUE (org_id, report_id),
+    CONSTRAINT breach_reports_incident_fk FOREIGN KEY (org_id, incident_id) REFERENCES breach_incidents (org_id, incident_id),
+    CONSTRAINT breach_reports_user_fk FOREIGN KEY (org_id, prepared_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX breach_reports_by_incident ON breach_reports (org_id, incident_id, prepared_at);
+
+-- approved / submitted / acknowledged / rejected, each recorded by a person. `reference` is whatever the receiving body gave (a CERT-In
+-- ticket number, a Board acknowledgement number); it is a record of what a human typed, not something the system received.
+CREATE TABLE breach_report_events (
+    org_id       UUID        NOT NULL,
+    event_id     UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    report_id    UUID        NOT NULL,
+    event        TEXT        NOT NULL CHECK (event IN ('approved', 'rejected', 'submitted', 'acknowledged')),
+    actor_id     UUID        NOT NULL,
+    recorded_at  TIMESTAMPTZ NOT NULL,
+    happened_at  TIMESTAMPTZ NOT NULL,
+    reference    TEXT        CHECK (reference IS NULL OR (btrim(reference) <> '' AND char_length(reference) <= 200)),
+    note         TEXT        NOT NULL CHECK (btrim(note) <> '' AND char_length(note) <= 2000),
+
+    CONSTRAINT breach_report_events_report_fk FOREIGN KEY (org_id, report_id) REFERENCES breach_reports (org_id, report_id),
+    CONSTRAINT breach_report_events_actor_fk FOREIGN KEY (org_id, actor_id) REFERENCES users (org_id, user_id),
+    -- an acknowledgement is meaningless without the receiving body's reference
+    CONSTRAINT breach_report_events_ack_has_reference CHECK (event <> 'acknowledged' OR reference IS NOT NULL)
+);
+-- each step happens at most once per report (a rejected draft is superseded by preparing a new report)
+CREATE UNIQUE INDEX breach_report_events_once ON breach_report_events (org_id, report_id, event) WHERE event IN ('approved', 'rejected', 'submitted', 'acknowledged');
+CREATE INDEX breach_report_events_by_report ON breach_report_events (org_id, report_id, recorded_at);
+
+CREATE TABLE breach_affected_persons (
+    org_id       UUID        NOT NULL,
+    incident_id  UUID        NOT NULL,
+    patient_id   UUID        NOT NULL,
+    basis        TEXT        NOT NULL CHECK (basis IN ('confirmed', 'possible')),
+    recorded_by  UUID        NOT NULL,
+    recorded_at  TIMESTAMPTZ NOT NULL,
+
+    PRIMARY KEY (org_id, incident_id, patient_id),
+    CONSTRAINT breach_affected_persons_incident_fk FOREIGN KEY (org_id, incident_id) REFERENCES breach_incidents (org_id, incident_id),
+    CONSTRAINT breach_affected_persons_patient_fk FOREIGN KEY (patient_id, org_id) REFERENCES patients (patient_id, org_id),
+    CONSTRAINT breach_affected_persons_user_fk FOREIGN KEY (org_id, recorded_by) REFERENCES users (org_id, user_id)
+);
+
+-- A person records that the (approved) notice reached, or could not reach, one affected patient. Attempts accumulate; one 'delivered' per patient.
+CREATE TABLE breach_notice_deliveries (
+    org_id       UUID        NOT NULL,
+    delivery_id  UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    incident_id  UUID        NOT NULL,
+    patient_id   UUID        NOT NULL,
+    report_id    UUID        NOT NULL,
+    outcome      TEXT        NOT NULL CHECK (outcome IN ('delivered', 'could_not_deliver')),
+    channel      TEXT        NOT NULL CHECK (btrim(channel) <> '' AND char_length(channel) <= 100),
+    recorded_by  UUID        NOT NULL,
+    recorded_at  TIMESTAMPTZ NOT NULL,
+    note         TEXT        CHECK (note IS NULL OR char_length(note) <= 1000),
+
+    CONSTRAINT breach_notice_deliveries_affected_fk FOREIGN KEY (org_id, incident_id, patient_id) REFERENCES breach_affected_persons (org_id, incident_id, patient_id),
+    CONSTRAINT breach_notice_deliveries_report_fk FOREIGN KEY (org_id, report_id) REFERENCES breach_reports (org_id, report_id),
+    CONSTRAINT breach_notice_deliveries_user_fk FOREIGN KEY (org_id, recorded_by) REFERENCES users (org_id, user_id)
+);
+CREATE UNIQUE INDEX breach_notice_delivered_once ON breach_notice_deliveries (org_id, incident_id, patient_id) WHERE outcome = 'delivered';
+
+REVOKE ALL ON breach_incidents, breach_evidence, breach_reports, breach_report_events, breach_affected_persons, breach_notice_deliveries FROM PUBLIC;
+GRANT SELECT, INSERT ON breach_incidents, breach_evidence, breach_reports, breach_report_events, breach_affected_persons, breach_notice_deliveries TO clinical_web, clinical_worker;
+GRANT SELECT ON breach_incidents, breach_evidence, breach_reports, breach_report_events, breach_affected_persons, breach_notice_deliveries TO clinical_retention;
+
+ALTER TABLE breach_incidents          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE breach_evidence           ENABLE ROW LEVEL SECURITY;
+ALTER TABLE breach_reports            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE breach_report_events      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE breach_affected_persons   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE breach_notice_deliveries  ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON breach_incidents FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON breach_evidence FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON breach_reports FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON breach_report_events FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON breach_affected_persons FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON breach_notice_deliveries FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON breach_incidents FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON breach_evidence FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON breach_reports FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON breach_report_events FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON breach_affected_persons FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON breach_notice_deliveries FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON breach_incidents FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON breach_evidence FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON breach_reports FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON breach_report_events FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON breach_affected_persons FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON breach_notice_deliveries FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0032_shared_rate_limits.sql ──
+-- clinical/migrations/0032_shared_rate_limits.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- BE-008: LOGIN THROTTLING THAT HOLDS ACROSS WORKERS AND INSTANCES. Until now every attempt counter lived in one process, so N uvicorn
+-- workers (or N replicas) multiplied every limit by N and a restart cleared them. This adds ONE shared counter table and ONE function.
+--
+-- WHAT THIS ADDS
+--   1. `rate_limit_windows`: one row per (scope, hashed key, fixed window) holding the number of attempts that window admitted.
+--      The key is a SHA-256 of the throttled identity (source address, or account), computed by the application: no address is stored
+--      in clear. (A hash of an IPv4 address is still guessable by enumeration: this is pseudonymised, not anonymous. Rows live for at
+--      most two windows, then are deleted.) The table holds no organisation, no patient and no credential.
+--   2. `rate_limit_hit(scope, key_hash, window_seconds, max_attempts)`: an atomic admit (insert-if-absent, then one conditional UPDATE). It takes the window from the DATABASE clock
+--      (so workers with different clocks agree), admits the attempt only while the window's count is below the limit, and returns
+--      0 (admitted) or the seconds until the window ends (refused). A refused attempt is NOT counted, so hammering a refused key does
+--      not extend its lock-out. Exactly `max_attempts` of any number of concurrent callers are admitted: the row lock decides.
+--      It also deletes a bounded handful of expired rows, so the table needs no cleanup job.
+--
+-- WHO MAY CALL IT. EXECUTE only to `clinical_auth` (the tenant process's credential-checking role) and `clinical_platform` (the operator
+-- service). No role is given the table: the function is SECURITY DEFINER with a pinned search_path and can only count. It reads and
+-- writes nothing else.
+--
+-- WHAT IT IS NOT. A fixed window admits up to twice the limit across a window boundary; the per-account lockout is unchanged and
+-- sits behind it. It limits attempts; it is not a CAPTCHA or an anomaly detector.
+--
+-- ROLLBACK: clinical/migrations_rollback/0032_shared_rate_limits.rollback.sql (drops the function and the table; the application then
+-- falls back to its in-process counters).
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- MIGRATION-ASSERT: to_regclass('public.rate_limit_windows') IS NOT NULL AND to_regprocedure('public.rate_limit_hit(text, text, integer, integer)') IS NOT NULL
+-- MIGRATION-ASSERT: has_function_privilege('clinical_auth', 'public.rate_limit_hit(text, text, integer, integer)', 'EXECUTE') AND has_function_privilege('clinical_platform', 'public.rate_limit_hit(text, text, integer, integer)', 'EXECUTE')
+-- MIGRATION-ASSERT: NOT has_function_privilege('clinical_web', 'public.rate_limit_hit(text, text, integer, integer)', 'EXECUTE') AND NOT has_function_privilege('clinical_worker', 'public.rate_limit_hit(text, text, integer, integer)', 'EXECUTE')
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_auth', 'public.rate_limit_windows', 'SELECT') AND NOT has_any_column_privilege('clinical_auth', 'public.rate_limit_windows', 'INSERT') AND NOT has_any_column_privilege('clinical_platform', 'public.rate_limit_windows', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'public.rate_limit_windows', 'SELECT')
+
+CREATE TABLE rate_limit_windows (
+    scope        TEXT        NOT NULL CHECK (scope ~ '^[a-z_]{1,40}$'),
+    key_hash     TEXT        NOT NULL CHECK (key_hash ~ '^[0-9a-f]{64}$'),
+    window_start TIMESTAMPTZ NOT NULL,
+    attempts     INTEGER     NOT NULL CHECK (attempts >= 0),
+    PRIMARY KEY (scope, key_hash, window_start)
+);
+CREATE INDEX rate_limit_windows_by_start ON public.rate_limit_windows (scope, window_start);
+
+CREATE FUNCTION public.rate_limit_hit(p_scope TEXT, p_key_hash TEXT, p_window_seconds INTEGER, p_max_attempts INTEGER)
+RETURNS INTEGER
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_now     TIMESTAMPTZ := clock_timestamp();
+    v_start   TIMESTAMPTZ;
+    v_admitted INTEGER;
+BEGIN
+    IF p_window_seconds IS NULL OR p_window_seconds < 1 OR p_window_seconds > 86400 THEN
+        RAISE EXCEPTION 'rate_limit_hit: window_seconds out of range' USING ERRCODE = '22023';
+    END IF;
+    IF p_max_attempts IS NULL OR p_max_attempts < 1 OR p_max_attempts > 1000000 THEN
+        RAISE EXCEPTION 'rate_limit_hit: max_attempts out of range' USING ERRCODE = '22023';
+    END IF;
+    v_start := to_timestamp(floor(date_part('epoch', v_now) / p_window_seconds) * p_window_seconds);
+
+    -- Atomic admit. The row for this (scope, key, window) is made to exist, then ONE UPDATE adds the attempt only while the count is below the limit: the
+    -- UPDATE locks the row and re-reads its latest committed value, so concurrent callers cannot all take the last slot, and no row comes back once the window
+    -- is full. (A row created at 0 and never admitted is possible only for a limit of 0, which the range check above refuses.)
+    INSERT INTO public.rate_limit_windows (scope, key_hash, window_start, attempts)
+    VALUES (p_scope, p_key_hash, v_start, 0)
+    ON CONFLICT (scope, key_hash, window_start) DO NOTHING;
+
+    UPDATE public.rate_limit_windows AS w
+       SET attempts = w.attempts + 1
+     WHERE w.scope = p_scope AND w.key_hash = p_key_hash AND w.window_start = v_start AND w.attempts < p_max_attempts
+    RETURNING w.attempts INTO v_admitted;
+
+    IF v_admitted IS NOT NULL THEN
+        -- Housekeeping, bounded: about one admitted attempt in fifty removes up to 200 rows older than two windows of this scope.
+        IF random() < 0.02 THEN
+            DELETE FROM public.rate_limit_windows
+             WHERE ctid IN (SELECT ctid FROM public.rate_limit_windows
+                             WHERE scope = p_scope AND window_start < v_start - make_interval(secs => 2 * p_window_seconds)
+                             LIMIT 200);
+        END IF;
+        RETURN 0;
+    END IF;
+    RETURN greatest(1, ceil(extract(epoch FROM (v_start + make_interval(secs => p_window_seconds) - v_now)))::INTEGER);
+END;
+$$;
+
+REVOKE ALL ON public.rate_limit_windows FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.rate_limit_hit(TEXT, TEXT, INTEGER, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.rate_limit_hit(TEXT, TEXT, INTEGER, INTEGER) TO clinical_auth, clinical_platform;
+
+-- ── from 0033_breach_incident_fields.sql ──
+-- clinical/migrations/0033_breach_incident_fields.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- BE-011: STRUCTURED INCIDENT FIELDS. Until now an incident carried one free-text `incident_type` and nothing that says WHAT was affected,
+-- WHEN it was detected, or WHO reported it. This adds four OPTIONAL columns, all NULL for existing incidents:
+--   incident_category   a short label from a list the application holds (clinical/data_access.py BREACH_INCIDENT_CATEGORIES_UNCONFIRMED).
+--                       The list is a PLACEHOLDER pending counsel's confirmation of the CERT-In categories; the database therefore does
+--                       NOT constrain the value to the list (changing the list must not need a migration), only its length.
+--   affected_systems    the systems involved (names, never addresses or credentials), at most 50.
+--   detected_at         when the organisation's tooling or staff first noticed the event (distinct from `aware_at`, which starts the clocks).
+--   reporter_user_id    the person who reported it internally, when that is someone other than the person who declared it.
+-- The table stays INSERT-only for every application role: these are supplied when the incident is declared and cannot be rewritten.
+-- Nothing here decides that an incident is reportable, and no category list here is a statement of what CERT-In requires.
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_attribute WHERE attrelid = to_regclass('breach_incidents') AND attname IN ('incident_category', 'affected_systems', 'detected_at', 'reporter_user_id') AND NOT attisdropped) = 4
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'breach_incidents' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth', 'clinical_platform') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
+
+ALTER TABLE breach_incidents
+    ADD COLUMN incident_category TEXT CHECK (incident_category IS NULL OR (btrim(incident_category) <> '' AND char_length(incident_category) <= 100)),
+    ADD COLUMN affected_systems  TEXT[] CHECK (affected_systems IS NULL OR cardinality(affected_systems) <= 50),
+    ADD COLUMN detected_at       TIMESTAMPTZ,
+    ADD COLUMN reporter_user_id  UUID;
+
+ALTER TABLE breach_incidents
+    ADD CONSTRAINT breach_incidents_reporter_fk FOREIGN KEY (org_id, reporter_user_id) REFERENCES users (org_id, user_id);
+
+-- ── from 0034_audit_log_client_context.sql ──
+-- clinical/migrations/0034_audit_log_client_context.sql
+--
+-- QA-OBS-004: record the client (address + software) on audit rows. `audit_log.ip_address` already exists and is part of the tamper-evidence
+-- digest; this migration adds the `user_agent` column next to it and makes it part of the digest TOO, so neither can be rewritten unnoticed.
+--
+--   * `user_agent TEXT`, nullable, at most 256 characters (CHECK). The application stores only sanitised, bounded text (clinical/request_context.py).
+--   * `audit_log_row_canonical()` keeps producing BYTE-IDENTICAL `geper-audit-row/1` text for every row whose `user_agent` IS NULL -- which is
+--     every row written before this migration -- so no already-sealed batch, signed anchor or verifier result changes. A row WITH a user_agent
+--     hashes as `geper-audit-row/2` (the same fields, then the user_agent). The independent verifier (clinical/audit_anchor.py) does the same.
+--   * the audit verifier role may read the new column (it hashes every field it is asked to verify); no other role gains anything, and the
+--     append-only triggers already refuse UPDATE/DELETE/TRUNCATE for everyone, so the column cannot be edited after the fact.
+--
+-- ROLLBACK: clinical/migrations_rollback/0034_audit_log_client_context.rollback.sql (REFUSES while any row carries a user_agent: dropping the
+-- column would change the digest of a sealed row and destroy evidence).
+--
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = 'public.audit_log'::regclass AND a.attname = 'user_agent' AND a.atttypid = 'text'::regtype AND NOT a.attnotnull AND NOT a.attisdropped)
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.audit_log'::regclass AND conname = 'audit_log_user_agent_bounded')
+-- MIGRATION-ASSERT: has_column_privilege('clinical_audit_verifier', 'public.audit_log', 'user_agent', 'SELECT')
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_audit_verifier', 'public.audit_log', 'user_agent', 'UPDATE') AND NOT has_column_privilege('clinical_audit_verifier', 'public.audit_log', 'user_agent', 'INSERT')
+
+ALTER TABLE public.audit_log ADD COLUMN user_agent TEXT;
+ALTER TABLE public.audit_log ADD CONSTRAINT audit_log_user_agent_bounded CHECK (user_agent IS NULL OR char_length(user_agent) <= 256);
+
+CREATE OR REPLACE FUNCTION public.audit_log_row_canonical(a public.audit_log) RETURNS TEXT
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT CASE WHEN a.user_agent IS NULL THEN 'geper-audit-row/1' ELSE 'geper-audit-row/2' END
+        || E'\n' || public.audit_anchor_field(a.log_id::text)
+        || E'\n' || public.audit_anchor_field(a.org_id::text)
+        || E'\n' || public.audit_anchor_field(a.user_id::text)
+        || E'\n' || public.audit_anchor_field(pg_catalog.to_char(a."timestamp" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+        || E'\n' || public.audit_anchor_field(a.actor_role)
+        || E'\n' || public.audit_anchor_field(a.action)
+        || E'\n' || public.audit_anchor_field(a.resource_type)
+        || E'\n' || public.audit_anchor_field(a.resource_id)
+        || E'\n' || public.audit_anchor_field(a.outcome)
+        || E'\n' || public.audit_anchor_field(a.details::text)
+        || E'\n' || public.audit_anchor_field(a.ip_address::text)
+        || CASE WHEN a.user_agent IS NULL THEN '' ELSE E'\n' || public.audit_anchor_field(a.user_agent) END
+$$;
+
+GRANT SELECT (user_agent) ON public.audit_log TO clinical_audit_verifier;
+
+-- ── from 0035_sample_qc_failure_is_final.sql ──
+-- clinical/migrations/0035_sample_qc_failure_is_final.sql
+--
+-- QA-BUG-010: a FAILED QC verdict used to be reversible with one ordinary call (`record_qc` simply overwrote the row), so a specimen that failed could
+-- be sequenced after a quiet re-click, with the failure left in no record. After this migration:
+--
+--   * a sample whose `qc_status` is 'failed' is FINAL for the ordinary path. The `samples_failed_qc_is_final` trigger refuses (for every role, the
+--     table owner included) any change of its `qc_status`, `qc_reason`, `qc_recorded_by` or `qc_recorded_at` -- the original verdict and its author are
+--     never overwritten -- EXCEPT while applying a correction that a SECOND, DIFFERENT person approved (below);
+--   * the only way back is a CORRECTION: `sample_qc_correction_requests` (who asks, why, and a frozen copy of the failed verdict being corrected) and
+--     `sample_qc_correction_decisions` (a different person approves or rejects, with a reason). Both tables are append-only (no UPDATE / DELETE grant),
+--     tenant-bound like every other table, and exactly one decision may exist per request;
+--   * the two-person rule is enforced here too, not only in the application: the decision trigger refuses a decider who is the requester or the person
+--     who recorded the failure. Which ROLE may decide ('Approver') is the application's gate (`DataAccess.decide_qc_correction`).
+--
+-- The original failed verdict stays in the request's `original_*` columns for ever; the audit log carries the three events separately
+-- (`qc_correction_requested`, `qc_correction_decided`, and the `qc_recorded` row of the first verdict).
+--
+-- ROLLBACK: clinical/migrations_rollback/0035_sample_qc_failure_is_final.rollback.sql (DESTRUCTIVE for the two correction tables: export them first).
+--
+-- MIGRATION-ASSERT: to_regclass('sample_qc_correction_requests') IS NOT NULL AND to_regclass('sample_qc_correction_decisions') IS NOT NULL
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.samples'::regclass AND tgname = 'trg_samples_failed_qc_is_final' AND NOT tgisinternal)
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.sample_qc_correction_decisions'::regclass AND tgname = 'trg_qc_decision_two_person' AND NOT tgisinternal)
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name IN ('sample_qc_correction_requests', 'sample_qc_correction_decisions') AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('sample_qc_correction_requests', 'sample_qc_correction_decisions') AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 2
+
+CREATE TABLE sample_qc_correction_requests (
+    org_id                UUID        NOT NULL,
+    request_id            UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    sample_id             UUID        NOT NULL,
+    -- the failed verdict being corrected, frozen when the request is made
+    original_qc_status    TEXT        NOT NULL CHECK (original_qc_status = 'failed'),
+    original_qc_reason    TEXT,
+    original_recorded_by  UUID,
+    original_recorded_at  TIMESTAMPTZ,
+    proposed_qc_status    TEXT        NOT NULL CHECK (proposed_qc_status = 'passed'),
+    reason                TEXT        NOT NULL CHECK (btrim(reason) <> '' AND char_length(reason) <= 2000),
+    requested_by          UUID        NOT NULL,
+    requested_at          TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT sample_qc_correction_requests_org_unique UNIQUE (org_id, request_id),
+    CONSTRAINT sample_qc_correction_requests_sample_fk FOREIGN KEY (org_id, sample_id) REFERENCES samples (org_id, sample_id),
+    CONSTRAINT sample_qc_correction_requests_user_fk FOREIGN KEY (org_id, requested_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX sample_qc_correction_requests_by_sample ON sample_qc_correction_requests (org_id, sample_id, requested_at);
+
+CREATE TABLE sample_qc_correction_decisions (
+    org_id       UUID        NOT NULL,
+    decision_id  UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    request_id   UUID        NOT NULL,
+    decision     TEXT        NOT NULL CHECK (decision IN ('approved', 'rejected')),
+    reason       TEXT        NOT NULL CHECK (btrim(reason) <> '' AND char_length(reason) <= 2000),
+    decided_by   UUID        NOT NULL,
+    decided_at   TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT sample_qc_correction_decisions_org_unique UNIQUE (org_id, decision_id),
+    CONSTRAINT sample_qc_correction_decisions_one_per_request UNIQUE (request_id),
+    CONSTRAINT sample_qc_correction_decisions_request_fk FOREIGN KEY (org_id, request_id) REFERENCES sample_qc_correction_requests (org_id, request_id),
+    CONSTRAINT sample_qc_correction_decisions_user_fk FOREIGN KEY (org_id, decided_by) REFERENCES users (org_id, user_id)
+);
+
+-- the second person is a different person: not the requester and not the person who recorded the failure
+CREATE FUNCTION public.qc_decision_two_person() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    r public.sample_qc_correction_requests%ROWTYPE;
+BEGIN
+    SELECT * INTO r FROM public.sample_qc_correction_requests WHERE org_id = NEW.org_id AND request_id = NEW.request_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'qc correction decision: no such request' USING ERRCODE = '23503';
+    END IF;
+    IF NEW.decided_by = r.requested_by OR (r.original_recorded_by IS NOT NULL AND NEW.decided_by = r.original_recorded_by) THEN
+        RAISE EXCEPTION 'qc correction decision: the decider must be a different person from the requester and from the person who recorded the failed result' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER trg_qc_decision_two_person BEFORE INSERT ON sample_qc_correction_decisions FOR EACH ROW EXECUTE FUNCTION public.qc_decision_two_person();
+
+-- a failed verdict is final; the one exception is applying a correction that a second person approved (the application names the request in a
+-- transaction-local setting, and the trigger checks it against the approved decision, so naming a request does nothing by itself)
+CREATE FUNCTION public.samples_failed_qc_is_final() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    v_request TEXT := pg_catalog.current_setting('geper.qc_correction_request', true);
+BEGIN
+    IF OLD.qc_status = 'failed'
+       AND (NEW.qc_status IS DISTINCT FROM OLD.qc_status OR NEW.qc_reason IS DISTINCT FROM OLD.qc_reason
+            OR NEW.qc_recorded_by IS DISTINCT FROM OLD.qc_recorded_by OR NEW.qc_recorded_at IS DISTINCT FROM OLD.qc_recorded_at) THEN
+        IF v_request IS NULL OR v_request = '' OR NOT EXISTS (
+               SELECT 1
+                 FROM public.sample_qc_correction_requests q
+                 JOIN public.sample_qc_correction_decisions d ON d.org_id = q.org_id AND d.request_id = q.request_id
+                WHERE q.request_id::text = v_request AND q.org_id = OLD.org_id AND q.sample_id = OLD.sample_id
+                  AND d.decision = 'approved' AND NEW.qc_status = q.proposed_qc_status
+           ) THEN
+            RAISE EXCEPTION 'a failed QC result is final: it can only be corrected through an approved correction request (sample %)', OLD.sample_id USING ERRCODE = '23514';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER trg_samples_failed_qc_is_final BEFORE UPDATE ON samples FOR EACH ROW EXECUTE FUNCTION public.samples_failed_qc_is_final();
+
+REVOKE ALL ON sample_qc_correction_requests, sample_qc_correction_decisions FROM PUBLIC;
+GRANT SELECT, INSERT ON sample_qc_correction_requests, sample_qc_correction_decisions TO clinical_web, clinical_worker;
+GRANT SELECT ON sample_qc_correction_requests, sample_qc_correction_decisions TO clinical_retention;
+
+ALTER TABLE sample_qc_correction_requests  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sample_qc_correction_decisions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON sample_qc_correction_requests FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound ON sample_qc_correction_decisions FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON sample_qc_correction_requests FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY auth_all ON sample_qc_correction_decisions FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON sample_qc_correction_requests FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY tenant_bound_retention ON sample_qc_correction_decisions FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0036_patient_duplicate_decisions.sql ──
+-- clinical/migrations/0036_patient_duplicate_decisions.sql
+--
+-- QA-BUG-002: registering the same person twice (same name, date of birth and sex) silently made two patient rows, and a result or consent could
+-- then sit on the wrong one. After this migration the application DETECTS a possible duplicate inside the caller's own organisation and requires
+-- an explicit, reasoned, AUDITED decision by the registering clinician before it goes on:
+--
+--   * `registered_anyway`  the clinician states the person is genuinely different (twins, a re-registration after a data-entry error, ...);
+--   * `used_existing`      the clinician states this IS the person already registered, and no new row is made.
+--
+-- Nothing is merged automatically and nothing is hard-blocked: a legitimate duplicate-looking registration is always possible with a reason.
+-- `patient_duplicate_decisions` is the append-only record of each decision (who, when, why, which patients matched); the audit log carries the
+-- same event. The matching key is the NORMALISED name (NFKC, case-folded, punctuation removed, whitespace collapsed -- computed by the application)
+-- plus date of birth plus sex; no MRN or other identifier is introduced. The supporting index is on (org_id, dob, sex), which is how candidates are
+-- found; the name comparison happens on that short list.
+--
+-- ROLLBACK: clinical/migrations_rollback/0036_patient_duplicate_decisions.rollback.sql (refuses while any decision exists).
+--
+-- MIGRATION-ASSERT: to_regclass('patient_duplicate_decisions') IS NOT NULL
+-- MIGRATION-ASSERT: to_regclass('patients_org_dob_sex') IS NOT NULL
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'patient_duplicate_decisions' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'patient_duplicate_decisions' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 1
+
+CREATE INDEX patients_org_dob_sex ON patients (org_id, dob, sex);
+
+CREATE TABLE patient_duplicate_decisions (
+    org_id               UUID        NOT NULL,
+    decision_id          UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    decision             TEXT        NOT NULL CHECK (decision IN ('registered_anyway', 'used_existing')),
+    -- the patient the registration ended up on: the NEW row for 'registered_anyway', the existing one for 'used_existing'
+    patient_id           UUID        NOT NULL,
+    -- the patients the match found (never empty: a decision exists only because a candidate did)
+    matched_patient_ids  UUID[]      NOT NULL CHECK (cardinality(matched_patient_ids) >= 1),
+    reason               TEXT        NOT NULL CHECK (btrim(reason) <> '' AND char_length(reason) <= 2000),
+    decided_by           UUID        NOT NULL,
+    decided_at           TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT patient_duplicate_decisions_org_unique UNIQUE (org_id, decision_id),
+    CONSTRAINT patient_duplicate_decisions_patient_fk FOREIGN KEY (org_id, patient_id) REFERENCES patients (org_id, patient_id),
+    CONSTRAINT patient_duplicate_decisions_user_fk FOREIGN KEY (org_id, decided_by) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX patient_duplicate_decisions_patient ON patient_duplicate_decisions (org_id, patient_id);
+
+REVOKE ALL ON patient_duplicate_decisions FROM PUBLIC;
+GRANT SELECT, INSERT ON patient_duplicate_decisions TO clinical_web, clinical_worker;
+GRANT SELECT ON patient_duplicate_decisions TO clinical_retention;
+
+ALTER TABLE patient_duplicate_decisions ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON patient_duplicate_decisions FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON patient_duplicate_decisions FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON patient_duplicate_decisions FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0037_organisation_timezone.sql ──
+-- clinical/migrations/0037_organisation_timezone.sql
+--
+-- India DOB timezone (docs/review/OPEN_PRODUCT_ISSUE_DOB_TIMEZONE_INDIA.md): `create_patient` refused a date of birth later than TODAY ON THE UTC CLOCK, so
+-- a baby born in India (UTC+5:30) between 00:00 and 05:30 IST could not be registered with its correct local date. This migration adds the setting the
+-- fix needs and nothing else:
+--
+--   * `organisations.timezone` -- an IANA zone name (for example 'Asia/Kolkata'), NULL when not configured. The shape is checked by a CHECK and the
+--     NAME is checked against the server's zone list by the only function that writes it;
+--   * `platform_set_organisation_timezone(org, timezone)` -- OPERATOR-ONLY (the platform owns the setting, like the deployment metadata; a hospital
+--     administrator cannot move its own clinical-date boundary). NULL clears it. Audited as `organisation_timezone_set` (old and new value).
+--
+-- The migration does NOT change any behaviour by itself: the application keeps the UTC rule unless CLINICAL_DOB_USE_ORG_TIMEZONE is switched on, and
+-- when it is, an organisation with no timezone but country 'IN' is treated as 'Asia/Kolkata' and every other organisation without one stays on UTC.
+--
+-- ROLLBACK: clinical/migrations_rollback/0037_organisation_timezone.rollback.sql (refuses while any organisation has a timezone set).
+--
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'organisations' AND column_name = 'timezone')
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'organisations_timezone_shape')
+-- MIGRATION-ASSERT: has_column_privilege('clinical_web', 'organisations', 'timezone', 'SELECT') AND NOT has_column_privilege('clinical_web', 'organisations', 'timezone', 'UPDATE') AND NOT has_column_privilege('clinical_worker', 'organisations', 'timezone', 'UPDATE')
+-- MIGRATION-ASSERT: has_function_privilege('clinical_platform', 'public.platform_set_organisation_timezone(uuid, text)', 'EXECUTE') AND NOT has_function_privilege('clinical_web', 'public.platform_set_organisation_timezone(uuid, text)', 'EXECUTE')
+
+ALTER TABLE organisations ADD COLUMN timezone TEXT;
+ALTER TABLE organisations ADD CONSTRAINT organisations_timezone_shape
+    CHECK (timezone IS NULL OR (char_length(timezone) BETWEEN 1 AND 64 AND timezone ~ '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z][A-Za-z0-9_+-]*)*$'));
+
+GRANT SELECT (timezone) ON organisations TO clinical_web, clinical_worker, clinical_platform;
+
+CREATE FUNCTION public.platform_set_organisation_timezone(p_org UUID, p_timezone TEXT) RETURNS BOOLEAN
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD; v_old TEXT; v_tz TEXT := NULLIF(pg_catalog.btrim(p_timezone), '');
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    IF v_tz IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_timezone_names n WHERE n.name = v_tz) THEN
+        RAISE EXCEPTION 'field_patch_invalid: timezone is not a known IANA zone name' USING ERRCODE = '22023';
+    END IF;
+    SELECT o.timezone INTO v_old FROM public.organisations o WHERE o.org_id = p_org FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no such organisation' USING ERRCODE = 'P0002';
+    END IF;
+    IF v_old IS NOT DISTINCT FROM v_tz THEN
+        RETURN FALSE;
+    END IF;
+    UPDATE public.organisations o SET timezone = v_tz, updated_by_kind = 'operator', updated_by = a.operator_id WHERE o.org_id = p_org;
+    PERFORM public._platform_audit(p_org, a.operator_id, 'PlatformOperator', 'organisation_timezone_set', 'organisation', p_org::text, 'success',
+                                   pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'old', v_old, 'new', v_tz), NULL);
+    RETURN TRUE;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.platform_set_organisation_timezone(UUID, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.platform_set_organisation_timezone(UUID, TEXT) TO clinical_platform;
+
+-- ── from 0038_idempotent_writes.sql ──
+-- clinical/migrations/0038_idempotent_writes.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- BE-019: AN `Idempotency-Key` FOR WRITES THAT A CLIENT MAY RETRY. A client that times out and retries a POST can create the thing twice.
+-- With the header, a repeat of the SAME request returns the FIRST result and does nothing more; the same key with a DIFFERENT request is
+-- refused. This adds the one table that remembers it. Keys are scoped to one organisation AND one user AND one route.
+--
+-- WHAT IS STORED: a SHA-256 of the key (never the key), a SHA-256 of the request, the route, the state, and, once finished, the status code
+-- and the JSON response of a SUCCESSFUL call. Only routes whose responses carry no clinical content use it (see docs/india_readiness/38).
+-- Rows are deleted once they are older than a time to live (an application setting, 24 hours unless changed).
+-- TENANT ISOLATION: row-level security as on every other organisation table; the web and worker roles see only the organisation they are bound to.
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- MIGRATION-ASSERT: to_regclass('idempotency_keys') IS NOT NULL
+-- MIGRATION-ASSERT: (SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('idempotency_keys'))
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'idempotency_keys') = 3
+
+CREATE TABLE idempotency_keys (
+    org_id         UUID        NOT NULL,
+    user_id        UUID        NOT NULL,
+    route          TEXT        NOT NULL CHECK (btrim(route) <> '' AND char_length(route) <= 300),
+    key_hash       TEXT        NOT NULL CHECK (key_hash ~ '^[0-9a-f]{64}$'),
+    request_sha256 TEXT        NOT NULL CHECK (request_sha256 ~ '^[0-9a-f]{64}$'),
+    state          TEXT        NOT NULL CHECK (state IN ('in_progress', 'done')),
+    status_code    INTEGER     CHECK (status_code IS NULL OR status_code BETWEEN 200 AND 299),
+    response       JSONB,
+    created_at     TIMESTAMPTZ NOT NULL,
+    completed_at   TIMESTAMPTZ,
+
+    PRIMARY KEY (org_id, user_id, route, key_hash),
+    CONSTRAINT idempotency_keys_done_has_response CHECK ((state = 'done') = (status_code IS NOT NULL AND response IS NOT NULL AND completed_at IS NOT NULL)),
+    CONSTRAINT idempotency_keys_user_fk FOREIGN KEY (org_id, user_id) REFERENCES users (org_id, user_id)
+);
+CREATE INDEX idempotency_keys_by_created ON idempotency_keys (org_id, created_at);
+
+REVOKE ALL ON idempotency_keys FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON idempotency_keys TO clinical_web, clinical_worker;
+
+ALTER TABLE idempotency_keys ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON idempotency_keys FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON idempotency_keys FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON idempotency_keys FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0039_order_cancellation_requests.sql ──
+-- clinical/migrations/0039_order_cancellation_requests.sql
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- A PATIENT CAN ASK FOR A TEST ORDER TO BE CANCELLED, AND STAFF DECIDE. The request is one more kind of Data Principal request (migration
+-- 0027): the same record, the same acknowledged / resolved / rejected history, the same published response period. It adds one kind,
+-- `order_cancellation`, and one nullable column, `order_id`, that names the order the patient is asking about. Submitting a request cancels
+-- nothing: a member of staff reviews it and, if they agree, cancels the order through the existing staff route and then resolves the request.
+-- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('data_principal_requests') AND attname = 'order_id' AND NOT attisdropped)
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'data_principal_requests_order_matches_kind')
+
+ALTER TABLE data_principal_requests ADD COLUMN order_id UUID;
+
+ALTER TABLE data_principal_requests DROP CONSTRAINT data_principal_requests_kind_check;
+ALTER TABLE data_principal_requests ADD CONSTRAINT data_principal_requests_kind_check
+    CHECK (kind IN ('grievance', 'access', 'correction', 'erasure', 'consent_withdrawal', 'nomination', 'other', 'order_cancellation'));
+
+-- an order cancellation names its order; no other kind does
+ALTER TABLE data_principal_requests ADD CONSTRAINT data_principal_requests_order_matches_kind
+    CHECK ((kind = 'order_cancellation') = (order_id IS NOT NULL));
+ALTER TABLE data_principal_requests ADD CONSTRAINT data_principal_requests_order_fk
+    FOREIGN KEY (org_id, order_id) REFERENCES orders (org_id, order_id);
+CREATE INDEX data_principal_requests_by_order ON data_principal_requests (org_id, order_id) WHERE order_id IS NOT NULL;
+
+ALTER TABLE data_principal_request_period_versions DROP CONSTRAINT data_principal_request_period_versions_kind_check;
+ALTER TABLE data_principal_request_period_versions ADD CONSTRAINT data_principal_request_period_versions_kind_check
+    CHECK (kind IN ('grievance', 'access', 'correction', 'erasure', 'consent_withdrawal', 'nomination', 'other', 'order_cancellation'));
+-- ── from 0040_patient_report_summaries.sql ──
+-- clinical/migrations/0040_patient_report_summaries.sql
+--
+-- A PLAIN-LANGUAGE SUMMARY OF A REPORT FOR THE PATIENT (option B1 of docs/india_readiness/50_PATIENT_REPORT_AND_SUMMARY_OPTIONS.md). This migration adds the one table
+-- that holds it and changes no behaviour by itself:
+--
+--   * `patient_report_summaries` -- one SEALED row per report. An Approver seals it (the application builds the text from FIXED sentences and the report's own
+--     stored result documents; no free text, no gene name, no classification, no model-written text). `report_content_hash` is the report's `content_hash`
+--     AT SEALING, so a summary can only ever be served while it still describes the document that was approved; `body_sha256` is the hash of the sealed body.
+--     The row is append-only (no UPDATE or DELETE grant) and there is at most one per report.
+--
+-- The portal serves a summary only when the deployment switch CLINICAL_PATIENT_SUMMARY_ENABLED is on (default OFF), the report is released to the portal and
+-- not withdrawn, and the hashes still match. Switching it on is a clinical and legal decision (Q1-Q4, Q8 of the options paper), not an engineering one.
+--
+-- ROLLBACK: clinical/migrations_rollback/0040_patient_report_summaries.rollback.sql (refuses while any summary exists).
+--
+-- MIGRATION-ASSERT: to_regclass('patient_report_summaries') IS NOT NULL
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'patient_report_summaries' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'patient_report_summaries' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 1
+
+CREATE TABLE patient_report_summaries (
+    org_id               UUID        NOT NULL,
+    summary_id           UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    report_id            UUID        NOT NULL,
+    template_version     TEXT        NOT NULL CHECK (btrim(template_version) <> '' AND char_length(template_version) <= 64),
+    -- reports.content_hash at the moment of sealing (a hex SHA-256); the summary is served only while the report still carries this hash
+    report_content_hash  VARCHAR(64) NOT NULL CHECK (report_content_hash ~ '^[0-9a-f]{64}$'),
+    body                 JSONB       NOT NULL CHECK (jsonb_typeof(body) = 'object'),
+    body_sha256          VARCHAR(64) NOT NULL CHECK (body_sha256 ~ '^[0-9a-f]{64}$'),
+    sealed_by            UUID        NOT NULL,
+    sealed_at            TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT patient_report_summaries_org_unique UNIQUE (org_id, summary_id),
+    CONSTRAINT patient_report_summaries_one_per_report UNIQUE (org_id, report_id),
+    CONSTRAINT patient_report_summaries_report_fk FOREIGN KEY (org_id, report_id) REFERENCES reports (org_id, id),
+    CONSTRAINT patient_report_summaries_user_fk FOREIGN KEY (org_id, sealed_by) REFERENCES users (org_id, user_id)
+);
+
+REVOKE ALL ON patient_report_summaries FROM PUBLIC;
+GRANT SELECT, INSERT ON patient_report_summaries TO clinical_web, clinical_worker;
+GRANT SELECT ON patient_report_summaries TO clinical_retention;
+
+ALTER TABLE patient_report_summaries ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON patient_report_summaries FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON patient_report_summaries FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON patient_report_summaries FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+-- ── from 0041_order_cancellation_reason.sql ──
+-- clinical/migrations/0041_order_cancellation_reason.sql
+-- Why an order was cancelled, in the words the hospital chose to record. ADDITIVE: no row changes (every existing cancellation has
+-- no reason, and the patient portal says so instead of guessing). The reason is shown to the patient it concerns, so it is
+-- written for them, and it can be set only by the cancellation itself and never changed afterwards.
+-- ROLLBACK: clinical/migrations_rollback/0041_order_cancellation_reason.rollback.sql
+--
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('orders') AND attname = 'cancellation_reason' AND NOT attisdropped)
+-- MIGRATION-ASSERT: has_column_privilege('clinical_web', 'orders', 'cancellation_reason', 'UPDATE')
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_web', 'orders', 'order_id', 'UPDATE')
+
+ALTER TABLE orders ADD COLUMN cancellation_reason TEXT
+    CONSTRAINT orders_cancellation_reason_length CHECK (cancellation_reason IS NULL OR char_length(btrim(cancellation_reason)) BETWEEN 1 AND 300);
+ALTER TABLE orders ADD CONSTRAINT orders_reason_only_when_cancelled CHECK (cancellation_reason IS NULL OR state = 'cancelled');
+GRANT UPDATE (cancellation_reason) ON orders TO clinical_web, clinical_worker;
+
+-- The reason is part of the record of the cancellation: once an order is cancelled it is not rewritten.
+CREATE OR REPLACE FUNCTION enforce_order_transitions() RETURNS TRIGGER AS $$
+DECLARE
+    old_rank INTEGER;
+    new_rank INTEGER;
+BEGIN
+    IF NEW.order_id IS DISTINCT FROM OLD.order_id
+       OR NEW.org_id IS DISTINCT FROM OLD.org_id
+       OR NEW.patient_id IS DISTINCT FROM OLD.patient_id
+       OR NEW.test_id IS DISTINCT FROM OLD.test_id
+       OR NEW.required_scope IS DISTINCT FROM OLD.required_scope
+       OR NEW.consent_id IS DISTINCT FROM OLD.consent_id
+       OR NEW.ordered_by IS DISTINCT FROM OLD.ordered_by
+       OR NEW.created_at IS DISTINCT FROM OLD.created_at
+    THEN
+        RAISE EXCEPTION 'orders: identity and provenance columns are immutable (order %)', OLD.order_id;
+    END IF;
+    IF OLD.state = 'cancelled' AND NEW.cancellation_reason IS DISTINCT FROM OLD.cancellation_reason THEN
+        RAISE EXCEPTION 'orders: the reason a cancelled order was cancelled cannot change (order %)', OLD.order_id;
+    END IF;
+    IF NEW.state IS DISTINCT FROM OLD.state THEN
+        IF OLD.state IN ('reported', 'closed', 'cancelled') THEN
+            RAISE EXCEPTION 'orders: a % order cannot change state (order %)', OLD.state, OLD.order_id;
+        END IF;
+        IF NEW.state <> 'cancelled' THEN
+            old_rank := CASE OLD.state WHEN 'draft' THEN 0 WHEN 'placed' THEN 1 WHEN 'sample_awaited' THEN 2 WHEN 'in_progress' THEN 3 ELSE 4 END;
+            new_rank := CASE NEW.state WHEN 'draft' THEN 0 WHEN 'placed' THEN 1 WHEN 'sample_awaited' THEN 2 WHEN 'in_progress' THEN 3 ELSE 4 END;
+            IF new_rank < old_rank THEN
+                RAISE EXCEPTION 'orders: state cannot move backwards, % -> % (order %)', OLD.state, NEW.state, OLD.order_id;
+            END IF;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+-- ── from 0042_patient_login_phone.sql ──
+-- clinical/migrations/0042_patient_login_phone.sql
+-- A patient's own mobile number for the text-message sign-in code. ADDITIVE and optional: nobody has one until they add it
+-- and confirm it with a code sent to it, and the portal works exactly as before without. Only the authenticator reads or
+-- writes these columns (column grants below); the request and worker roles never see them.
+-- ROLLBACK: clinical/migrations_rollback/0042_patient_login_phone.rollback.sql
+--
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('patient_logins') AND attname = 'phone' AND NOT attisdropped)
+-- MIGRATION-ASSERT: has_column_privilege('clinical_auth', 'patient_logins', 'phone', 'UPDATE')
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_web', 'patient_logins', 'phone', 'SELECT')
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_web', 'patient_logins', 'phone', 'UPDATE')
+
+ALTER TABLE patient_logins ADD COLUMN phone TEXT
+    CONSTRAINT patient_logins_phone_e164 CHECK (phone IS NULL OR phone ~ '^\+[1-9][0-9]{7,14}$');
+ALTER TABLE patient_logins ADD COLUMN phone_verified_at TIMESTAMPTZ;
+ALTER TABLE patient_logins ADD CONSTRAINT patient_logins_phone_verified_together CHECK ((phone IS NULL) = (phone_verified_at IS NULL));
+GRANT SELECT (phone, phone_verified_at), UPDATE (phone, phone_verified_at) ON patient_logins TO clinical_auth;
+-- ── from 0043_report_list_index.sql ──
+-- clinical/migrations/0043_report_list_index.sql
+-- Supports the staff report list (GET /review/reports): an organisation's reports, newest first, paged. ADDITIVE: one ordinary
+-- B-tree index, no data change and no grant change. Without it the list sorts every report of the organisation on each page.
+-- An operator with a large reports table can build the same index first with CREATE INDEX CONCURRENTLY under this name; the
+-- migration then fails on the duplicate name, so drop that prebuilt copy or record the migration by hand after checking it.
+-- ROLLBACK: clinical/migrations_rollback/0043_report_list_index.rollback.sql
+--
+-- MIGRATION-ASSERT: to_regclass('reports_org_created') IS NOT NULL
+
+CREATE INDEX reports_org_created ON reports (org_id, created_at DESC, id DESC);
+
+-- ── from 0044_hospital_directory.sql ──
+-- clinical/migrations/0044_hospital_directory.sql
+-- The public hospital directory. ADDITIVE: no existing row, column or privilege changes. No hospital is listed by this migration:
+-- a listing exists only after a platform operator writes one, and is public only after the same plane publishes it.
+--   * `directory_listings`: the listing is its OWN COPY of what may be public. Editing `organisations` changes nothing here.
+--   * NO application role holds a table privilege. Operators act through the platform_directory_* functions (bound operator, audited);
+--     the public reads through the directory_* functions as the new role `clinical_directory`, which can do nothing else.
+--   * A listing is public only while it is published, not withdrawn, and its organisation is 'active'. A synthetic organisation is
+--     published or shown only in a database marked clinical.data_environment=non_production.
+-- ROLLBACK: clinical/migrations_rollback/0044_hospital_directory.rollback.sql
+--
+-- MIGRATION-ASSERT: to_regclass('directory_listings') IS NOT NULL
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_web', 'directory_listings', 'SELECT') AND NOT has_any_column_privilege('clinical_platform', 'directory_listings', 'SELECT')
+-- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_directory', 'directory_listings', 'SELECT') AND NOT has_any_column_privilege('clinical_directory', 'organisations', 'SELECT')
+-- MIGRATION-ASSERT: has_function_privilege('clinical_directory', 'directory_search(text,text,text,text,integer,integer,boolean)', 'EXECUTE')
+-- MIGRATION-ASSERT: NOT has_function_privilege('clinical_directory', 'platform_directory_publish(uuid,text,timestamptz)', 'EXECUTE')
+-- MIGRATION-ASSERT: has_function_privilege('clinical_platform', 'platform_directory_publish(uuid,text,timestamptz)', 'EXECUTE')
+-- MIGRATION-ASSERT: NOT has_function_privilege('clinical_web', 'directory_detail(uuid,boolean)', 'EXECUTE')
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clinical_directory') THEN
+        BEGIN
+            CREATE ROLE clinical_directory NOLOGIN;
+        EXCEPTION WHEN insufficient_privilege THEN
+            RAISE EXCEPTION 'role clinical_directory does not exist and this role cannot create it: create it (CREATE ROLE clinical_directory NOLOGIN) and rerun';
+        END;
+    END IF;
+END
+$$;
+GRANT USAGE ON SCHEMA public TO clinical_directory;
+
+-- The public service answers /readyz by running every applied migration's post-conditions as THIS role. Migration 0037's reads the column
+-- through information_schema.columns, which lists only columns the caller holds SOME privilege on. REFERENCES on that one column makes it
+-- listed without letting the role read a single value (it still holds no SELECT on `organisations`: asserted below).
+GRANT REFERENCES (timezone) ON organisations TO clinical_directory;
+
+CREATE TABLE directory_listings (
+    org_id            UUID        PRIMARY KEY,
+    listing_id        UUID        NOT NULL DEFAULT gen_random_uuid(),
+    display_name      TEXT        NOT NULL CHECK (char_length(display_name) BETWEEN 2 AND 200),
+    address_line1     TEXT        CHECK (char_length(address_line1) <= 200),
+    address_line2     TEXT        CHECK (char_length(address_line2) <= 200),
+    city              TEXT        CHECK (char_length(city) <= 100),
+    region            TEXT        CHECK (char_length(region) <= 100),
+    postal_code       TEXT        CHECK (char_length(postal_code) <= 20),
+    country           CHAR(2)     CHECK (country ~ '^[A-Z]{2}$'),
+    phone             TEXT        CHECK (char_length(phone) <= 40),
+    email             TEXT        CHECK (char_length(email) <= 320 AND email ~ '^[^@[:space:]?&#]+@[^@[:space:]?&#]+[.][^@[:space:]?&#]+$'),
+    website           TEXT        CHECK (char_length(website) <= 300 AND website ~ '^https://[^[:space:]/?#@]+([/?#][^[:space:]]*)?$'),
+    services          TEXT[]      NOT NULL DEFAULT '{}' CHECK (cardinality(services) <= 12),
+    logo_png          BYTEA       CHECK (octet_length(logo_png) <= 262144 AND substring(logo_png FROM 1 FOR 8) = '\x89504e470d0a1a0a'::bytea),
+    consent_reference TEXT        CHECK (char_length(consent_reference) BETWEEN 1 AND 200),
+    confirmed_at      TIMESTAMPTZ,
+    confirmed_by      UUID        REFERENCES platform_operators (operator_id),
+    published_at      TIMESTAMPTZ,
+    withdrawn_at      TIMESTAMPTZ,
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+
+    CONSTRAINT fk_directory_listings_org FOREIGN KEY (org_id) REFERENCES organisations (org_id),
+    CONSTRAINT uk_directory_listings_listing UNIQUE (listing_id),
+    CONSTRAINT directory_listings_published_is_complete CHECK (
+        published_at IS NULL OR (city IS NOT NULL AND country IS NOT NULL AND (phone IS NOT NULL OR email IS NOT NULL)
+                                 AND consent_reference IS NOT NULL AND confirmed_at IS NOT NULL AND confirmed_by IS NOT NULL)),
+    CONSTRAINT directory_listings_one_state CHECK (published_at IS NULL OR withdrawn_at IS NULL)
+);
+
+-- no privilege for anybody; the policies keep the rule that every organisation-scoped table is bound to a tenant
+REVOKE ALL ON directory_listings FROM PUBLIC, clinical_app, clinical_retention, clinical_web, clinical_worker, clinical_auth, clinical_platform, clinical_directory;
+ALTER TABLE directory_listings ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON directory_listings FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON directory_listings FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON directory_listings FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── internal helpers (no role may execute them) ──────────────────────────────────────────────────────────────────────────────
+
+-- Whether an organisation is marked synthetic in `record_provenance` (migration 0045, written by an operator with
+-- `python -m clinical.data_provenance mark-synthetic`). The table is created by the NEXT migration, so the function checks that it
+-- exists: until then NO organisation can be marked synthetic and the answer is false. A listing is only ever public after an
+-- operator writes and publishes it (with a consent reference).
+CREATE FUNCTION public._directory_synthetic(p_org UUID) RETURNS BOOLEAN
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    IF pg_catalog.to_regclass('public.record_provenance') IS NULL THEN
+        RETURN FALSE;
+    END IF;
+    RETURN EXISTS (SELECT 1 FROM public.record_provenance p
+                    WHERE p.org_id = p_org AND p.subject_type = 'organisation' AND p.subject_id = p_org AND p.provenance = 'synthetic');
+END
+$$;
+
+-- read from the catalogue: a session cannot set this for itself (clinical/deployment_environment.py)
+CREATE FUNCTION public._directory_non_production() RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_db_role_setting s JOIN pg_catalog.pg_database d ON d.oid = s.setdatabase
+                    WHERE d.datname = pg_catalog.current_database() AND s.setrole = 0
+                      AND 'clinical.data_environment=non_production' = ANY (s.setconfig))
+$$;
+
+-- THE ONE DEFINITION OF "PUBLIC". Every public function reads through it.
+CREATE FUNCTION public._directory_visible(p_include_synthetic BOOLEAN) RETURNS SETOF public.directory_listings
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT l.* FROM public.directory_listings l JOIN public.organisations o ON o.org_id = l.org_id
+     WHERE l.published_at IS NOT NULL AND l.withdrawn_at IS NULL AND o.status = 'active'
+       AND (NOT public._directory_synthetic(l.org_id) OR (p_include_synthetic IS TRUE AND public._directory_non_production()))
+$$;
+
+-- what an operator reads back: every column but the logo's bytes
+CREATE FUNCTION public._directory_operator_view(p_org UUID) RETURNS JSONB
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT (pg_catalog.to_jsonb(l) - 'logo_png') || pg_catalog.jsonb_build_object(
+               'has_logo', l.logo_png IS NOT NULL, 'synthetic', public._directory_synthetic(l.org_id))
+      FROM public.directory_listings l WHERE l.org_id = p_org
+$$;
+
+-- lock the row and refuse a write based on an old read
+CREATE FUNCTION public._directory_current(p_org UUID, p_expected_updated_at TIMESTAMPTZ) RETURNS public.directory_listings
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE r public.directory_listings;
+BEGIN
+    SELECT * INTO r FROM public.directory_listings l WHERE l.org_id = p_org FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no such listing' USING ERRCODE = 'P0002';
+    END IF;
+    IF p_expected_updated_at IS DISTINCT FROM r.updated_at THEN
+        RAISE EXCEPTION 'stale_listing: the listing changed since it was read' USING ERRCODE = '55000';
+    END IF;
+    RETURN r;
+END;
+$$;
+
+-- ── the operator plane ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+CREATE FUNCTION public.platform_directory_get(p_org UUID) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE v JSONB;
+BEGIN
+    PERFORM public._platform_operator();
+    v := public._directory_operator_view(p_org);
+    IF v IS NULL THEN
+        RAISE EXCEPTION 'no such listing' USING ERRCODE = 'P0002';
+    END IF;
+    RETURN v;
+END;
+$$;
+
+-- Create or replace the DRAFT. Saving a published or withdrawn listing makes it a draft again: nothing reaches the public without publish.
+CREATE FUNCTION public.platform_directory_save(p_org UUID, p_fields JSONB, p_expected_updated_at TIMESTAMPTZ) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD; v_key TEXT; v_services TEXT[]; n public.directory_listings; v_exists BOOLEAN;
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    IF p_fields IS NULL OR pg_catalog.jsonb_typeof(p_fields) <> 'object' THEN
+        RAISE EXCEPTION 'invalid_listing: an object is required' USING ERRCODE = '22023';
+    END IF;
+    FOR v_key IN SELECT k FROM pg_catalog.jsonb_object_keys(p_fields) k LOOP
+        IF v_key = 'services' THEN
+            IF pg_catalog.jsonb_typeof(p_fields -> v_key) <> 'array' THEN
+                RAISE EXCEPTION 'invalid_listing: services must be a list' USING ERRCODE = '22023';
+            END IF;
+        ELSIF NOT (v_key = ANY (ARRAY['display_name', 'address_line1', 'address_line2', 'city', 'region', 'postal_code', 'country', 'phone', 'email', 'website']))
+              OR pg_catalog.jsonb_typeof(p_fields -> v_key) NOT IN ('string', 'null') THEN
+            RAISE EXCEPTION 'field_not_editable: %', v_key USING ERRCODE = '22023';
+        END IF;
+    END LOOP;
+    SELECT COALESCE(pg_catalog.array_agg(pg_catalog.btrim(s.value) ORDER BY s.ordinality), '{}') INTO v_services
+      FROM pg_catalog.jsonb_array_elements_text(COALESCE(p_fields -> 'services', '[]'::jsonb)) WITH ORDINALITY s;
+    IF pg_catalog.cardinality(v_services) > 12
+       OR EXISTS (SELECT 1 FROM pg_catalog.unnest(v_services) s WHERE s IS NULL OR pg_catalog.char_length(s) NOT BETWEEN 1 AND 80) THEN
+        RAISE EXCEPTION 'invalid_listing: at most 12 services of 1 to 80 characters' USING ERRCODE = '22023';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.organisations o WHERE o.org_id = p_org) THEN
+        RAISE EXCEPTION 'no such organisation' USING ERRCODE = 'P0002';
+    END IF;
+    SELECT TRUE INTO v_exists FROM public.directory_listings l WHERE l.org_id = p_org;
+    IF v_exists THEN
+        PERFORM public._directory_current(p_org, p_expected_updated_at);
+    ELSIF p_expected_updated_at IS NOT NULL THEN
+        RAISE EXCEPTION 'stale_listing: there is no listing yet' USING ERRCODE = '55000';
+    END IF;
+
+    n.display_name  := NULLIF(pg_catalog.btrim(p_fields ->> 'display_name'), '');
+    n.address_line1 := NULLIF(pg_catalog.btrim(p_fields ->> 'address_line1'), '');
+    n.address_line2 := NULLIF(pg_catalog.btrim(p_fields ->> 'address_line2'), '');
+    n.city          := NULLIF(pg_catalog.btrim(p_fields ->> 'city'), '');
+    n.region        := NULLIF(pg_catalog.btrim(p_fields ->> 'region'), '');
+    n.postal_code   := NULLIF(pg_catalog.btrim(p_fields ->> 'postal_code'), '');
+    n.phone         := NULLIF(pg_catalog.btrim(p_fields ->> 'phone'), '');
+    n.email         := NULLIF(pg_catalog.btrim(p_fields ->> 'email'), '');
+    n.website       := NULLIF(pg_catalog.btrim(p_fields ->> 'website'), '');
+    IF n.display_name IS NULL OR pg_catalog.char_length(NULLIF(pg_catalog.btrim(p_fields ->> 'country'), '')) > 2 THEN
+        RAISE EXCEPTION 'invalid_listing: a display name is required, and a country is two letters' USING ERRCODE = '22023';
+    END IF;
+    n.country := NULLIF(pg_catalog.btrim(p_fields ->> 'country'), '');
+
+    IF v_exists THEN
+        UPDATE public.directory_listings l SET
+            display_name = n.display_name, address_line1 = n.address_line1, address_line2 = n.address_line2, city = n.city, region = n.region,
+            postal_code = n.postal_code, country = n.country, phone = n.phone, email = n.email, website = n.website, services = v_services,
+            published_at = NULL, withdrawn_at = NULL, updated_at = pg_catalog.clock_timestamp()
+         WHERE l.org_id = p_org;
+    ELSE
+        INSERT INTO public.directory_listings
+            (org_id, display_name, address_line1, address_line2, city, region, postal_code, country, phone, email, website, services)
+        VALUES (p_org, n.display_name, n.address_line1, n.address_line2, n.city, n.region, n.postal_code, n.country, n.phone, n.email, n.website, v_services)
+        ON CONFLICT (org_id) DO NOTHING;
+        IF NOT FOUND THEN  -- somebody else created it first: their listing is not overwritten
+            RAISE EXCEPTION 'stale_listing: the listing was created since it was read' USING ERRCODE = '55000';
+        END IF;
+    END IF;
+
+    PERFORM public._platform_audit(p_org, a.operator_id, 'PlatformOperator', 'directory_listing_saved', 'organisation', p_org::text, 'success',
+                                   pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'listing', p_fields), NULL);
+    RETURN public._directory_operator_view(p_org);
+END;
+$$;
+
+CREATE FUNCTION public.platform_directory_set_logo(p_org UUID, p_logo BYTEA, p_expected_updated_at TIMESTAMPTZ) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD;
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    PERFORM public._directory_current(p_org, p_expected_updated_at);
+    IF p_logo IS NOT NULL AND (pg_catalog.octet_length(p_logo) > 262144
+                               OR pg_catalog.substr(p_logo, 1, 8) IS DISTINCT FROM '\x89504e470d0a1a0a'::bytea) THEN
+        RAISE EXCEPTION 'invalid_logo: a PNG of at most 256 KB' USING ERRCODE = '22023';
+    END IF;
+    UPDATE public.directory_listings SET logo_png = p_logo, published_at = NULL, withdrawn_at = NULL, updated_at = pg_catalog.clock_timestamp()
+     WHERE org_id = p_org;
+    PERFORM public._platform_audit(p_org, a.operator_id, 'PlatformOperator', 'directory_listing_logo_changed', 'organisation', p_org::text, 'success',
+                                   pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'has_logo', p_logo IS NOT NULL,
+                                                                 'logo_bytes', pg_catalog.octet_length(p_logo)), NULL);
+    RETURN public._directory_operator_view(p_org);
+END;
+$$;
+
+CREATE FUNCTION public.platform_directory_publish(p_org UUID, p_consent_reference TEXT, p_expected_updated_at TIMESTAMPTZ) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD; r public.directory_listings; v_ref TEXT := pg_catalog.btrim(p_consent_reference);
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    r := public._directory_current(p_org, p_expected_updated_at);
+    IF v_ref IS NULL OR pg_catalog.char_length(v_ref) NOT BETWEEN 1 AND 200 THEN
+        RAISE EXCEPTION 'consent_reference_required: say where the hospital agreement is recorded' USING ERRCODE = '22023';
+    END IF;
+    IF r.city IS NULL OR r.country IS NULL OR (r.phone IS NULL AND r.email IS NULL) THEN
+        RAISE EXCEPTION 'listing_incomplete: city, country and a phone or email are required' USING ERRCODE = '22023';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM public.organisations o WHERE o.org_id = p_org AND o.status = 'active') THEN
+        RAISE EXCEPTION 'organisation_not_active: only an active hospital can be listed' USING ERRCODE = '55000';
+    END IF;
+    IF public._directory_synthetic(p_org) AND NOT public._directory_non_production() THEN
+        RAISE EXCEPTION 'synthetic_organisation: test data cannot be listed in this database' USING ERRCODE = '55000';
+    END IF;
+    UPDATE public.directory_listings SET consent_reference = v_ref, confirmed_at = pg_catalog.clock_timestamp(), confirmed_by = a.operator_id,
+           published_at = pg_catalog.clock_timestamp(), withdrawn_at = NULL, updated_at = pg_catalog.clock_timestamp()
+     WHERE org_id = p_org;
+    PERFORM public._platform_audit(p_org, a.operator_id, 'PlatformOperator', 'directory_listing_published', 'organisation', p_org::text, 'success',
+                                   pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'consent_reference', v_ref), NULL);
+    RETURN public._directory_operator_view(p_org);
+END;
+$$;
+
+-- no expected_updated_at: taking a hospital off the public list must not fail because somebody else has just edited it
+CREATE FUNCTION public.platform_directory_withdraw(p_org UUID, p_reason TEXT) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD; v_reason TEXT := pg_catalog.btrim(p_reason);
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    IF v_reason IS NULL OR pg_catalog.char_length(v_reason) NOT BETWEEN 1 AND 500 THEN
+        RAISE EXCEPTION 'invalid_reason: a reason of 1 to 500 characters is required' USING ERRCODE = '22023';
+    END IF;
+    UPDATE public.directory_listings SET published_at = NULL, withdrawn_at = pg_catalog.clock_timestamp(), updated_at = pg_catalog.clock_timestamp()
+     WHERE org_id = p_org;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'no such listing' USING ERRCODE = 'P0002';
+    END IF;
+    PERFORM public._platform_audit(p_org, a.operator_id, 'PlatformOperator', 'directory_listing_withdrawn', 'organisation', p_org::text, 'success',
+                                   pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'reason', v_reason), NULL);
+    RETURN public._directory_operator_view(p_org);
+END;
+$$;
+
+-- ── the public plane: only these columns ever leave ──────────────────────────────────────────────────────────────────────────
+
+CREATE FUNCTION public.directory_search(
+    p_q TEXT, p_country TEXT, p_region TEXT, p_city TEXT, p_limit INTEGER, p_offset INTEGER, p_include_synthetic BOOLEAN
+) RETURNS TABLE (listing_id UUID, name TEXT, city TEXT, region TEXT, country TEXT, services TEXT[], has_logo BOOLEAN, synthetic BOOLEAN)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    WITH wanted AS (SELECT '%' || pg_catalog.replace(pg_catalog.replace(pg_catalog.replace(p_q, '\', '\\'), '%', '\%'), '_', '\_') || '%' AS pattern)
+    SELECT l.listing_id, l.display_name, l.city, l.region, l.country::text, l.services, l.logo_png IS NOT NULL, public._directory_synthetic(l.org_id)
+      FROM public._directory_visible(p_include_synthetic) l, wanted w
+     WHERE (w.pattern IS NULL OR l.display_name ILIKE w.pattern OR l.city ILIKE w.pattern)
+       AND (p_country IS NULL OR l.country = p_country)
+       AND (p_region IS NULL OR l.region = p_region)
+       AND (p_city IS NULL OR l.city = p_city)
+     ORDER BY pg_catalog.lower(l.display_name), l.listing_id
+     LIMIT LEAST(GREATEST(COALESCE(p_limit, 12), 1), 25) OFFSET LEAST(GREATEST(COALESCE(p_offset, 0), 0), 1000)
+$$;
+
+CREATE FUNCTION public.directory_detail(p_listing UUID, p_include_synthetic BOOLEAN) RETURNS TABLE (
+    listing_id UUID, name TEXT, address_line1 TEXT, address_line2 TEXT, city TEXT, region TEXT, postal_code TEXT, country TEXT,
+    phone TEXT, email TEXT, website TEXT, services TEXT[], has_logo BOOLEAN, synthetic BOOLEAN, confirmed_on DATE)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT l.listing_id, l.display_name, l.address_line1, l.address_line2, l.city, l.region, l.postal_code, l.country::text, l.phone, l.email,
+           l.website, l.services, l.logo_png IS NOT NULL, public._directory_synthetic(l.org_id), (l.confirmed_at AT TIME ZONE 'UTC')::date
+      FROM public._directory_visible(p_include_synthetic) l WHERE l.listing_id = p_listing
+$$;
+
+CREATE FUNCTION public.directory_logo(p_listing UUID, p_include_synthetic BOOLEAN) RETURNS BYTEA
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT l.logo_png FROM public._directory_visible(p_include_synthetic) l WHERE l.listing_id = p_listing
+$$;
+
+CREATE FUNCTION public.directory_locations(p_include_synthetic BOOLEAN) RETURNS TABLE (country TEXT, region TEXT, city TEXT)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT DISTINCT l.country::text, l.region, l.city FROM public._directory_visible(p_include_synthetic) l
+     ORDER BY 1, 2 NULLS FIRST, 3 LIMIT 1000
+$$;
+
+REVOKE ALL ON FUNCTION public._directory_synthetic(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public._directory_non_production() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public._directory_visible(BOOLEAN) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public._directory_operator_view(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public._directory_current(UUID, TIMESTAMPTZ) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_directory_get(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_directory_save(UUID, JSONB, TIMESTAMPTZ) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_directory_set_logo(UUID, BYTEA, TIMESTAMPTZ) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_directory_publish(UUID, TEXT, TIMESTAMPTZ) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_directory_withdraw(UUID, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.directory_search(TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, BOOLEAN) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.directory_detail(UUID, BOOLEAN) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.directory_logo(UUID, BOOLEAN) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.directory_locations(BOOLEAN) FROM PUBLIC;
+
+GRANT EXECUTE ON FUNCTION public.platform_directory_get(UUID) TO clinical_platform;
+GRANT EXECUTE ON FUNCTION public.platform_directory_save(UUID, JSONB, TIMESTAMPTZ) TO clinical_platform;
+GRANT EXECUTE ON FUNCTION public.platform_directory_set_logo(UUID, BYTEA, TIMESTAMPTZ) TO clinical_platform;
+GRANT EXECUTE ON FUNCTION public.platform_directory_publish(UUID, TEXT, TIMESTAMPTZ) TO clinical_platform;
+GRANT EXECUTE ON FUNCTION public.platform_directory_withdraw(UUID, TEXT) TO clinical_platform;
+GRANT EXECUTE ON FUNCTION public.directory_search(TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, BOOLEAN) TO clinical_directory;
+GRANT EXECUTE ON FUNCTION public.directory_detail(UUID, BOOLEAN) TO clinical_directory;
+GRANT EXECUTE ON FUNCTION public.directory_logo(UUID, BOOLEAN) TO clinical_directory;
+GRANT EXECUTE ON FUNCTION public.directory_locations(BOOLEAN) TO clinical_directory;
+
+-- readiness: the directory service reads the applied history (schema.sql creates the table after this block and grants the same there)
+DO $$
+BEGIN
+    IF to_regclass('public.schema_migrations') IS NOT NULL THEN
+        GRANT SELECT ON public.schema_migrations TO clinical_directory;
+    END IF;
+END
+$$;
+
+-- ── from 0045_record_provenance.sql ──
+-- clinical/migrations/0045_record_provenance.sql
+-- Where a record came from: VERIFIED by a person, SYNTHETIC (test data) or REVOKED. ADDITIVE: no row changes, one new table.
+-- NOTHING IS VERIFIED BY DEFAULT. No application role writes here; an operator records on the administrative DSN
+-- (`python -m clinical.data_provenance`). The public hospital directory (0044) reads it through `_directory_synthetic` so that an
+-- organisation marked synthetic is listed only in a database marked clinical.data_environment=non_production.
+-- (The old branch also stamped `patient_reports.data_provenance` here; patient-facing reports are not ported, so that column is not.)
+-- ROLLBACK: clinical/migrations_rollback/0045_record_provenance.rollback.sql
+
+-- MIGRATION-ASSERT: to_regclass('record_provenance') IS NOT NULL
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'record_provenance', 'INSERT')
+
+CREATE TABLE record_provenance (
+    org_id          UUID        NOT NULL,
+    id              UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    subject_type    TEXT        NOT NULL CHECK (subject_type IN ('organisation', 'laboratory', 'clinician', 'patient')),
+    subject_id      UUID        NOT NULL,
+    provenance      TEXT        NOT NULL CHECK (provenance IN ('verified', 'synthetic', 'revoked')),
+    facts_sha256    TEXT        CHECK (facts_sha256 ~ '^[0-9a-f]{64}$'),
+    method          TEXT        NOT NULL CHECK (char_length(method) BETWEEN 1 AND 200),
+    reference       TEXT        NOT NULL CHECK (char_length(reference) BETWEEN 1 AND 200),
+    recorded_by     TEXT        NOT NULL CHECK (char_length(recorded_by) BETWEEN 1 AND 120),
+    recorded_at     TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+
+    CONSTRAINT fk_record_provenance_org FOREIGN KEY (org_id) REFERENCES organisations (org_id),
+    CONSTRAINT record_provenance_verified_covers_facts CHECK ((provenance = 'verified') = (facts_sha256 IS NOT NULL)),
+    CONSTRAINT uk_record_provenance_org_id UNIQUE (org_id, id)
+);
+
+CREATE INDEX record_provenance_subject ON record_provenance (org_id, subject_type, subject_id, recorded_at DESC);
+
+-- NO application role writes here: the request and background roles only read. An operator records on the administrative DSN.
+REVOKE ALL ON record_provenance FROM PUBLIC;
+GRANT SELECT ON record_provenance TO clinical_web, clinical_worker;
+
+ALTER TABLE record_provenance ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON record_provenance FOR ALL TO clinical_web, clinical_worker
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON record_provenance FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON record_provenance FOR ALL TO clinical_retention
+    USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0046_analysis_requests.sql ──
+-- clinical/migrations/0046_analysis_requests.sql
+--
+-- A LAB ASKS FOR A SAMPLE TO BE ANALYSED (staff UI route 4). One table, `analysis_requests`: a Lab technician or Interpreter records that a
+-- QC-passed sample's VCF is ready, and a background sender (geper/api/analysis_request_sender.py) hands it to the Bij AI interpretation
+-- service (`POST /interpretations`), then follows it until the service reports the run complete or failed. Recording a request sends nothing
+-- by itself; nothing is sent unless the sender is deployed and configured.
+--
+-- NOT FOR REAL PATIENT DATA YET: where the Bij AI service runs (in India or not, and who operates it) is an open DPDP processor / transfer
+-- decision. Until it is recorded, requests are for synthetic data only.
+--
+-- Rows: `queued` (waiting to be sent, `next_attempt_at` says when), `dispatched` (the service accepted it, `submission_id` is its id),
+-- `completed` (the service reported the interpretation, `interpretation_id`), `failed` (refused or out of attempts, `last_error_code`),
+-- `cancelled` (the order was cancelled or the consent withdrawn before it was sent). At most one queued or dispatched request per sample.
+-- The request and worker roles hold the SAME privileges (this repository's rule: the database separates the credential plane, the application
+-- separates who may do what): read, insert, and update of the status columns only. A request's own fields (sample, order, VCF path, assembly,
+-- sample name, requester, time) can never be changed, and no row can be deleted. Only the system principal changes a status (DataAccess).
+--
+-- ROLLBACK: clinical/migrations_rollback/0046_analysis_requests.rollback.sql (refuses while any request exists).
+--
+-- MIGRATION-ASSERT: to_regclass('analysis_requests') IS NOT NULL
+-- MIGRATION-ASSERT: to_regclass('analysis_requests_one_active') IS NOT NULL
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'analysis_requests' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_web', 'analysis_requests', 'vcf_path', 'UPDATE')
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_worker', 'analysis_requests', 'vcf_path', 'UPDATE')
+-- MIGRATION-ASSERT: has_column_privilege('clinical_worker', 'analysis_requests', 'status', 'UPDATE')
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'analysis_requests' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 1
+
+CREATE TABLE analysis_requests (
+    org_id            UUID        NOT NULL,
+    request_id        UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    sample_id         UUID        NOT NULL,
+    order_id          UUID        NOT NULL,
+    -- the VCF as the lab names it; the Bij AI service checks it lies inside the organisation's approved directory before reading it
+    vcf_path          TEXT        NOT NULL CHECK (vcf_path ~ '^/' AND char_length(vcf_path) <= 1024 AND position('/../' IN vcf_path || '/') = 0),
+    assembly          TEXT        NOT NULL CHECK (assembly IN ('GRCh37', 'GRCh38')),
+    -- the sample name in the VCF header, which the service checks against the file
+    sample_ref        TEXT        NOT NULL CHECK (btrim(sample_ref) <> '' AND char_length(sample_ref) <= 256),
+    status            TEXT        NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'dispatched', 'completed', 'failed', 'cancelled')),
+    attempts          INTEGER     NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at   TIMESTAMPTZ,
+    submission_id     TEXT        CHECK (submission_id IS NULL OR char_length(submission_id) <= 128),
+    interpretation_id UUID,
+    last_error_code   TEXT        CHECK (last_error_code IS NULL OR last_error_code ~ '^[a-z0-9_]{1,64}$'),
+    requested_by      UUID        NOT NULL,
+    requested_at      TIMESTAMPTZ NOT NULL,
+    updated_at        TIMESTAMPTZ NOT NULL,
+
+    CONSTRAINT analysis_requests_org_unique UNIQUE (org_id, request_id),
+    CONSTRAINT analysis_requests_sample_fk FOREIGN KEY (org_id, sample_id) REFERENCES samples (org_id, sample_id),
+    CONSTRAINT analysis_requests_order_fk FOREIGN KEY (org_id, order_id) REFERENCES orders (org_id, order_id),
+    CONSTRAINT analysis_requests_user_fk FOREIGN KEY (org_id, requested_by) REFERENCES users (org_id, user_id),
+    CONSTRAINT analysis_requests_dispatched_has_submission CHECK (status NOT IN ('dispatched', 'completed') OR submission_id IS NOT NULL),
+    CONSTRAINT analysis_requests_completed_has_interpretation CHECK ((status = 'completed') = (interpretation_id IS NOT NULL)),
+    CONSTRAINT analysis_requests_failed_has_reason CHECK (status NOT IN ('failed', 'cancelled') OR last_error_code IS NOT NULL)
+);
+
+CREATE UNIQUE INDEX analysis_requests_one_active ON analysis_requests (org_id, sample_id) WHERE status IN ('queued', 'dispatched');
+CREATE INDEX analysis_requests_due ON analysis_requests (status, next_attempt_at);
+CREATE INDEX analysis_requests_by_sample ON analysis_requests (org_id, sample_id, requested_at DESC);
+
+REVOKE ALL ON analysis_requests FROM PUBLIC;
+GRANT SELECT, INSERT ON analysis_requests TO clinical_web, clinical_worker;
+GRANT UPDATE (status, attempts, next_attempt_at, submission_id, interpretation_id, last_error_code, updated_at) ON analysis_requests TO clinical_web, clinical_worker;
+GRANT SELECT ON analysis_requests TO clinical_retention;
+
+ALTER TABLE analysis_requests ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON analysis_requests FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON analysis_requests FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON analysis_requests FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
 -- ─── schema_migrations ───────────────────────────────────────────────────────
 --
 -- THE ONE OBJECT THIS FILE GAINS FOR THE MIGRATION MECHANISM (w126m), and the
@@ -6452,6 +8499,8 @@ REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM clinical_app;
 GRANT  SELECT                 ON schema_migrations TO clinical_web, clinical_worker, clinical_auth;
 -- 0024 (onboarding): the platform role reads the applied history for its own /readyz (0024 grants the same on an upgraded database)
 GRANT  SELECT                 ON schema_migrations TO clinical_platform;
+-- 0043 (hospital directory): the public directory service reads the applied history for its own /readyz
+GRANT  SELECT                 ON schema_migrations TO clinical_directory;
 
 -- A FRESH DATABASE IS ALREADY AT THE LATEST VERSION, AND SAYS SO.
 --
@@ -6500,4 +8549,25 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (22, 'database_authenticated_tenant_isolation', 'b4f4e9266160229ad5bd7c3c44e7d6b3c3fc53e3ec832fdaf05ca2609e10ac2f'),
     (23, 'application_cutover_legacy_role_retirement', 'c922d8f58f3554698e4abfb7abbdde7838d42aea513855ab9307ea0fb7b9e1fd'),
     (24, 'platform_operators_and_onboarding', '9b72fbb9ba80aebdc88f719213416b32c456965f58fd6a1885ba413ecb23d242'),
-    (25, 'platform_credential_verifier_and_onboarding_audit', '162fb77c4de5474e92bf0e82751fe718756ea52f409c8e47a882b996b280c629');
+    (25, 'platform_credential_verifier_and_onboarding_audit', '162fb77c4de5474e92bf0e82751fe718756ea52f409c8e47a882b996b280c629'),
+    (26, 'genomic_result_documents', '4a21e5742ef6785029598e85873456e6eb855e480f2004ec690a7bb8e0b7ccdb'),
+    (27, 'data_principal_requests', 'edd767a1f436dca829e9fa32cffe7340504ec3e0eb3d5a848da3f6f8dfaeb87e'),
+    (28, 'audit_log_anchoring', '56748b143559cf62574e3ad34c353174635e4eceb8f990dd80fca8a96aa4f79a'),
+    (29, 'guardian_consent', '6dadede12aa28a024f184eefba327c00ea1278023f421dddfc3da232d90b01fc'),
+    (30, 'data_principal_request_periods', 'd9b73bcc44d160d524c0b10a5ecfd12fe006c5e92c10f3258fbab10c2a6f08f2'),
+    (31, 'breach_reporting_workflow', 'a99b7b2cc4c4696dae965f95836030823155e4e1affdb3b347e7dbdfb0840cb3'),
+    (32, 'shared_rate_limits', 'f41396841ebd230347c472b3cd552682f69b68fcb4daa3e0ad820b1eb4e1b3f3'),
+    (33, 'breach_incident_fields', '94528c0254237fc703e25f181084062d2701e7db40241c3f8e4bde4da4fe6702'),
+    (34, 'audit_log_client_context', 'beff5706ebf2e0e5138024d27c0b7c297ac4ce190656701ff278b639b440c59d'),
+    (35, 'sample_qc_failure_is_final', '9d7e775d4c976709ff55842388c331808ce0be61ba78874030e091ede725346c'),
+    (36, 'patient_duplicate_decisions', '58ba728f8edecb45dd0a0d394eda5e67ac36a1ea6340f74dd1d05f6712aafacc'),
+    (37, 'organisation_timezone', '240529789f179f1b665ff17246621a21778ab1c791712aac370697fca7b0c122'),
+    (38, 'idempotent_writes', 'bdd90dbd2a5a2b983bebf3fda58f5d7bc58cecbfec9fbd3da7ad46a1271de14a'),
+    (39, 'order_cancellation_requests', '0aac9db02475f6d284af7f81f64d329cb77a3da88cdf120cbdfc8f5697bfd5ee'),
+    (40, 'patient_report_summaries', 'db67acce37999ecd5270b4fc9ba4416205929459d94509b9ab1bd5e3ebe9d855'),
+    (41, 'order_cancellation_reason', '6782e75fff5fa7283b51bd3c93713dbbb5f76483c30331d77974aa8d493a20da'),
+    (42, 'patient_login_phone', 'b95e504f1a5664f66bec87e9f2e52c3a8f4aa9e510ba28e3a1511b067fc91275'),
+    (43, 'report_list_index', '298818463dbfe35a52091f059a0506be2323ca6f3eee0488a6fac7595d38406f'),
+    (44, 'hospital_directory', '31675b670deeeaf690a99b0e8f9b8e5ffee0b1a2f7f5f3cd6690762304bc04ed'),
+    (45, 'record_provenance', 'cf1bd71b727a69a6aec46f3dc761785ed3d73ba0ae3b310f965ee3503c52ebfe'),
+    (46, 'analysis_requests', '257c7d3639b11804240ddac6713e9a35d2121b00e08494eded8c47e74c4b45a0');

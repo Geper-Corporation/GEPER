@@ -185,6 +185,7 @@ services:
   # proxy's explicit address (CLINICAL_FORWARDED_ALLOW_IPS) and only then.
   clinical-api:
     <<: [*clinical-image, *clinical-hardening, *clinical-logging]
+    stop_grace_period: 30s  # QA audit BE-016: longer than uvicorn's --timeout-graceful-shutdown (25 s); Docker's default is 10 s
     mem_limit: ${CLINICAL_API_MEM_LIMIT:-1g}
     memswap_limit: ${CLINICAL_API_MEM_LIMIT:-1g}
     cpus: ${CLINICAL_API_CPUS:-1.0}
@@ -205,6 +206,9 @@ services:
       # the reverse proxy's explicit address or network, comma-separated. EMPTY (default) = nothing trusted, the header is ignored.
       # `*`, `0.0.0.0/0` or a malformed entry REFUSES TO START the service and fails /readyz by name (docs/DEPLOYMENT_SECURITY_HEADERS.md).
       CLINICAL_TRUSTED_PROXIES: ${CLINICAL_TRUSTED_PROXIES:-}
+      # QA audit BE-005: a remote database DSN must carry sslmode=verify-full or the service refuses to start (clinical/db_transport.py). `off` is the ONE
+      # named way out, for a local development stack whose database is another container; it is never a default and is logged at start-up.
+      CLINICAL_DB_TLS: ${CLINICAL_DB_TLS:-}
       # D-07 final-artefact store (docs/CLINICAL_DEPLOYMENT.md, "The final-artefact store"). NON-SECRET settings only, each
       # EMPTY by default: with no store configured every report release fails closed. There is deliberately no default for the
       # object-lock mode or the staging retention -- both are founder/Legal decisions. Storage credentials are never put here;
@@ -315,6 +319,7 @@ services:
   clinical-platform:
     <<: [*clinical-image, *clinical-hardening, *clinical-logging]
     profiles: ["platform"]
+    stop_grace_period: 30s  # QA audit BE-016 (see clinical-api)
     command:
       - python
       - -m
@@ -327,6 +332,8 @@ services:
       - --workers
       - "1"
       - --no-server-header
+      - --timeout-graceful-shutdown
+      - "25"
       - --log-config
       - /app/clinical/log_config.json
     # The image's own check probes port 8000 (the tenant API); this service listens on 8001 and reports readiness from ITS OWN database role.
@@ -351,6 +358,9 @@ services:
       CLINICAL_TOTP_KEY_SHARE_B_FILE: /run/secrets/clinical_totp_key_share_b
       FORWARDED_ALLOW_IPS: ${CLINICAL_PLATFORM_FORWARDED_ALLOW_IPS:-127.0.0.1}
       CLINICAL_TRUSTED_PROXIES: ${CLINICAL_PLATFORM_TRUSTED_PROXIES:-}
+      # QA audit BE-005: a remote database DSN must carry sslmode=verify-full or the service refuses to start (clinical/db_transport.py). `off` is the ONE
+      # named way out, for a local development stack whose database is another container; it is never a default and is logged at start-up.
+      CLINICAL_DB_TLS: ${CLINICAL_DB_TLS:-}
       # An origin (scheme://host[:port]) the operators' console is served from when it is NOT the host the API is reached on. It can only ADD an allowed
       # origin; the same-host rule and SameSite=Strict stay. Empty by default.
       CLINICAL_PLATFORM_ALLOWED_ORIGINS: ${CLINICAL_PLATFORM_ALLOWED_ORIGINS:-}

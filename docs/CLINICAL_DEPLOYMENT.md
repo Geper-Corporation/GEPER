@@ -17,7 +17,7 @@ settled by the files in this repository:
 | Missing | Consequence |
 |---|---|
 | **HTTPS.** Nothing terminates TLS. The service speaks plain HTTP. | The session cookie is `Secure`, so a browser will not use it over `http://` to a non-local host: remote use is impossible without a trusted TLS-terminating reverse proxy, and putting credentials on an unencrypted network is unsafe. |
-| **Automated backups.** A manual `pg_dump` procedure is documented and was tested; nothing schedules, encrypts, ships or monitors backups. | A lost volume is lost data. |
+| **Automated backups.** A manual `pg_dump` procedure is documented and was tested, and `python -m clinical.backup_tool` makes an encrypted, verifiable backup and restores it into a new database (docs/india_readiness/34_BACKUP_AND_RECOVERY_OPTIONS.md); nothing schedules, ships or monitors backups, and the recovery objectives, retention and key custody are undecided. | A lost volume is lost data. |
 | **Vulnerability scanning.** No image or dependency scan has been run (no scanner was available). | Known CVEs in the base image or packages are unknown. |
 | **Hash-verified dependencies.** Versions are pinned, but not checked against digests. | A compromised package index could serve altered bytes for a pinned version. |
 | **Retention.** The retention purge exists in code but nothing runs it. | Records are kept indefinitely. |
@@ -105,13 +105,52 @@ re-reads and re-verifies. The application has no delete permission on the store 
   tool refuses before approving; the API answers 409 `final_artifact_not_ready` or 503 `final_artifact_store_unavailable`.
   Nothing is released from a draft, an unverified or a missing artefact.
 * **Verified so far:** the service logic, the provider-independent contract (against an in-memory test double) and the request
-  shapes the S3 provider sends (against botocore's service model). **Not verified:** any real S3 bucket, MinIO or other
-  S3-compatible provider, an on-premises deployment, and the Object Lock behaviour of a real store. No Docker image was built.
+  shapes the S3 and on-premises providers send (against botocore's service model). **Not verified:** any real S3 bucket, any real
+  MinIO or other S3-compatible service, an on-premises deployment, and the Object Lock behaviour of a real store. No Docker image
+  was built.
 * **Image size.** boto3, botocore, jmespath, s3transfer, python-dateutil and six are added to both locks (about 61 MB uncompressed
   by estimate on top of the renderer figure above); not measured.
 * **Reconciliation.** `GET /review/final-artifacts/reconciliation` re-reads every stored artefact and reports missing or
   corrupted objects. Legal holds are placed and released through `/review/legal-holds` by the new `Legal and Privacy` role
   (migration 0020); a held report is never tombstoned.
+
+### On-premises store (MinIO)
+
+For a hospital that hosts GEPER itself, the signed reports can live in an S3-compatible store the hospital runs, instead of Amazon
+S3. The provider is `CLINICAL_ARTIFACT_STORE=s3-compatible` (`clinical/artifact_store.py`, `S3CompatibleObjectStore`). It sends
+exactly the same object requests as the Amazon provider, so every guarantee above holds: a lock mode and retain-until date on every
+write, a SHA-256 the store verifies, read-back by version id, retention that can only be extended, legal hold, and no delete.
+
+* **The store must support versioning and Object Lock.** Create the bucket with object locking (MinIO: `mc mb --with-lock
+  ALIAS/BUCKET`, which also enables versioning; it cannot be added to an existing bucket). Before its first write the service
+  reads the bucket's versioning and Object Lock configuration and **stores nothing** unless both are enabled. There is no weaker
+  fallback: a store without Object Lock cannot hold signed reports. A MinIO deployment in the old filesystem (gateway/"fs") mode
+  has no versioning and cannot be used.
+* **Configuration.** In `.env.clinical`: `CLINICAL_ARTIFACT_STORE=s3-compatible`, `CLINICAL_ARTIFACT_S3_ENDPOINT_URL`
+  (`https://HOST:PORT`, no path; plain http is refused), `CLINICAL_ARTIFACT_S3_BUCKET`, optional `CLINICAL_ARTIFACT_S3_PREFIX`,
+  and the same `CLINICAL_ARTIFACT_LOCK_MODE` and `CLINICAL_ARTIFACT_STAGING_RETENTION_DAYS`, which still have no default. Start
+  with the overlay `docker-compose.clinical.onsite-store.yml` on top of `docker-compose.clinical.yml`.
+* **Credentials** are an access key pair for a MinIO user created for GEPER, given only as two file secrets
+  (`CLINICAL_ARTIFACT_S3_ACCESS_KEY_ID_FILE`, `CLINICAL_ARTIFACT_S3_SECRET_ACCESS_KEY_FILE`; the overlay mounts
+  `./secrets/clinical_artifact_s3_access_key_id` and `./secrets/clinical_artifact_s3_secret_access_key`). The ambient AWS
+  credential chain is never used, and `AWS_ENDPOINT_URL` is still refused. These settings are refused with `CLINICAL_ARTIFACT_STORE=s3`.
+* **TLS** is always verified. If a hospital CA signs the store's certificate, mount it into the container and name it with
+  `CLINICAL_ARTIFACT_S3_CA_BUNDLE` (the overlay's `CLINICAL_ARTIFACT_S3_CA_BUNDLE_IN_CONTAINER`).
+* **The GEPER user's policy** (MinIO accepts S3 policy JSON) is `deployment/minio/geper-user-policy.json`. It allows only what
+  the code calls, on the bucket and prefix: `s3:PutObject`, `s3:GetObjectVersion`, `s3:PutObjectRetention`,
+  `s3:GetObjectRetention`, `s3:PutObjectLegalHold`, `s3:GetObjectLegalHold`, `s3:ListBucketVersions`, `s3:GetBucketVersioning`
+  and `s3:GetBucketObjectLockConfiguration`. It **denies** a write without an Object Lock mode, a read without a version id
+  (MinIO otherwise lets `s3:GetObjectVersion` read the latest version unpinned, as the first CI contract run showed; MinIO
+  always sets `s3:versionid`, to an empty string when none is given, so the policy denies that case as well as a missing key), and
+  `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:BypassGovernanceRetention`, tagging and bucket administration.
+* **Lock mode on premises.** In `GOVERNANCE` mode a MinIO administrator with bypass rights can still delete a locked version; in
+  `COMPLIANCE` mode nobody can until the date passes. Whoever controls the server's disks can always destroy the data, which no
+  object lock prevents, so an on-site store also needs an off-host replica (MinIO bucket replication to a second site, itself
+  locked). The lock-mode choice remains the open founder/Legal decision above.
+* **Supported only after its own contract run.** A given store is supported once
+  `scripts/run_artifact_store_contract.py contract --s3-compatible-endpoint https://HOST:PORT --bucket TEST_BUCKET
+  --confirm-disposable-bucket TEST_BUCKET --lock-mode GOVERNANCE` has passed against a disposable bucket on it, with a throw-away
+  key in `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`. This has **not** yet been run against any real MinIO.
 
 ### Patient and sample identity on the signed report (RPT-02)
 
@@ -204,6 +243,21 @@ before the first `up`, and ignore `postgres_password`. The bootstrap step needs
 their administrators first (unverified). The database network is `internal` in
 the bundled setup; for an external database the API and init job are also on the
 `app` network so they can route out.
+
+## Database connection encryption and object-store encryption (QA audit BE-005, BE-001)
+
+**Database TLS.** Every serving DSN (`CLINICAL_DSN`, `CLINICAL_WEB_DSN`, `CLINICAL_AUTH_DSN`, `CLINICAL_WORKER_DSN`, `CLINICAL_PLATFORM_DSN`) must either point at this
+machine (a Unix socket, `localhost`, a loopback address) or carry `sslmode=verify-full`; `require` and `verify-ca` are refused. A DSN that fails refuses to start the
+service and fails `/readyz` as `database_tls_not_enforced`, naming the variable (never the DSN). Put the option in the DSN secret file, for example
+`postgresql://clinical_web:...@db.example:5432/clinical?sslmode=verify-full&sslrootcert=/run/secrets/db_ca.pem`; the CA file is the operator's to provide and mount.
+`CLINICAL_DB_TLS=off` is the one named way out for a local development stack where the database is another container; it is logged at start-up and is never a
+default. This is a **configuration** check: it does not prove the certificate chain or what the network does. `scripts/managed_pg_preflight.py` checks that a live
+connection is in fact encrypted, and that remains a step of the hospital's own acceptance.
+
+**Object store (final artefacts).** `CLINICAL_ARTIFACT_S3_SSE_KMS_KEY_ID` (optional) makes every object write ask for SSE-KMS under that key; unset, objects use whatever
+default encryption the bucket has. The bucket's own default encryption is checked by the auditor tooling (`scripts/run_artifact_store_contract.py`, `docs/review/s3/auditor_doctor_policy.json`), not by the runtime role, which keeps its minimal IAM list. The bucket, the KMS
+key and its policy are the operator's; nothing here creates or assumes them. Whether the source VCF bytes held in the database also need application-level encryption is
+an open decision, listed in the key-management document that accompanies the KMS change.
 
 ## Database initialisation and migrations
 
@@ -1438,10 +1492,26 @@ value that is not a positive whole number refuses to start. The bound does not m
 carries a well-formed but unknown session token still opens one connection to learn that); it makes their cost finite.
 No per-source throttle is applied to them: behind a hospital NAT that would lock legitimate clinicians out with the scanner.
 
+**Request size, query time and shutdown (QA audit BE-006, BE-007, BE-016).** These are *engineering defaults*, not clinical or legal figures; an operator may set
+each, and a malformed value refuses to start (naming the variable).
+
+| Limit | Default | Variable | Notes |
+|---|---|---|---|
+| Request body | 4 MiB | `CLINICAL_MAX_REQUEST_BODY_BYTES` (1 to 67,108,864) | Larger is `413 {"detail":"request_too_large"}` before the body is parsed; a body with no declared length is bounded as it streams. No route of this API takes an upload. The default is above 2 MB because the input-bound tests pin that a 2,000,000-character field is answered by the field validators. Enforced by a route class (`BoundedBodyRoute`), not middleware. |
+| Statement time | 30 s | `CLINICAL_STATEMENT_TIMEOUT_MS` | Per web/auth transaction (`set_config(..., true)`, so it is safe behind a transaction pooler). |
+| Lock wait | 5 s | `CLINICAL_LOCK_TIMEOUT_MS` | As above. |
+| Idle in a transaction | 60 s | `CLINICAL_IDLE_IN_TRANSACTION_TIMEOUT_MS` | As above. |
+| Shutdown drain | 25 s (uvicorn) inside 30 s (`stop_grace_period`) | `--timeout-graceful-shutdown` | Docker's default of 10 s would cut a request in a transaction. |
+
+The worker, provisioning, retention, migration and maintenance connections are **not** subject to the statement, lock and idle limits: they run long on purpose.
+A reverse proxy should still enforce its own body limit (for example `client_max_body_size`); this is the application's own bound, not a replacement.
+
 `/readyz` remembers its answer for `CLINICAL_READYZ_CACHE_SECONDS` (default 5, 0 turns it off) per process, success or
 failure, and one probe at a time. It still names the failure (a missing setting, an exception type, a migration state)
 to any caller who can reach it, as designed; set `CLINICAL_READYZ_MINIMAL=1` to answer `{"status":"not_ready"}` only and
 write the reason to the server log (`clinical.readyz`), or keep the route off the public listener at the proxy.
+
+**Login throttling across workers (QA audit BE-008).** Sign-in, activation, operator sign-in and password-change attempts are now counted in a small PostgreSQL table (migration 0032, run `python -m clinical.migrate` first) as well as in each worker, so the limit holds across workers and replicas. Settings, the failure rule (fall back to the per-worker limit and log once; or `deny`), privacy notes and the limits that remain are in `docs/india_readiness/35_LOGIN_THROTTLING.md`. Until migration 0032 has run, each worker logs one warning and keeps its own limit. These are engineering defaults, not a security assessment.
 
 ## Tools a person runs: the sign-off API
 

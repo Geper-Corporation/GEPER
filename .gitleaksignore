@@ -55,3 +55,25 @@ clinical/tests/test_onb_platform_no_store.py:generic-api-key:61
 #    omits it and says so), but the finding stays in the history (no rewrite), hence this entry (short path:rule:line form; line 1 is the file's single JSON line).
 #    The independent reviewer of VF-06 is asked to confirm this entry as well (docs/review/VF06_INDEPENDENT_REVIEW_PACKAGE.md).
 docs/review/evidence/onb59/publisher_metadata/facebook_esm2.json:generic-api-key:1
+
+# 8. THIS FILE'S OWN HISTORY (PR #58 CI, 2026-12-08): commit 9e775b3 added a comment here that quoted, verbatim, a licence-register
+#    line from another branch (a keyword argument naming the public GenomeAsia 100K population dataset). The generic rule matched
+#    that quoted line, this file's line 61 at the time. It is a dataset identifier, not a credential; the quotation was removed in
+#    41a411f but stays in the history (no rewrite), hence this short path:rule:line entry. Reviewer confirmation pending.
+#    The register line itself lives only on the PR #62 branch and must be allow-listed on that branch, not here (this file may only name files
+#    that exist on this branch; geper/tests/test_b2_secret_scan_allowlist.py).
+.gitleaksignore:generic-api-key:61
+
+# BE-019 (PR #86): the migration-checksum stamp row `(34, 'idempotency_keys', '<sha256>')` that commit 7de05d3 added to clinical/schema.sql. The
+#    generic rule matched the word "key" in the migration's first name beside a hex value. The value is the SHA-256 of a migration file, not a
+#    credential. The migration was renamed (0034_idempotent_writes) in 10203c5 and the row no longer matches; the first version stays in the
+#    history (no rewrite, no force-push), hence this one path:rule:line entry (the fingerprint was 7de05d39d338...:clinical/schema.sql:generic-api-key:7652).
+#    Approved by the repository owner in the session on 2026-12-10 (option A). Reviewer confirmation of the entry itself pending.
+clinical/schema.sql:generic-api-key:7652
+
+# 9. A SYNTHETIC NEGATIVE EXAMPLE IN A TEST (PR #81, 2026-12-10): commit 60ff58c added geper/tests/test_gitleaks_schema_stamp_allowlist.py, whose
+#    "matches nothing else" check lists made-up strings that the narrow schema-stamp allow-list in .gitleaks.toml must NOT match, one of them shaped
+#    like an AWS access key id (an obvious placeholder, not an issued key). The generic rule matched it at line 45. HEAD no longer contains the literal
+#    (the test builds it from two halves), but the finding stays in the history (no rewrite), hence this short path:rule:line entry.
+#    Reviewer confirmation pending, like every entry in this file.
+geper/tests/test_gitleaks_schema_stamp_allowlist.py:aws-access-token:45

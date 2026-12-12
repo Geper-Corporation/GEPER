@@ -1809,10 +1809,26 @@ def _record_clinical_signoff(
             "(docs/SIGNOFF_API_DESIGN.md)."
         )
 
+    # Staff UI route 3: the approval returns the `claims_digest` of the reviewer claims as they stand now, read in the same check as
+    # the state above, so a claim recorded in between refuses the approval (ReviewChangedError) rather than being signed over. The
+    # clinical service requires it on its HTTP route; the direct DataAccess path checks it when given.
+    claims_digest = None
+    reader = getattr(dao, "read_report_document", None)
+    if reader is not None:
+        for_signing = reader(session, report_id)
+        if for_signing is None:
+            raise SignoffError(
+                f"This run's clinical report {report_id} could not be read for signing in organisation {org_id}. Nothing has "
+                "been changed."
+            )
+        claims_digest = for_signing["claims_digest"]
+
     if document is not None:
-        dao.approve_report(session, report_id, document_sha256=document_binding_sha256(document))
+        dao.approve_report(
+            session, report_id, document_sha256=document_binding_sha256(document), claims_digest=claims_digest
+        )
     else:
-        dao.approve_report(session, report_id)
+        dao.approve_report(session, report_id, claims_digest=claims_digest)
 
     return {
         "org_id": str(org_id),

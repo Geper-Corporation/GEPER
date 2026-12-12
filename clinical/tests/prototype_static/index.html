@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GEPER patient portal — PROTOTYPE</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f4f6f8;color:#1b2733}
+  .banner{background:#7a1f1f;color:#fff;padding:10px 16px;font-size:14px;line-height:1.4}
+  main{max-width:720px;margin:24px auto;padding:0 16px}
+  .card{background:#fff;border:1px solid #d8dee4;border-radius:8px;padding:16px 20px;margin:16px 0}
+  h1{font-size:22px} h2{font-size:17px;margin-top:0}
+  label{display:block;margin:8px 0 2px;font-size:14px}
+  input{width:100%;padding:8px;box-sizing:border-box;border:1px solid #b9c2cb;border-radius:4px}
+  button{margin-top:12px;padding:8px 16px;border:0;border-radius:4px;background:#1d5fa8;color:#fff;cursor:pointer}
+  .muted{color:#5b6b79;font-size:13px} .err{color:#a12020}
+  .layer{border-left:4px solid #1d5fa8;padding:4px 12px;margin:12px 0}
+  .layer b{display:block}
+  .stages span{display:inline-block;margin:2px 6px 2px 0;padding:2px 8px;border-radius:10px;background:#e8edf2;font-size:12px}
+  .stages .completed{background:#d6efdc}.stages .in_progress{background:#fff0c2}
+</style>
+</head>
+<body>
+<div class="banner"><strong>PROTOTYPE — synthetic data only.</strong> The wording on this page has <strong>not</strong> been reviewed or approved by any clinician.
+It is shown only so the design can be judged. It is not a medical report and must not be used for any real patient.</div>
+<main>
+  <h1>My tests and reports</h1>
+  <div class="card" id="login">
+    <h2>Sign in (demo account)</h2>
+    <label for="email">Email</label><input id="email" autocomplete="off">
+    <label for="password">Password</label><input id="password" type="password" autocomplete="off">
+    <button id="go">Sign in</button> <span id="loginerr" class="err"></span>
+    <p class="muted" id="hint"></p>
+  </div>
+  <div id="app" hidden>
+    <div class="card"><h2>My tests</h2><div id="tests"></div></div>
+    <div class="card"><h2>My released reports</h2><div id="reports"></div></div>
+    <div class="card" id="summarycard" hidden><h2>Summary of my report</h2><div id="summary"></div></div>
+  </div>
+</main>
+<script>
+let cfg = {};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function api(path) { return fetch(path, {credentials: 'same-origin'}); }
+
+async function init() {
+  cfg = await (await fetch('config.json')).json();
+  $('email').value = cfg.email; $('password').value = cfg.password;
+  $('hint').textContent = 'Prototype demo account: ' + cfg.email;
+}
+
+$('go').onclick = async () => {
+  $('loginerr').textContent = '';
+  const r = await fetch('/portal/login', {method: 'POST', credentials: 'same-origin',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify({email: $('email').value, org_id: cfg.org_id, password: $('password').value})});
+  if (r.status !== 204) { $('loginerr').textContent = 'Sign-in failed (' + r.status + ').'; return; }
+  $('login').hidden = true; $('app').hidden = false; await load();
+};
+
+async function load() {
+  const tr = await api('/portal/me/tests');
+  const tests = tr.ok ? await tr.json() : [];
+  $('tests').innerHTML = tests.length ? tests.map((t) =>
+    '<div><strong>' + 'Test ordered ' + esc((t.created_at || '').slice(0, 10)) + '</strong> — ' + esc((t.progress && t.progress.message) || '') +
+    '<div class="stages">' + (t.stages || []).map((s) => '<span class="' + esc(s.state) + '">' + esc(s.stage) + ': ' + esc(s.state) + '</span>').join('') + '</div></div><hr>'
+  ).join('') : '<p class="muted">No tests yet.</p>';
+
+  const rr = await api('/portal/me/reports');
+  const reports = rr.ok ? await rr.json() : [];
+  $('reports').innerHTML = reports.length ? reports.map((r) =>
+    '<div>Report released ' + esc(r.released_at || '') + ' <button data-id="' + esc(r.report_id) + '">Show summary</button></div>'
+  ).join('') : '<p class="muted">No report has been released to you yet.</p>';
+  document.querySelectorAll('#reports button').forEach((b) => b.onclick = () => showSummary(b.dataset.id));
+}
+
+async function showSummary(id) {
+  const r = await api('/portal/me/reports/' + encodeURIComponent(id) + '/summary');
+  $('summarycard').hidden = false;
+  if (!r.ok) { $('summary').innerHTML = '<p class="muted">No summary is available for this report.</p>'; return; }
+  const s = await r.json();
+  $('summary').innerHTML = s.items.map((i) => '<div class="layer"><b>' + esc(i.title) + '</b>' + esc(i.text) + '</div>').join('') +
+    '<p>' + esc(s.next_steps) + '</p><p class="muted">' + esc(s.limits) + '</p>';
+}
+init();
+</script>
+</body>
+</html>

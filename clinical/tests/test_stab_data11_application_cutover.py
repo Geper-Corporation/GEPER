@@ -1024,7 +1024,7 @@ def bound_connections(world, sessions_a, make_dao):
 def _closed_tables(role: str) -> tuple[str, ...]:
     """The tables a request / background role holds no SELECT on: the three credential tables, and (MIGRATION 0024) `staff_invitations` for the WORKER only --
     `clinical_web` reads it (without the token hash), the worker never needs it."""
-    return ("sessions", "patient_sessions", "totp_backup_codes") + (("staff_invitations",) if role == "worker" else ())
+    return ("sessions", "patient_sessions", "totp_backup_codes", "directory_listings") + (("staff_invitations",) if role == "worker" else ())
 
 
 # MIGRATION 0024: the organisation columns an operator alone may read or write; `clinical_web` / `clinical_worker` hold SELECT on every other column
@@ -1042,11 +1042,32 @@ ORGANISATIONS_OPERATOR_ONLY = frozenset(
 )
 
 
+QC_CORRECTION_TABLES = frozenset({"sample_qc_correction_requests", "sample_qc_correction_decisions", "patient_duplicate_decisions"})  # MIGRATIONS 0035 / 0036
+# MIGRATION 0046 (staff UI route 4): the only columns of `analysis_requests` either role may change
+ANALYSIS_REQUEST_STATUS_COLUMNS = frozenset(
+    {"status", "attempts", "next_attempt_at", "submission_id", "interpretation_id", "last_error_code", "updated_at"}
+)
+
+
+INDIA_ENGINEERING_TABLES = frozenset(
+    {
+        "guardian_consent_policy_versions", "guardians", "guardian_authorisations", "guardian_authorisation_events",
+        "data_principal_request_period_versions",
+        "breach_incidents", "breach_evidence", "breach_reports", "breach_report_events", "breach_affected_persons", "breach_notice_deliveries",
+    }
+)  # fmt: skip
+
+
 class TestEveryOrganisationScopedTable:
     def test_the_census_is_the_forty_tables_and_the_data_is_not_trivial(self, conn, world):
         tables = org_scoped_tables(conn)
         # MIGRATION 0024 (hospital onboarding): 40 -> 41 organisation-scoped tables; the new one is `staff_invitations` (the test name keeps its history)
-        assert len(tables) == 41 and "staff_invitations" in tables, tables
+        # MIGRATION 0026 (genomic result documents) and 0027 (DPDP Data Principal requests): 41 -> 44; the new ones are `genomic_result_documents`, `data_principal_requests` and `data_principal_request_events`
+        # MIGRATIONS 0029-0031 (India compliance engineering): 44 -> 55; guardian consent (4: guardian_consent_policy_versions, guardians, guardian_authorisations,
+        # guardian_authorisation_events), request periods (1: data_principal_request_period_versions) and the breach ledger (6: breach_incidents, breach_evidence,
+        # breach_reports, breach_report_events, breach_affected_persons, breach_notice_deliveries)
+        # MIGRATION 0040 (option B1): 59 -> 60; the new one is `patient_report_summaries`
+        assert len(tables) == 63 and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
             for t in tables
@@ -1083,8 +1104,14 @@ class TestEveryOrganisationScopedTable:
             readable += 1
             assert seen == total_a, f"{role} bound to A sees {seen} rows of {table}; A has {total_a}"
             assert seen_b == 0, f"{role} bound to A sees B's rows of {table}"
-        # 41 tables - the 3 credential tables closed to both roles (- `staff_invitations` for the worker, which holds no privilege on it: 0024)
-        assert readable == (38 if role == "web" else 37)
+        # 44 tables - the 3 credential tables closed to both roles (- `staff_invitations` for the worker, which holds no privilege on it: 0024)
+        # (`genomic_result_documents`, MIGRATION 0026, and the two DPDP request tables, MIGRATION 0027, are read by both roles)
+        # + the 11 India-engineering tables of MIGRATIONS 0029-0031, read by both roles
+        # + MIGRATION 0038 (BE-019): `idempotency_keys`, read by both roles (= 56 / 55)
+        # MIGRATION 0044: `directory_listings` is closed to both roles, so the readable count does not change
+        # MIGRATION 0045: `record_provenance` is read by both roles (written by neither): one more
+        # MIGRATION 0046: `analysis_requests` is read by both roles: one more
+        assert readable == (59 if role == "web" else 58)  # MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1629,8 +1656,9 @@ class TestTheWiringIsPinned:
     def test_the_login_routes_use_the_authenticator_dependency_and_nothing_else_does(self):
         auth_source = (ROOT / "clinical/auth_endpoints.py").read_text(encoding="utf-8")
         assert (
+            # 9 with the patient portal port: plus the Google / Microsoft sign-in callback (it opens the patient session on the authenticator connection).
             # 4 with AUTH-15: the two login routes and the two first-enrolment routes (all four are unauthenticated credential routes); 8 with HOSPITAL ONBOARDING (0024, WP4): plus the four token routes (`/auth/activate/*`, `/auth/password-reset/complete`)
-            auth_source.count("Depends(_get_auth_data_access)") == 8 and "Depends(_get_data_access)" not in auth_source
+            auth_source.count("Depends(_get_auth_data_access)") == 9 and "Depends(_get_data_access)" not in auth_source
         )
         for name in (
             "endpoints.py",
@@ -1651,7 +1679,7 @@ class TestTheWiringIsPinned:
 
     def test_the_session_cookie_value_is_the_token_when_there_is_one(self):
         source = (ROOT / "clinical/auth_endpoints.py").read_text(encoding="utf-8")
-        assert source.count("session.token or session.session_id") == 3  # two logins and (AUTH-15) the enrolment-complete route
+        assert source.count("session.token or session.session_id") == 5  # two logins and (AUTH-15) the enrolment-complete route; the patient port adds the sign-in-code hold and the outside sign-in callback
 
     def test_a_worker_refuses_to_start_without_its_own_dsn(self, monkeypatch, capsys):
         from clinical import tenancy
@@ -1718,7 +1746,8 @@ SECRET_COLUMNS = {
         "mfa_recovery_requested_by",
         "mfa_recovery_requested_at",
     },
-    "patient_logins": {"password_hash", "auth_verified_at"},
+    # MIGRATION 0042 adds the sign-in phone and its confirmation time: authenticator only, like the password hash.
+    "patient_logins": {"password_hash", "auth_verified_at", "phone", "phone_verified_at"},
 }
 
 
@@ -1777,9 +1806,10 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'patient_logins'"
             )
         }
-        for column in login_columns - {"auth_verified_at"}:
+        for column in login_columns - {"auth_verified_at", "phone", "phone_verified_at"}:
             assert ("patient_logins", "r", column, "UPDATE") in held, column
         assert ("patient_logins", "r", "auth_verified_at", "UPDATE") not in held
+        assert ("patient_logins", "r", "phone", "UPDATE") not in held and ("patient_logins", "r", "phone_verified_at", "UPDATE") not in held  # 0042
         # MIGRATION 0024 (hospital onboarding): organisations -- column-level SELECT on everything but the operator-only columns, no INSERT, and UPDATE (disabled)
         # for the request role only (the one write `disable_organisation` makes)
         org_columns = {
@@ -1830,7 +1860,31 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 continue  # MIGRATION 0024: the column-level replacement for the table-wide UPDATE: the request role's one write
             if relname == "staff_invitations" and role == "clinical_web" and attname not in (None, "token_hash") and privilege == "SELECT":
                 continue  # MIGRATION 0024: a NEW table (not in the snapshot): the request role reads it column by column, never the token hash
-            if relname == "patient_logins" and attname is not None and attname != "auth_verified_at" and privilege == "UPDATE":
+            if relname == "genomic_result_documents" and (
+                (attname is None and privilege == "SELECT")
+                or (role == "clinical_worker" and attname is not None and privilege == "INSERT")
+            ):
+                continue  # MIGRATION 0026: a NEW table (not in the snapshot): both roles read it; only the worker inserts, column by column
+            if relname in ("data_principal_requests", "data_principal_request_events") and attname is None and privilege in ("SELECT", "INSERT"):
+                continue  # MIGRATION 0026: two NEW tables (not in the snapshot): the request and background roles read and insert, and may never UPDATE or DELETE
+            if relname in QC_CORRECTION_TABLES and attname is None and privilege in ("SELECT", "INSERT"):
+                continue  # MIGRATION 0035 (QA-BUG-010): two NEW append-only tables: read and insert, never UPDATE or DELETE
+            if relname in INDIA_ENGINEERING_TABLES and attname is None and privilege in ("SELECT", "INSERT"):
+                continue  # MIGRATIONS 0029-0031: eleven NEW append-only tables: read and insert, never UPDATE or DELETE
+            if relname == "record_provenance" and attname is None and privilege == "SELECT":
+                continue  # MIGRATION 0045: a NEW table: both roles read it; only an operator writes it
+            if relname == "patient_report_summaries" and attname is None and privilege in ("SELECT", "INSERT"):
+                continue  # MIGRATION 0040 (option B1): a NEW append-only table: read and insert, never UPDATE or DELETE
+            if relname == "idempotency_keys" and attname is None and privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                continue  # MIGRATION 0038 (BE-019): a NEW table (not in the snapshot): the bookkeeping for retried writes; row-level security binds it to the organisation
+            if relname == "analysis_requests" and (
+                (attname is None and privilege in ("SELECT", "INSERT"))
+                or (privilege == "UPDATE" and attname in ANALYSIS_REQUEST_STATUS_COLUMNS)
+            ):
+                continue  # MIGRATION 0046 (staff UI route 4): a NEW table: both roles read and insert, and update the status columns only
+            if (relname, attname, privilege) == ("orders", "cancellation_reason", "UPDATE"):
+                continue  # MIGRATION 0041: a NEW column (not in the snapshot): the reason is set by the cancellation, by the request and background roles
+            if relname == "patient_logins" and attname is not None and attname not in ("auth_verified_at", "phone", "phone_verified_at") and privilege == "UPDATE":
                 continue  # V1 finding: the column-level replacement for the table-wide UPDATE (the mark is excluded: it IS an extra if present)
             extra.add((relname, attname, privilege))
         assert extra == set(), sorted(extra)

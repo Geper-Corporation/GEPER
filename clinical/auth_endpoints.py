@@ -69,9 +69,11 @@ from typing import Deque, Dict, Optional
 from collections import deque
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from clinical import federated_login, sign_in_code
+from clinical import shared_throttle as _shared_throttle
 from clinical.data_access import (
     AuthenticationError,
     ConfigurationError,
@@ -85,7 +87,7 @@ from clinical.data_access import (
 )
 from clinical.endpoints import _SESSION_COOKIE, _anonymous_refusal, _get_auth_data_access
 from clinical.portal_endpoints import _PATIENT_SESSION_COOKIE
-from clinical.route_classes import NoEchoRoute
+from clinical.route_classes import NoEchoRoute, PrivateRoute
 
 # `route_class=NoEchoRoute` (WP4): a malformed request to a login or enrolment route is answered WITHOUT the pydantic `input` echo, which for an over-long
 # `password` field sent the password back in the 422 (and, for a `missing` field, the whole body).
@@ -143,7 +145,9 @@ class PatientLoginRequest(BaseModel):
     is a ruling and not an omission, and this wave does not make it."""
 
     email: str = Field(max_length=320)  # AUTH-06
-    org_id: uuid.UUID
+    # OPTIONAL: a patient signs in with e-mail and password. It is sent only to answer 409 `organisation_choice_required`, with one of the
+    # organisations that answer named, and is never trusted without the password proof.
+    org_id: Optional[uuid.UUID] = None
     password: str = Field(max_length=1024)
 
 
@@ -285,10 +289,18 @@ def _int_env(name: str, default: int) -> int:
 # than out of the air: five wrong passwords lock one account, so one source
 # can cost at most two account-lockouts per minute, while a person mistyping a
 # password twice is never touched.
-_LOGIN_THROTTLE = _InProcessLoginThrottle(
-    max_attempts=_int_env("CLINICAL_LOGIN_MAX_ATTEMPTS_PER_WINDOW", 10),
-    window_seconds=_int_env("CLINICAL_LOGIN_WINDOW_SECONDS", 60),
-    max_tracked_sources=_int_env("CLINICAL_LOGIN_MAX_TRACKED_SOURCES", 4096),
+# BE-008: the in-process counter is the first layer, and a SHARED counter in the database (clinical/shared_throttle.py, migration 0032) is the second,
+# so the limit holds across workers and replicas. Same limits, same variables.
+_LOGIN_MAX_ATTEMPTS = _int_env("CLINICAL_LOGIN_MAX_ATTEMPTS_PER_WINDOW", 10)
+_LOGIN_WINDOW_SECONDS = _int_env("CLINICAL_LOGIN_WINDOW_SECONDS", 60)
+_LOGIN_MAX_TRACKED = _int_env("CLINICAL_LOGIN_MAX_TRACKED_SOURCES", 4096)
+_shared_throttle.validate_configuration()
+_LOGIN_THROTTLE = _shared_throttle.SharedThrottle(
+    "login",
+    _InProcessLoginThrottle(_LOGIN_MAX_ATTEMPTS, _LOGIN_WINDOW_SECONDS, _LOGIN_MAX_TRACKED),
+    max_attempts=_LOGIN_MAX_ATTEMPTS,
+    window_seconds=_LOGIN_WINDOW_SECONDS,
+    role="auth",
 )
 
 
@@ -671,13 +683,22 @@ def complete_second_factor_enrolment(
     return response
 
 
-@router.post(
+_portal_login_router = APIRouter(route_class=PrivateRoute)
+
+
+@_portal_login_router.post(
     "/portal/login",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Authenticate a PATIENT and open a portal session",
     responses={
+        202: {"description": "`code_required`: a code was e-mailed; send it to `/portal/login/code`"},
         204: {"description": "Authenticated; the patient session cookie is set"},
         401: {"description": "Authentication failed"},
+        503: {"description": "`code_not_sent`"},
+        409: {
+            "description": "`organisation_choice_required` (body also carries `organisations`): the password opened accounts in several "
+            "organisations; send `org_id` of one of them. Raised only after the password was proven"
+        },
         429: {"description": "Too many login attempts from this source"},
     },
 )
@@ -697,24 +718,214 @@ def patient_login(
     the cookie name and the cookie path — and that is the whole of the
     difference, which is what "not a second authentication system" means.
 
-    THIS HANDLER CALLS `DataAccess.patient_login` AND NOTHING ELSE. It does
-    not, and must not, consult `users`. An address that is a staff address
+    THIS HANDLER CALLS `DataAccess.patient_login_resolving` AND NOTHING ELSE
+    (which finds the organisation from the verified credential and ends in
+    `patient_login`). It does not, and must not, consult `users`. An address that is a staff address
     and nothing else must be refused here exactly as an address that exists
     nowhere is — same status, same body — and a handler that fell back to
     `login()` would answer differently, in time if not in text.
     """
-    session = _refuse_uniformly(
-        lambda: dao.patient_login(
-            payload.email,
-            payload.org_id,
-            payload.password,
-            ip_address=_client_ip(request),
-            user_agent=request.headers.get("user-agent"),
+    try:
+        session = _refuse_uniformly(
+            lambda: dao.patient_login_resolving(
+                payload.email,
+                payload.password,
+                payload.org_id,
+                ip_address=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+            )
         )
-    )
+    except OrganisationChoiceRequiredError as choice:
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": "organisation_choice_required",
+                "organisations": [{"org_id": str(o["org_id"]), "name": o["name"]} for o in choice.organisations],
+            },
+        )
+    try:
+        challenge = _challenge_if_code_needed(request, session, payload.email, dao)
+    except sign_in_code.CodeNotSent:
+        return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": "code_not_sent"})
+    if challenge is not None:
+        response = JSONResponse(status_code=status.HTTP_202_ACCEPTED, content={"detail": "code_required"})
+        _set_second_step_cookie(response, _CHALLENGE_COOKIE, challenge, "strict", sign_in_code.CODE_SECONDS)
+        return response
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _set_session_cookie(response, _PATIENT_SESSION_COOKIE, session.token or session.session_id, path="/portal")
     return response
+
+
+# ─── the e-mailed code, and "trust this device" (patients only) ──────────────
+#
+# The rules are in `clinical/sign_in_code.py`.
+
+_CHALLENGE_COOKIE = "geper_portal_code"
+_DEVICE_COOKIE = "geper_portal_device"
+
+
+def _set_second_step_cookie(response: Response, name: str, value: str, samesite: str, max_age: int) -> None:
+    """
+    The two cookies of the e-mailed code. Neither is a session. The one naming the waiting code is `strict`. The trusted
+    device note must be `lax`, or it would be withheld when Google or Microsoft sends the browser back.
+    """
+    response.set_cookie(key=name, value=value, httponly=True, secure=True, samesite=samesite, path="/portal", max_age=max_age)
+
+
+def _challenge_if_code_needed(request: Request, session, email: str, dao: Optional[DataAccess] = None) -> Optional[str]:
+    """None if the session may be handed over now; otherwise a code has been sent and the session is held for it."""
+    account = str(session.patient_login_id)
+    if not sign_in_code.enabled() or sign_in_code.made_up_address(email):
+        return None
+    if sign_in_code.trusts(request.cookies.get(_DEVICE_COOKIE, ""), account):
+        return None
+    # A confirmed mobile number gets the code as a text message; anyone without one gets it by e-mail, as before.
+    phone = dao.patient_login_phone(session.patient_login_id, session.org_id) if dao is not None and sign_in_code.sms_enabled() else None
+    if phone is None and not sign_in_code.mail_enabled():
+        return None  # only texts are set up, and this patient has no confirmed number: no code can be sent, so none is asked for
+    return sign_in_code.hold(str(session.token or session.session_id), account, email, phone)
+
+
+class SignInCodeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=12)
+    trust_device: bool = False
+
+
+@_portal_login_router.get("/portal/login/code", summary="Whether a sign-in code is waiting, and where it was sent")
+def waiting_sign_in_code(request: Request) -> Response:
+    address = sign_in_code.sent_to(request.cookies.get(_CHALLENGE_COOKIE, ""))
+    return JSONResponse(content={"sent_to": address})
+
+
+@_portal_login_router.post(
+    "/portal/login/code",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="The e-mailed code: hands over the waiting patient session",
+    responses={
+        204: {"description": "Signed in; with `trust_device` this browser is not asked again for 30 days"},
+        401: {"description": "Wrong code; try again"},
+        400: {"description": "`code_expired`: sign in again"},
+        429: {"description": "Too many attempts from this source"},
+    },
+)
+def submit_sign_in_code(
+    payload: SignInCodeRequest,
+    request: Request,
+    _throttle: None = Depends(_rate_limit_login),
+) -> Response:
+    try:
+        session_value, account = sign_in_code.redeem(request.cookies.get(_CHALLENGE_COOKIE, ""), payload.code)
+    except sign_in_code.CodeWrong:
+        return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"detail": "wrong_code"})
+    except sign_in_code.CodeSpent:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": "code_expired"})
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _set_session_cookie(response, _PATIENT_SESSION_COOKIE, session_value, path="/portal")
+    if payload.trust_device:
+        _set_second_step_cookie(response, _DEVICE_COOKIE, sign_in_code.trust_note(account), "lax", sign_in_code.TRUST_SECONDS)
+    return response
+
+
+# ─── "Continue with Google / Microsoft" (patients only) ──────────────────────
+#
+# The protocol, and which addresses are believed, are in `clinical/federated_login.py`. These three routes are GETs
+# because the browser navigates to them. What stops a forged answer is the `state` value, which must match the signed
+# cookie set when THIS browser started.
+
+_STATE_COOKIE = "geper_portal_sign_in"
+_STATE_COOKIE_PATH = "/portal/oauth"
+_SIGNED_IN_PAGE = "/app/portal/dashboard"
+_REFUSED_PAGE = "/app/portal/login?sso=failed"
+_CODE_PAGE = "/app/portal/login?code=needed"
+_CODE_UNSENT_PAGE = "/app/portal/login?code=unsent"
+
+
+def _set_sign_in_state_cookie(response: Response, value: str) -> None:
+    """
+    The one cookie that is NOT a session and so does not share `_set_session_cookie`'s flags: it must be `lax`, because
+    the provider sends the browser back from another site and a `strict` cookie would be withheld. It grants nothing, is
+    only sent to the sign-in routes, and lasts ten minutes.
+    """
+    response.set_cookie(
+        key=_STATE_COOKIE,
+        value=value,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path=_STATE_COOKIE_PATH,
+        max_age=federated_login.STATE_SECONDS,
+    )
+
+
+@_portal_login_router.get("/portal/oauth/providers", summary="Which outside sign-ins this deployment offers")
+def sign_in_providers() -> Dict[str, list]:
+    return {"providers": federated_login.configured_providers()}
+
+
+@_portal_login_router.get(
+    "/portal/oauth/{provider}/start",
+    summary="Send the patient to Google or Microsoft to sign in",
+    responses={303: {"description": "To the provider"}, 404: {"description": "That sign-in is not offered here"}},
+)
+def start_provider_sign_in(provider: str, _throttle: None = Depends(_rate_limit_login)) -> Response:
+    settings = federated_login.settings_for(provider)
+    if settings is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found.")
+    address, kept = federated_login.begin(settings)
+    response = RedirectResponse(address, status_code=status.HTTP_303_SEE_OTHER)
+    _set_sign_in_state_cookie(response, kept)
+    return response
+
+
+@_portal_login_router.get(
+    "/portal/oauth/{provider}/callback",
+    summary="The provider's answer: opens a patient session if the verified address has an account",
+    responses={303: {"description": "To the portal, signed in or told that it did not work"}},
+)
+def finish_provider_sign_in(
+    provider: str,
+    request: Request,
+    code: str = "",
+    state: str = "",
+    _throttle: None = Depends(_rate_limit_login),
+    dao: DataAccess = Depends(_get_auth_data_access),
+) -> Response:
+    """Every failure is the same redirect: a cancelled screen, a forged answer and an address with no account alike."""
+    try:
+        settings = federated_login.settings_for(provider)
+        if settings is None or not code or len(code) > 4096:
+            raise federated_login.SignInRefused("no_code")
+        kept = federated_login.read_state(settings, request.cookies.get(_STATE_COOKIE, ""), state)
+        claims = federated_login.exchange_code(settings, code, kept["v"])
+        email = federated_login.verified_email(settings, claims, kept["n"])
+        session = dao.patient_login_verified_email(
+            email,
+            provider,
+            ip_address=_client_ip(request),
+            user_agent=request.headers.get("user-agent"),
+        )
+    except Exception:  # noqa: BLE001 -- as `_refuse_uniformly`: a crash and a refusal must look alike
+        response = RedirectResponse(_REFUSED_PAGE, status_code=status.HTTP_303_SEE_OTHER)
+    else:
+        try:
+            challenge = _challenge_if_code_needed(request, session, email, dao)
+        except sign_in_code.CodeNotSent:
+            response = RedirectResponse(_CODE_UNSENT_PAGE, status_code=status.HTTP_303_SEE_OTHER)
+        else:
+            if challenge is None:
+                response = RedirectResponse(_SIGNED_IN_PAGE, status_code=status.HTTP_303_SEE_OTHER)
+                _set_session_cookie(response, _PATIENT_SESSION_COOKIE, session.token or session.session_id, path="/portal")
+            else:
+                response = RedirectResponse(_CODE_PAGE, status_code=status.HTTP_303_SEE_OTHER)
+                _set_second_step_cookie(response, _CHALLENGE_COOKIE, challenge, "strict", sign_in_code.CODE_SECONDS)
+    # The state cookie is left to lapse: the provider's code works once, so the cookie cannot be used again.
+    return response
+
+
+router.include_router(_portal_login_router)
+
 
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -746,10 +957,12 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 # The activation window is its OWN counter (an activation is three calls from one source, and a clinic behind one address activates several
 # people), with the SAME limits and the SAME variables as login (no new operator setting): ten attempts per source per minute by default.
-_ACTIVATION_THROTTLE = _InProcessLoginThrottle(
-    max_attempts=_int_env("CLINICAL_LOGIN_MAX_ATTEMPTS_PER_WINDOW", 10),
-    window_seconds=_int_env("CLINICAL_LOGIN_WINDOW_SECONDS", 60),
-    max_tracked_sources=_int_env("CLINICAL_LOGIN_MAX_TRACKED_SOURCES", 4096),
+_ACTIVATION_THROTTLE = _shared_throttle.SharedThrottle(
+    "activation",
+    _InProcessLoginThrottle(_LOGIN_MAX_ATTEMPTS, _LOGIN_WINDOW_SECONDS, _LOGIN_MAX_TRACKED),
+    max_attempts=_LOGIN_MAX_ATTEMPTS,
+    window_seconds=_LOGIN_WINDOW_SECONDS,
+    role="auth",
 )
 
 

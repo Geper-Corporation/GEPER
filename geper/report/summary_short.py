@@ -175,8 +175,8 @@ def _split_sentences(text: str) -> List[str]:
 
 _COMPANION_NOTE = (
     "This is a summary report. The full detailed GEPER report for this run -- including the "
-    "sequencing QC table, the complete ACMG/AMP criteria applied to each variant with their "
-    "rationale, all supporting evidence, and the stated limitations of each finding -- is "
+    "sequencing QC table, the per-variant account of every ACMG/AMP criterion (met, not met or not "
+    "evaluated) with its rationale, all supporting evidence, and the stated limitations of each finding -- is "
     "available as a companion document ({companion}) generated from the same analysis run and "
     "filed alongside this one. This summary must be read in conjunction with it."
 )

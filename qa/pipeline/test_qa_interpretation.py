@@ -122,7 +122,9 @@ def _v(cls):
         ("Likely Benign", 0),
         ("Benign", 0),
         (None, 1),
-        ("garbage", 0),
+        ("garbage", 1),  # QA-OBS-009 (fixed): a class outside the closed vocabulary is reportable, never silently negative
+        ("pathogenic", 1),
+        ("VUS", 1),
     ],
 )
 def test_reportable_counts(cls, expected):

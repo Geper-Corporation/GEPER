@@ -32,6 +32,7 @@ SLIM = CLINICAL / "Dockerfile.slim"
 SLIM_IGNORE = CLINICAL / "Dockerfile.slim.dockerignore"
 ENTRYPOINT = CLINICAL / "docker-entrypoint.sh"
 
+SERVICE_READ_VARIABLES = ("CLINICAL_DSN", "CLINICAL_WEB_DSN", "CLINICAL_AUTH_DSN", "CLINICAL_WORKER_DSN", "CLINICAL_PLATFORM_DSN", "CLINICAL_FIRST_ADMIN_PASSWORD")
 SECRET_VARIABLES = (
     "CLINICAL_DSN",
     "CLINICAL_WEB_DSN",
@@ -357,9 +358,17 @@ class TestTheEntrypointBehaviour:
         return str(path).replace("\\", "/")
 
     def test_a_secret_file_becomes_the_variable_and_the_file_variable_is_not_leaked(self, tmp_path):
-        result = self._run(tmp_path, {"CLINICAL_DSN_FILE": self._file(tmp_path, self.SECRET + "\n")})
+        # BE-015: CLINICAL_DSN is read by the service from its file and is NOT exported (see the next test); an operator-command variable still is.
+        command = ["sh", "-c", 'printf "%s|%s" "${CLINICAL_BOOTSTRAP_DSN-UNSET}" "${CLINICAL_BOOTSTRAP_DSN_FILE-UNSET}"']
+        result = self._run(tmp_path, {"CLINICAL_BOOTSTRAP_DSN_FILE": self._file(tmp_path, self.SECRET + "\n")}, command)
         assert result.returncode == 0, result.stderr
         assert result.stdout == f"{self.SECRET}|UNSET"  # newline stripped, *_FILE removed
+
+    def test_a_service_read_secret_stays_in_its_file_and_is_never_in_the_environment(self, tmp_path):
+        path = self._file(tmp_path, self.SECRET + "\n")
+        result = self._run(tmp_path, {"CLINICAL_DSN_FILE": path})
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == f"UNSET|{path}" and self.SECRET not in result.stdout  # the path remains; the value is read by the service itself
 
     def test_with_no_file_variable_the_environment_is_left_alone(self, tmp_path):
         result = self._run(tmp_path, {"CLINICAL_DSN": "from-env"})
@@ -396,7 +405,10 @@ class TestTheEntrypointBehaviour:
         for name in SECRET_VARIABLES:
             command = ["sh", "-c", f'printf "%s" "${{{name}-UNSET}}"']
             result = self._run(tmp_path, {f"{name}_FILE": self._file(tmp_path, f"value-for-{name}\n", name)}, command)
-            assert result.stdout == f"value-for-{name}", (name, result.stderr)
+            if name in SERVICE_READ_VARIABLES:  # BE-015: read by the service from the file; deliberately not exported
+                assert result.stdout == "UNSET", (name, result.stderr)
+            else:
+                assert result.stdout == f"value-for-{name}", (name, result.stderr)
 
     # ── D-09: the TOTP key is two shares in two files, checked here and combined by the service ─────────────────────────────────────
 

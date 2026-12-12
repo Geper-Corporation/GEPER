@@ -44,7 +44,9 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from clinical import phone_verify, sms_gateway
 from clinical.admin_endpoints import ErrorResponse, _forbidden, _not_found, _target
+from clinical import shared_throttle as _shared_throttle
 from clinical.auth_endpoints import _InProcessLoginThrottle, _client_ip, _int_env
 from clinical.data_access import (
     AuthenticationError,
@@ -75,17 +77,23 @@ from clinical.portal_endpoints import (
     _get_patient_session,
     _get_patient_session_password_change_allowed,
 )
+from clinical.route_classes import BoundedBodyRoute, PrivateRoute
 
 # The two self-service routes and the portal route share ONE throttle class with login and a window of their own. Keyed on the
 # account (see `_rate_limit_*`), so `CLINICAL_PASSWORD_MAX_TRACKED_ACCOUNTS` bounds the table, not a source-address count.
-_PASSWORD_THROTTLE = _InProcessLoginThrottle(
-    max_attempts=_int_env("CLINICAL_PASSWORD_MAX_ATTEMPTS_PER_WINDOW", 10),
-    window_seconds=_int_env("CLINICAL_PASSWORD_WINDOW_SECONDS", 60),
-    max_tracked_sources=_int_env("CLINICAL_PASSWORD_MAX_TRACKED_ACCOUNTS", 4096),
+_PASSWORD_MAX_ATTEMPTS = _int_env("CLINICAL_PASSWORD_MAX_ATTEMPTS_PER_WINDOW", 10)
+_PASSWORD_WINDOW_SECONDS = _int_env("CLINICAL_PASSWORD_WINDOW_SECONDS", 60)
+# BE-008: shared across workers like login (clinical/shared_throttle.py). The key is the account, hashed before it is stored.
+_PASSWORD_THROTTLE = _shared_throttle.SharedThrottle(
+    "password",
+    _InProcessLoginThrottle(_PASSWORD_MAX_ATTEMPTS, _PASSWORD_WINDOW_SECONDS, _int_env("CLINICAL_PASSWORD_MAX_TRACKED_ACCOUNTS", 4096)),
+    max_attempts=_PASSWORD_MAX_ATTEMPTS,
+    window_seconds=_PASSWORD_WINDOW_SECONDS,
+    role="auth",
 )
 
-router = APIRouter(tags=["credentials"])
-admin_router = APIRouter(prefix="/admin", tags=["administration"])
+router = APIRouter(tags=["credentials"], route_class=BoundedBodyRoute)
+admin_router = APIRouter(prefix="/admin", tags=["administration"], route_class=BoundedBodyRoute)
 
 
 def _throttle(key: str) -> None:
@@ -252,6 +260,96 @@ def change_own_portal_password(
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _clear_session_cookie(response, _PATIENT_SESSION_COOKIE, path="/portal")
     return response
+
+
+# ─── the patient's mobile number, for text-message sign-in codes ─────────────
+
+_portal_phone_router = APIRouter(route_class=PrivateRoute)
+
+
+def _rate_limit_patient_phone(patient_session: PatientSession = Depends(_get_patient_session)) -> None:
+    _throttle(f"patient-phone:{patient_session.patient_login_id}")
+
+
+class PhoneStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    phone: str = Field(min_length=1, max_length=40)
+
+
+class PhoneConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=12)
+
+
+@_portal_phone_router.get("/portal/phone", summary="Whether a number is saved for sign-in codes, and where a code is waiting")
+def portal_phone_status(
+    patient_session: PatientSession = Depends(_get_patient_session),
+    auth: DataAccess = Depends(_get_auth_data_access),
+) -> dict:
+    phone = auth.patient_login_phone(patient_session.patient_login_id, patient_session.org_id)
+    return {
+        "available": sms_gateway.enabled(),
+        "saved": sms_gateway.hint(phone) if phone else None,
+        "code_sent_to": phone_verify.waiting_for(str(patient_session.patient_login_id)),
+    }
+
+
+@_portal_phone_router.post(
+    "/portal/phone",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Texts a confirmation code to a mobile number the patient wants to use for sign-in codes",
+    responses={400: {"model": ErrorResponse}, 429: {"description": "Too many codes asked for"}, 503: {"description": "The text could not be sent"}},
+)
+def portal_phone_start(
+    payload: PhoneStartRequest,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    _throttle_check: None = Depends(_rate_limit_patient_phone),
+) -> dict:
+    if sms_gateway.normalise_phone(payload.phone) is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_phone")
+    try:
+        phone = phone_verify.start(str(patient_session.patient_login_id), payload.phone)
+    except phone_verify.PhoneNotSent as failure:
+        code = status.HTTP_429_TOO_MANY_REQUESTS if str(failure) == "too_many" else status.HTTP_503_SERVICE_UNAVAILABLE
+        raise HTTPException(status_code=code, detail="code_not_sent")
+    return {"code_sent_to": sms_gateway.hint(phone)}
+
+
+@_portal_phone_router.post(
+    "/portal/phone/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="The code texted to the number: saves it for sign-in codes",
+    responses={400: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 429: {"description": "Too many attempts"}},
+)
+def portal_phone_confirm(
+    payload: PhoneConfirmRequest,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    _throttle_check: None = Depends(_rate_limit_patient_phone),
+    auth: DataAccess = Depends(_get_auth_data_access),
+) -> Response:
+    try:
+        phone = phone_verify.confirm(str(patient_session.patient_login_id), payload.code)
+    except phone_verify.PhoneCodeWrong:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="wrong_code")
+    except phone_verify.PhoneCodeSpent:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="code_expired")
+    auth.set_own_patient_phone(patient_session, phone)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@_portal_phone_router.delete("/portal/phone", status_code=status.HTTP_204_NO_CONTENT, summary="Forget the saved number: sign-in codes go to e-mail again")
+def portal_phone_remove(
+    patient_session: PatientSession = Depends(_get_patient_session),
+    _throttle_check: None = Depends(_rate_limit_patient_phone),
+    auth: DataAccess = Depends(_get_auth_data_access),
+) -> Response:
+    auth.set_own_patient_phone(patient_session, None)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+router.include_router(_portal_phone_router)
 
 
 # ─── administration ──────────────────────────────────────────────────────────

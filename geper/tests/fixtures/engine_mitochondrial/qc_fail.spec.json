@@ -1,0 +1,7 @@
+{
+  "label": "SYNTHETIC QC-failure case: 50x everywhere; no patient data",
+  "depth": 50,
+  "sites": [{"pos": 3243, "ref": "A", "alt": "G", "alt_reads": 25}],
+  "qc": true,
+  "population": false
+}

@@ -21,13 +21,22 @@ PROVIDERS
     `tamper_for_test` helper that models an operator with storage-admin access, to prove corruption is DETECTED.
   * `S3ObjectStore` -- the initial cloud implementation (Amazon S3 Object Lock). Its request shapes are validated against botocore's
     own service model in the tests (no network). **It has not been exercised against a real bucket by this repository's tests.**
-  * NO other S3-compatible or on-premises provider is claimed to work. `S3ObjectStore` takes no endpoint override on purpose: a
-    provider is supported only after `clinical/tests/artifact_store_contract.py` has been run against it and passed.
+  * `S3CompatibleObjectStore` -- the ON-PREMISES provider (`CLINICAL_ARTIFACT_STORE=s3-compatible`): an S3-compatible service the
+    hospital runs itself, such as MinIO, reached at ONE explicitly configured https endpoint with its own credentials (file secrets).
+    It keeps every guarantee above: the same request shapes (lock mode and retain-until on every write, a server-verified SHA-256,
+    versioned reads, extend-only retention, legal hold) and, before its first write, it CHECKS THE BUCKET ITSELF and refuses to write
+    unless versioning and Object Lock are both enabled (`verify_bucket`). A service without Object Lock cannot be used: there is no
+    weaker fallback. **Like the S3 provider it is claimed for a given service only after `scripts/run_artifact_store_contract.py
+    contract --s3-compatible-endpoint ...` has passed against that service**; this repository's CI runs it against an emulator only.
+  * No other provider is claimed. `S3ObjectStore` (Amazon) still takes no endpoint override; the only way to name an endpoint in
+    production is the explicit `s3-compatible` provider, which records its endpoint in the store identity (`s3-compatible:HOST/BUCKET`)
+    so an on-site object can never be mistaken for an Amazon S3 one.
     VF-11 (closed): that statement is now STRUCTURALLY true. boto3 reads `AWS_ENDPOINT_URL` / `AWS_ENDPOINT_URL_S3` (and the shared
     config file's endpoint settings) on its own, which used to redirect this store to any host with no code involved. Now (1) the
     client this class builds ignores every configured endpoint (`ignore_configured_endpoint_urls`), and (2) `settings_from_environment`
     REFUSES to build a store while either variable is set, and `/readyz` reports the service not ready (`configuration_problem`).
-    The only way to point the store at an emulator is the explicit, named, test-only `CLINICAL_ARTIFACT_S3_TEST_ENDPOINT_URL`, which is
+    Apart from the explicit `s3-compatible` provider, the only way to point the store at an emulator is the explicit, named, test-only
+    `CLINICAL_ARTIFACT_S3_TEST_ENDPOINT_URL`, which is
     refused unless the module-level pin `TEST_ENDPOINT_OVERRIDE_ENABLED` is True (default False, no environment variable can set it,
     only the test suites and the emulator runner do), and which accepts only a loopback address.
 
@@ -241,12 +250,24 @@ def _aws_error_code(exc: Exception) -> str:
     return str((response.get("Error") or {}).get("Code", ""))
 
 
+def _aws_error_mentions_version(exc: Exception) -> bool:
+    response = getattr(exc, "response", None) or {}
+    error = response.get("Error") or {}
+    return "version" in str(error.get("Message", "")).lower() or str(error.get("ArgumentName", "")).lower() == "versionid"
+
+
 class S3ObjectStore:
     """Amazon S3 with Object Lock. The bucket must have versioning and Object Lock enabled; this class refuses to run if S3 does
     not return a version id. Takes NO endpoint override (see the module docstring): other providers are not claimed."""
 
     def __init__(
-        self, bucket: str, lock_mode: str, prefix: str = "", client: object = None, region: Optional[str] = None
+        self,
+        bucket: str,
+        lock_mode: str,
+        prefix: str = "",
+        client: object = None,
+        region: Optional[str] = None,
+        sse_kms_key_id: Optional[str] = None,
     ) -> None:
         if lock_mode not in LOCK_MODES:
             raise ValueError(f"lock_mode must be one of {LOCK_MODES}")
@@ -258,6 +279,13 @@ class S3ObjectStore:
         self.store_id = f"s3:{bucket}" + (f"/{self.prefix}" if self.prefix else "")
         self._client = client
         self._region = region
+        # QA audit BE-001: when set, every object is written with SSE-KMS under THIS key (an explicit customer-managed key, not the bucket default).
+        self.sse_kms_key_id = (sse_kms_key_id or "").strip() or None
+
+    def _encryption_arguments(self) -> dict:
+        if not self.sse_kms_key_id:
+            return {}
+        return {"ServerSideEncryption": "aws:kms", "SSEKMSKeyId": self.sse_kms_key_id}
 
     def _s3(self):
         if self._client is None:
@@ -286,6 +314,10 @@ class S3ObjectStore:
             code = _aws_error_code(exc)
             if code in ("NoSuchKey", "NoSuchVersion", "404", "NotFound"):
                 raise ArtifactObjectMissing(f"no such object: {kwargs.get('Key')}") from None
+            if code == "InvalidArgument" and kwargs.get("VersionId") and _aws_error_mentions_version(exc):
+                # A version id the store cannot parse names no version that exists. MinIO (and Amazon S3) answer 400
+                # InvalidArgument here, not NoSuchVersion; measured against MinIO by scripts/run_minio_contract.sh.
+                raise ArtifactObjectMissing(f"no such object version: {kwargs.get('Key')}") from None
             raise ArtifactStoreUnavailable(f"S3 {name} failed ({code or type(exc).__name__})") from None
 
     def put_immutable(self, key: str, data: bytes, sha256: str, retain_until: _datetime.datetime) -> StoredObject:
@@ -302,6 +334,7 @@ class S3ObjectStore:
             ChecksumSHA256=base64.b64encode(bytes.fromhex(sha256)).decode("ascii"),
             ObjectLockMode=self.lock_mode,
             ObjectLockRetainUntilDate=retain_until,
+            **self._encryption_arguments(),
         )
         version_id = response.get("VersionId")
         if not version_id or version_id == "null":
@@ -357,6 +390,114 @@ class S3ObjectStore:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# S3-compatible provider (on-premises: MinIO or another service the hospital runs)
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class S3CompatibleObjectStore(S3ObjectStore):
+    """An S3-compatible service with versioning and Object Lock, at ONE explicit endpoint (on-premises; MinIO is the intended one).
+
+    Every write, read, retention and legal-hold call is the parent's, unchanged, so the immutability guarantees are the same request
+    shapes as on Amazon S3. Three things differ, each on purpose:
+      * the endpoint is explicit and https only (a hospital CA bundle may be named); it is never taken from the environment;
+      * the credentials are explicit (an access key pair read from file secrets), never the ambient AWS credential chain, so an
+        on-site deployment cannot quietly pick up some other account's keys;
+      * before the FIRST write, `verify_bucket` reads the bucket's versioning and Object Lock configuration and refuses to write
+        unless both are enabled. Amazon S3 rejects a locked write to a bucket without Object Lock by itself; an S3-compatible service
+        is not trusted to do the same, so this is checked rather than assumed."""
+
+    def __init__(
+        self,
+        bucket: str,
+        lock_mode: str,
+        endpoint_url: str,
+        access_key_id: Optional[str] = None,
+        secret_access_key: Optional[str] = None,
+        prefix: str = "",
+        client: object = None,
+        region: Optional[str] = None,
+        ca_bundle: Optional[str] = None,
+        sse_kms_key_id: Optional[str] = None,
+    ) -> None:
+        super().__init__(bucket, lock_mode, prefix=prefix, client=client, region=region, sse_kms_key_id=sse_kms_key_id)
+        import urllib.parse
+
+        parsed = urllib.parse.urlparse(endpoint_url or "")
+        if not parsed.hostname or parsed.scheme not in ("http", "https"):
+            raise ValueError("an S3-compatible store needs an http(s) endpoint URL")
+        if client is None and parsed.scheme != "https":
+            raise ValueError("an S3-compatible store must be reached over https")
+        if client is None and not (access_key_id and secret_access_key):
+            raise ValueError("an S3-compatible store needs an explicit access key id and secret access key")
+        self.endpoint_url = endpoint_url
+        self.endpoint_host = parsed.hostname + (f":{parsed.port}" if parsed.port else "")
+        self._access_key_id = access_key_id
+        self._secret_access_key = secret_access_key
+        self._ca_bundle = (ca_bundle or "").strip() or None
+        self.store_id = f"s3-compatible:{self.endpoint_host}/{bucket}" + (f"/{self.prefix}" if self.prefix else "")
+        self._bucket_verified = False
+        self._verify_lock = threading.Lock()
+
+    def __repr__(self) -> str:  # never shows the credentials
+        return f"S3CompatibleObjectStore({self.store_id!r}, lock_mode={self.lock_mode!r})"
+
+    def _s3(self):
+        if self._client is None:
+            import boto3
+            from botocore.config import Config
+
+            config = Config(
+                ignore_configured_endpoint_urls=True,  # the explicit endpoint below is the only one
+                s3={"addressing_style": "path"},  # MinIO and most on-site services serve path-style; no wildcard DNS needed
+                retries={"max_attempts": 3, "mode": "standard"},
+            )
+            self._client = boto3.client(
+                "s3",
+                endpoint_url=self.endpoint_url,
+                region_name=self._region or "us-east-1",
+                aws_access_key_id=self._access_key_id,
+                aws_secret_access_key=self._secret_access_key,
+                verify=self._ca_bundle if self._ca_bundle else True,  # TLS is always verified; a hospital CA may be named
+                config=config,
+            )
+        return self._client
+
+    def verify_bucket(self) -> None:
+        """Refuse (ArtifactStoreUnavailable) unless the bucket has versioning AND Object Lock enabled. Read-only; runs once per
+        process after it passes (a failure is never cached, so fixing the bucket needs no restart)."""
+        if self._bucket_verified:
+            return
+        with self._verify_lock:
+            if self._bucket_verified:
+                return
+            versioning = self._call("get_bucket_versioning", Bucket=self.bucket)
+            if (versioning or {}).get("Status") != "Enabled":
+                raise ArtifactStoreUnavailable(
+                    f"bucket {self.bucket} on {self.endpoint_host} does not have versioning enabled: signed reports cannot be stored"
+                )
+            try:
+                lock = self._s3().get_object_lock_configuration(Bucket=self.bucket)
+            except Exception as exc:  # noqa: BLE001 -- mapped below, never leaked
+                code = _aws_error_code(exc)
+                if code not in ("ObjectLockConfigurationNotFoundError", "ObjectLockConfigurationNotFound", "404", "NotFound"):
+                    raise ArtifactStoreUnavailable(
+                        f"S3 get_object_lock_configuration failed ({code or type(exc).__name__})"
+                    ) from None
+                lock = {}
+            enabled = ((lock or {}).get("ObjectLockConfiguration") or {}).get("ObjectLockEnabled")
+            if enabled != "Enabled":
+                raise ArtifactStoreUnavailable(
+                    f"bucket {self.bucket} on {self.endpoint_host} does not have Object Lock enabled: create it with object locking "
+                    "(for MinIO: `mc mb --with-lock`); signed reports cannot be stored without it"
+                )
+            self._bucket_verified = True
+
+    def put_immutable(self, key: str, data: bytes, sha256: str, retain_until: _datetime.datetime) -> StoredObject:
+        self.verify_bucket()
+        return super().put_immutable(key, data, sha256, retain_until)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # configuration (explicit; nothing is defaulted that the founder has not decided)
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -364,8 +505,16 @@ STORE_ENV = "CLINICAL_ARTIFACT_STORE"  # "s3"
 BUCKET_ENV = "CLINICAL_ARTIFACT_S3_BUCKET"
 PREFIX_ENV = "CLINICAL_ARTIFACT_S3_PREFIX"
 REGION_ENV = "CLINICAL_ARTIFACT_S3_REGION"
+SSE_KMS_KEY_ENV = "CLINICAL_ARTIFACT_S3_SSE_KMS_KEY_ID"  # optional; unset: objects use the bucket's default encryption, whatever the operator set
 LOCK_MODE_ENV = "CLINICAL_ARTIFACT_LOCK_MODE"  # no default: governance versus compliance is undecided
 STAGING_DAYS_ENV = "CLINICAL_ARTIFACT_STAGING_RETENTION_DAYS"  # no default: the period is the founder's to set
+# ON-PREMISES (`CLINICAL_ARTIFACT_STORE=s3-compatible`): the explicit endpoint, an optional hospital CA bundle, and an access key pair
+# read from FILE SECRETS (the `_FILE` form; clinical/secret_files.py). Each is refused when the provider is plain `s3`.
+ENDPOINT_ENV = "CLINICAL_ARTIFACT_S3_ENDPOINT_URL"
+CA_BUNDLE_ENV = "CLINICAL_ARTIFACT_S3_CA_BUNDLE"
+ACCESS_KEY_ENV = "CLINICAL_ARTIFACT_S3_ACCESS_KEY_ID"
+SECRET_KEY_ENV = "CLINICAL_ARTIFACT_S3_SECRET_ACCESS_KEY"
+PROVIDERS = ("s3", "s3-compatible")
 
 # VF-11: endpoint selection is EXPLICIT. Ambient boto3 endpoint variables are refused; the one named, test-only override is refused
 # unless the test pin below is on.
@@ -405,7 +554,9 @@ def ambient_endpoint_problem(env: Optional[Mapping[str, str]] = None) -> Optiona
     if present:
         return (
             "the process environment sets " + ", ".join(present) + ": boto3 would send artefact traffic to that endpoint. "
-            "Unset it. The final-artefact store talks to Amazon S3 only; the single test-only override is "
+            "Unset it. The final-artefact store talks to Amazon S3, or to the one endpoint named explicitly by "
+            + ENDPOINT_ENV
+            + " with the on-premises provider; the single test-only override is "
             + TEST_ENDPOINT_ENV
             + " and it is refused outside the test suites."
         )
@@ -455,8 +606,18 @@ def settings_from_environment(env: Optional[Mapping[str, str]] = None) -> Option
     kind = (env.get(STORE_ENV) or "").strip().lower()
     if not kind:
         return None
-    if kind != "s3":
-        raise ArtifactStoreNotConfigured(f"{STORE_ENV}={kind!r} is not a supported provider; supported: 's3' only")
+    if kind not in PROVIDERS:
+        raise ArtifactStoreNotConfigured(
+            f"{STORE_ENV}={kind!r} is not a supported provider; supported: {', '.join(repr(p) for p in PROVIDERS)}"
+        )
+    if kind == "s3":
+        stray = [name for name in (ENDPOINT_ENV, CA_BUNDLE_ENV) if (env.get(name) or "").strip()]
+        stray += [n for n in (ACCESS_KEY_ENV, SECRET_KEY_ENV) for v in (n, n + "_FILE") if (env.get(v) or "").strip()]
+        if stray:
+            raise ArtifactStoreNotConfigured(
+                "these settings belong to the on-premises provider and are refused with Amazon S3 "
+                f"(set {STORE_ENV}=s3-compatible to use them): " + ", ".join(sorted(set(stray)))
+            )
     missing = [name for name in (BUCKET_ENV, LOCK_MODE_ENV, STAGING_DAYS_ENV) if not (env.get(name) or "").strip()]
     if missing:
         raise ArtifactStoreNotConfigured(
@@ -480,11 +641,14 @@ def settings_from_environment(env: Optional[Mapping[str, str]] = None) -> Option
         raise ArtifactStoreNotConfigured(
             f"{TEST_ENDPOINT_ENV} is a test-only setting and this process is not a test harness: unset it (production uses Amazon S3 only)"
         )
+    if kind == "s3-compatible":
+        return ArtifactSettings(store=_s3_compatible_store(env, mode, region, test_endpoint), staging_retention_days=days)
     store = S3ObjectStore(
         bucket=env[BUCKET_ENV].strip(),
         lock_mode=mode,
         prefix=(env.get(PREFIX_ENV) or "").strip(),
         region=region,
+        sse_kms_key_id=env.get(SSE_KMS_KEY_ENV),
         client=emulator_client(test_endpoint, region or "us-east-1") if test_endpoint else None,
     )
     if test_endpoint:
@@ -493,7 +657,63 @@ def settings_from_environment(env: Optional[Mapping[str, str]] = None) -> Option
     return ArtifactSettings(store=store, staging_retention_days=days)
 
 
-_CACHE_KEYS = (STORE_ENV, BUCKET_ENV, PREFIX_ENV, REGION_ENV, LOCK_MODE_ENV, STAGING_DAYS_ENV, TEST_ENDPOINT_ENV, *AMBIENT_ENDPOINT_ENVS)
+def _s3_compatible_store(
+    env: Mapping[str, str], mode: str, region: Optional[str], test_endpoint: str
+) -> "S3CompatibleObjectStore":
+    """The on-premises store from explicit settings. The endpoint must be https (an http endpoint is accepted only as a loopback
+    emulator while the test pin is on); the key pair is read from its file secrets and never appears in an error."""
+    import urllib.parse
+
+    from clinical import secret_files
+
+    endpoint = (env.get(ENDPOINT_ENV) or "").strip()
+    if test_endpoint:
+        raise ArtifactStoreNotConfigured(f"{TEST_ENDPOINT_ENV} is for the Amazon S3 provider's tests; the on-premises provider uses {ENDPOINT_ENV}")
+    if not endpoint:
+        raise ArtifactStoreNotConfigured(f"the on-premises (s3-compatible) store needs {ENDPOINT_ENV}, for example https://minio.hospital.internal:9000")
+    parsed = urllib.parse.urlparse(endpoint)
+    if not parsed.hostname or parsed.scheme not in ("http", "https") or parsed.path not in ("", "/") or parsed.query or parsed.username:
+        raise ArtifactStoreNotConfigured(f"{ENDPOINT_ENV} must be a plain https://HOST[:PORT] URL with no path, query or credentials")
+    loopback_test = TEST_ENDPOINT_OVERRIDE_ENABLED and parsed.hostname in _LOOPBACK_HOSTS
+    if parsed.scheme != "https" and not loopback_test:
+        raise ArtifactStoreNotConfigured(f"{ENDPOINT_ENV} must use https: signed reports never travel over plain http")
+    ca_bundle = (env.get(CA_BUNDLE_ENV) or "").strip() or None
+    if ca_bundle and not os.path.isfile(ca_bundle):
+        raise ArtifactStoreNotConfigured(f"{CA_BUNDLE_ENV} names a file that does not exist")
+    try:
+        access_key = secret_files.read(ACCESS_KEY_ENV, env)
+        secret_key = secret_files.read(SECRET_KEY_ENV, env)
+    except secret_files.SecretFileError as exc:
+        raise ArtifactStoreNotConfigured(str(exc)) from None
+    missing = [name + "_FILE" for name, value in ((ACCESS_KEY_ENV, access_key), (SECRET_KEY_ENV, secret_key)) if not value]
+    if missing:
+        raise ArtifactStoreNotConfigured("the on-premises (s3-compatible) store needs its access key pair as file secrets: " + ", ".join(missing))
+    try:
+        store = S3CompatibleObjectStore(
+            bucket=env[BUCKET_ENV].strip(),
+            lock_mode=mode,
+            endpoint_url=endpoint,
+            access_key_id=access_key,
+            secret_access_key=secret_key,
+            prefix=(env.get(PREFIX_ENV) or "").strip(),
+            region=region,
+            ca_bundle=ca_bundle,
+            sse_kms_key_id=env.get(SSE_KMS_KEY_ENV),
+            # a loopback emulator in tests only: http is then allowed, and the store identity says so
+            client=emulator_client(endpoint, region or "us-east-1") if (loopback_test and parsed.scheme == "http") else None,
+        )
+    except ValueError as exc:
+        raise ArtifactStoreNotConfigured(str(exc)) from None
+    if loopback_test:
+        # an emulated object can never be mistaken for a real one in the database: the recorded store identity says so
+        store.store_id = "s3-emulated:" + store.store_id[len("s3-compatible:") :]
+    return store
+
+
+_CACHE_KEYS = (
+    STORE_ENV, BUCKET_ENV, PREFIX_ENV, REGION_ENV, SSE_KMS_KEY_ENV, LOCK_MODE_ENV, STAGING_DAYS_ENV, TEST_ENDPOINT_ENV,
+    ENDPOINT_ENV, CA_BUNDLE_ENV, ACCESS_KEY_ENV + "_FILE", SECRET_KEY_ENV + "_FILE", *AMBIENT_ENDPOINT_ENVS,
+)
 _settings_cache: Dict[Tuple[object, ...], Optional[ArtifactSettings]] = {}
 _settings_cache_lock = threading.Lock()
 

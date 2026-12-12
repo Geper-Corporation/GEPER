@@ -41,6 +41,10 @@ OUTCOMES = (NO_VARIANTS_IN_VALIDATED_SCOPE, NO_REPORTABLE_VARIANTS, QC_FAILED, A
 # ACMG classes this report treats as reportable. A product/clinical-owner decision (documented in
 # docs/NEGATIVE_RESULT_REPORTS.md); conservative default: everything that is not Benign / Likely Benign.
 REPORTABLE_CLASSES = frozenset({"Pathogenic", "Likely Pathogenic", "Uncertain Significance"})
+# QA-OBS-009: the ONLY classes that may be left out of a "no reportable variant" count. Counting by membership of REPORTABLE_CLASSES alone
+# treated any string outside the vocabulary ("pathogenic", "VUS", "garbage") as NOT reportable, so a spelling drift upstream could have
+# produced a negative report over a real finding. Unknown is now fail-safe: it is counted as reportable.
+NON_REPORTABLE_CLASSES = frozenset({"Benign", "Likely Benign"})
 
 QC_METRICS = ("mean_coverage_depth", "bases_at_20x", "q30_score")
 
@@ -239,13 +243,14 @@ def classify_outcome(
 
 
 def reportable_variant_count(variants: Iterable[Mapping[str, Any]]) -> int:
-    """Variants whose ACMG class is in REPORTABLE_CLASSES. A variant with no usable class counts as reportable (fail-safe)."""
+    """Variants not positively known to be Benign / Likely Benign. A variant with no usable class, or with a class outside the closed
+    vocabulary, counts as reportable (fail-safe, QA-OBS-009): only an exact "Benign" or "Likely Benign" is left out."""
     count = 0
     for variant in variants:
         interp = variant.get("interpretation") if isinstance(variant, Mapping) else None
         acmg = interp.get("acmg_evaluation") if isinstance(interp, Mapping) else None
         cls = acmg.get("classification") if isinstance(acmg, Mapping) else None
-        if cls is None or cls in REPORTABLE_CLASSES:
+        if not (isinstance(cls, str) and cls in NON_REPORTABLE_CLASSES):
             count += 1
     return count
 

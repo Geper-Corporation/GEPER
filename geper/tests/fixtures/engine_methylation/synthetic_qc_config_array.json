@@ -1,0 +1,8 @@
+{
+  "config_id": "SYNTHETIC-QC-ARRAY",
+  "version": "test-1",
+  "threshold_source": "SYNTHETIC test configuration: not a laboratory-approved threshold",
+  "min_cpgs_per_region": 3,
+  "min_conversion_rate": 0.99,
+  "min_target_cpg_fraction_covered": 0.75
+}

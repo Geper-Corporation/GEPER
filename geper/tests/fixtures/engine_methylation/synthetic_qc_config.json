@@ -1,0 +1,10 @@
+{
+  "config_id": "SYNTHETIC-QC",
+  "version": "test-1",
+  "threshold_source": "SYNTHETIC test configuration: not a laboratory-approved threshold",
+  "min_cpg_depth": 10,
+  "min_cpgs_per_region": 5,
+  "min_conversion_rate": 0.99,
+  "min_mean_cpg_depth": 10,
+  "min_target_cpg_fraction_covered": 0.75
+}

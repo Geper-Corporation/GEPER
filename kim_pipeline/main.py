@@ -50,9 +50,27 @@ import sys
 from pathlib import Path
 from typing import Dict, Optional
 
+
 # What this component calls itself -- the same import-free constants the
 # reports use (pipeline/reporting/component_identity.py).
 from pipeline.reporting.component_identity import COMPONENT_NAME, PIPELINE_VERSION, SCOPE_LINE
+
+
+def _explain_missing_shared(exc: ModuleNotFoundError) -> bool:
+    """QA-ENV-008: the pipeline imports the repo-root ``shared`` package, which exists only after ``pip install -e .`` from the repo
+    root (or with the root on PYTHONPATH). A fresh checkout used to die deep in an import with a bare ``No module named 'shared'``;
+    say what to run instead. Returns True (after printing) only when THAT import is what failed, so ``--help``/``--version`` and any
+    other failure are untouched."""
+    if exc.name != "shared" and not (exc.name or "").startswith("shared."):
+        return False
+    print(
+        "ERROR: the 'shared' package is not importable.\n"
+        "  From the repository root run:  pip install -e .\n"
+        "  (or put the repository root on PYTHONPATH). See docs/TEST_ENVIRONMENT.md, 'Quick start'.",
+        file=sys.stderr,
+    )
+    return True
+
 
 logger = logging.getLogger("geper.main")
 
@@ -806,7 +824,13 @@ def cli() -> None:
     """Main entry point for the ``kim-pipeline`` console script (pyproject.toml)."""
     parser = _build_parser()
     args = parser.parse_args()
-    sys.exit(args.func(args))
+    try:
+        code = args.func(args)
+    except ModuleNotFoundError as exc:
+        if not _explain_missing_shared(exc):
+            raise
+        sys.exit(2)
+    sys.exit(code)
 
 
 if __name__ == "__main__":

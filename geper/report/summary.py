@@ -2927,6 +2927,7 @@ def generate_pdf(
     patient_meta: Optional[Union[Dict[str, Any], str]] = None,
     run_id: Optional[str] = None,
     logo_path: Optional[str] = None,
+    extra_flowables: Optional[List[Any]] = None,
 ) -> str:
     """
     Render `document` (the JSON document shape
@@ -3076,6 +3077,9 @@ def generate_pdf(
 
     for idx, variant_result in enumerate(variants, start=1):
         story.extend(_build_variant_section(idx, variant_result, styles))
+
+    if extra_flowables:  # the genomic analysis layers (report/unified_pdf.py), after the variant findings, before the sign-off
+        story.extend(extra_flowables)
 
     story.extend(_build_signoff_block(styles))
 

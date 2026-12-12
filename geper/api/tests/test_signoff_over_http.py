@@ -507,7 +507,8 @@ class TestAdapterWritesAgainstTheRealService:
             dao, clinical_conn, clinical["org_id"], clinical["admin"], "second-approver@org-a.test", ("Approver",)
         )
         adapter, approver = self._login(service, clinical, "second-approver@org-a.test")
-        adapter.approve_report(approver, clinical["report_id"], DOC_SHA)
+        for_signing = adapter.read_report_document(approver, clinical["report_id"])
+        adapter.approve_report(approver, clinical["report_id"], DOC_SHA, claims_digest=for_signing["claims_digest"])
         assert _report_row(clinical_conn, clinical["report_id"])[0] == "approved"
 
     def test_out_of_order_and_repeated_calls_are_the_domains_value_errors_and_change_nothing(
@@ -523,10 +524,11 @@ class TestAdapterWritesAgainstTheRealService:
             dao, clinical_conn, clinical["org_id"], clinical["admin"], "second-approver@org-a.test", ("Approver",)
         )
         adapter, approver = self._login(service, clinical, "second-approver@org-a.test")
-        adapter.approve_report(approver, clinical["report_id"], DOC_SHA)
+        digest = adapter.read_report_document(approver, clinical["report_id"])["claims_digest"]
+        adapter.approve_report(approver, clinical["report_id"], DOC_SHA, claims_digest=digest)
         approved = _report_row(clinical_conn, clinical["report_id"])
         for repeat in (
-            lambda: adapter.approve_report(approver, clinical["report_id"], DOC_SHA),
+            lambda: adapter.approve_report(approver, clinical["report_id"], DOC_SHA, claims_digest=digest),
             lambda: adapter.submit_for_review(approver, clinical["report_id"]),
         ):
             with pytest.raises((ValueError, AuthorizationError)):
@@ -733,6 +735,18 @@ class TestWriteErrorMapping:
                 )
             if path.endswith("/revision"):
                 return httpx.Response(200, json={"report_id": link["report_id"], "revision": {}})
+            if path.endswith("/document"):  # read just before the approval, for its claims_digest
+                return httpx.Response(
+                    200,
+                    json={
+                        "report_id": link["report_id"],
+                        "state": "under_review",
+                        "document_sha256": "0" * 64,
+                        "claims": [],
+                        "claims_digest": "1" * 64,
+                        "prepared_by_me": False,
+                    },
+                )
             if path == "/review/final-report/renderer-status":  # RPT-01: asked BEFORE anything is approved
                 return httpx.Response(200, json={"available": True})
             if path.endswith("/concurrence"):

@@ -1,0 +1,54 @@
+{
+  "section_state": "uncertain",
+  "section_state_reasons": [
+    "finding:detected:unclassified"
+  ],
+  "qc": {
+    "verdict": "pass",
+    "metrics": [
+      {
+        "name": "mean_chrM_depth",
+        "value": 1000.0,
+        "threshold": 500,
+        "verdict": "pass"
+      },
+      {
+        "name": "fraction_chrM_at_min_depth",
+        "value": 1.0,
+        "threshold": 0.95,
+        "verdict": "pass"
+      }
+    ]
+  },
+  "analysed_scope": [
+    "chrM:1-16569"
+  ],
+  "unanalysed_scope": [],
+  "record_counts": {
+    "detected": 1,
+    "uncertain": 0,
+    "unsupported": 0,
+    "invalid": 0
+  },
+  "findings": [
+    {
+      "finding_id": "chrM:3243:A:G",
+      "hgvs": "m.3243A>G",
+      "call_status": "detected",
+      "call_status_reasons": [],
+      "allele_fraction": 0.3,
+      "ci95_wilson": [
+        0.272407,
+        0.329124
+      ],
+      "heteroplasmy_state": "heteroplasmic",
+      "classification": "Not classified: population evidence not consulted",
+      "category": "unclassified",
+      "criteria": {
+        "PM2": "not_evaluated",
+        "BA1": "not_evaluated",
+        "BS1": "not_evaluated"
+      }
+    }
+  ]
+}

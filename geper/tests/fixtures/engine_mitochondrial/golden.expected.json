@@ -1,0 +1,162 @@
+{
+  "section_state": "uncertain",
+  "section_state_reasons": [
+    "finding:detected:uncertain",
+    "finding:uncertain:uncertain"
+  ],
+  "qc": {
+    "verdict": "pass",
+    "metrics": [
+      {
+        "name": "mean_chrM_depth",
+        "value": 989.984,
+        "threshold": 500,
+        "verdict": "pass"
+      },
+      {
+        "name": "fraction_chrM_at_min_depth",
+        "value": 0.98968,
+        "threshold": 0.95,
+        "verdict": "pass"
+      }
+    ]
+  },
+  "analysed_scope": [
+    "chrM:1-15999",
+    "chrM:16101-16499"
+  ],
+  "unanalysed_scope": [
+    [
+      "chrM:16000-16100",
+      "depth below threshold (100x; threshold source: synthetic engineering-test configuration (not a validated clinical threshold))"
+    ],
+    [
+      "chrM:16500-16569",
+      "depth below threshold (100x; threshold source: synthetic engineering-test configuration (not a validated clinical threshold))"
+    ]
+  ],
+  "record_counts": {
+    "detected": 5,
+    "uncertain": 1,
+    "unsupported": 0,
+    "invalid": 0
+  },
+  "findings": [
+    {
+      "finding_id": "chrM:263:A:G",
+      "hgvs": "m.263A>G",
+      "call_status": "detected",
+      "call_status_reasons": [],
+      "allele_fraction": 1.0,
+      "ci95_wilson": [
+        0.996173,
+        1.0
+      ],
+      "heteroplasmy_state": "homoplasmic",
+      "classification": "Benign (BA1: stand-alone population evidence)",
+      "category": "benign",
+      "criteria": {
+        "PM2": "not_triggered",
+        "BA1": "triggered",
+        "BS1": "not_triggered"
+      }
+    },
+    {
+      "finding_id": "chrM:310:T:TC",
+      "hgvs": "m.310_311insC",
+      "call_status": "detected",
+      "call_status_reasons": [],
+      "allele_fraction": 0.2,
+      "ci95_wilson": [
+        0.176377,
+        0.225919
+      ],
+      "heteroplasmy_state": "heteroplasmic",
+      "classification": "Uncertain significance on population evidence alone (PM2 met)",
+      "category": "uncertain",
+      "criteria": {
+        "PM2": "triggered",
+        "BA1": "not_triggered",
+        "BS1": "not_triggered"
+      }
+    },
+    {
+      "finding_id": "chrM:3243:A:G",
+      "hgvs": "m.3243A>G",
+      "call_status": "detected",
+      "call_status_reasons": [],
+      "allele_fraction": 0.3,
+      "ci95_wilson": [
+        0.272407,
+        0.329124
+      ],
+      "heteroplasmy_state": "heteroplasmic",
+      "classification": "Uncertain significance on population evidence alone",
+      "category": "uncertain",
+      "criteria": {
+        "PM2": "not_triggered",
+        "BA1": "not_triggered",
+        "BS1": "not_triggered"
+      }
+    },
+    {
+      "finding_id": "chrM:8993:T:G",
+      "hgvs": "m.8993T>G",
+      "call_status": "detected",
+      "call_status_reasons": [],
+      "allele_fraction": 0.05,
+      "ci95_wilson": [
+        0.03813,
+        0.065314
+      ],
+      "heteroplasmy_state": "low_level",
+      "classification": "Uncertain significance on population evidence alone (PM2 met)",
+      "category": "uncertain",
+      "criteria": {
+        "PM2": "triggered",
+        "BA1": "not_triggered",
+        "BS1": "not_triggered"
+      }
+    },
+    {
+      "finding_id": "chrM:12000:C:T",
+      "hgvs": "m.12000C>T",
+      "call_status": "uncertain",
+      "call_status_reasons": [
+        "strand imbalance: 100 forward and 0 reverse alt reads; each strand needs >= 3"
+      ],
+      "allele_fraction": 0.1,
+      "ci95_wilson": [
+        0.082909,
+        0.120152
+      ],
+      "heteroplasmy_state": "heteroplasmic",
+      "classification": "Uncertain significance on population evidence alone (PM2 met)",
+      "category": "uncertain",
+      "criteria": {
+        "PM2": "triggered",
+        "BA1": "not_triggered",
+        "BS1": "not_triggered"
+      }
+    },
+    {
+      "finding_id": "chrM:15326:A:G",
+      "hgvs": "m.15326A>G",
+      "call_status": "detected",
+      "call_status_reasons": [],
+      "allele_fraction": 0.99,
+      "ci95_wilson": [
+        0.981691,
+        0.994559
+      ],
+      "heteroplasmy_state": "homoplasmic",
+      "classification": "Benign (BA1: stand-alone population evidence)",
+      "category": "benign",
+      "criteria": {
+        "PM2": "not_triggered",
+        "BA1": "triggered",
+        "BS1": "not_triggered"
+      }
+    }
+  ]
+}

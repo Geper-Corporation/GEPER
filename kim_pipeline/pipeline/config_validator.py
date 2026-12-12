@@ -125,6 +125,39 @@ def _validate_alignment(cfg: dict, errors: list) -> None:
         errors.append(("alignment.preset", "must be a non-empty string (minimap2 preset)"))
 
 
+def _validate_genomic_extensions(cfg: dict, errors: list) -> None:
+    """`genomic_extensions` (pipeline/genomic_extensions). Absent section: disabled, nothing to check."""
+    ge = cfg.get("genomic_extensions")
+    if ge is None:
+        return
+    if not isinstance(ge, dict):
+        errors.append(("genomic_extensions", f"must be a mapping, got {type(ge).__name__}"))
+        return
+    for name in ("enabled", "mpileup", "idxstats", "bcftools_stats"):
+        if name in ge and not isinstance(ge[name], bool):
+            errors.append(
+                (f"genomic_extensions.{name}", f"must be true or false, got {ge[name]!r}")
+            )
+    for name, lo, hi in [
+        ("mpileup_min_base_quality", 0, 93),
+        ("mpileup_min_mapping_quality", 0, 255),
+    ]:
+        val = ge.get(name)
+        if val is not None and (
+            isinstance(val, bool) or not isinstance(val, int) or not lo <= val <= hi
+        ):
+            errors.append(
+                (f"genomic_extensions.{name}", f"must be an integer in [{lo}, {hi}], got {val!r}")
+            )
+    timeout = ge.get("timeout_seconds")
+    if timeout is not None and (
+        isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0
+    ):
+        errors.append(
+            ("genomic_extensions.timeout_seconds", f"must be a positive number, got {timeout!r}")
+        )
+
+
 def _validate_variant_calling(cfg: dict, errors: list) -> None:
     vc = cfg.get("variant_calling", {}) or {}
 
@@ -351,6 +384,7 @@ def validate_config(cfg: dict) -> None:
 
     _validate_alignment(cfg, errors)
     _validate_variant_calling(cfg, errors)
+    _validate_genomic_extensions(cfg, errors)
     _validate_acmg_thresholds(cfg, errors)
     _validate_evidence_engine(cfg, errors)
     _validate_reporting(cfg, errors)

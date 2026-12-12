@@ -145,7 +145,7 @@ class TestAdministratorGrantByAssign:
         refused = _refused(env, hospital.org, since)
         assert len(refused) == 1 and refused[0][5]["reason"] == "invalid_code"
         assert refused[0][5]["act"] == "administrator_grant" and refused[0][5]["target_id"] == str(person)
-        assert "000000" not in env.whole_audit_text()
+        assert env.audit_exposes("000000") == []
         # the existing code-check row is unchanged: a reason and nothing else
         failed = env.audit(hospital.org, "mfa_step_up_failed", since)
         assert failed and all(set(r[5]) == {"reason"} for r in failed)

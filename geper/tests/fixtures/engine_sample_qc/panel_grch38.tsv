@@ -1,0 +1,5 @@
+#assembly=GRCh38
+# SYNTHETIC fingerprint panel layout example; not a designed panel
+#chrom	pos	ref	alt
+chr1	3000000	A	G
+chr2	3000000	C	T

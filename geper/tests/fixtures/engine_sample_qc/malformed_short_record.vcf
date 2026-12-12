@@ -1,0 +1,6 @@
+##fileformat=VCFv4.2
+##SYNTHETIC=hand-written malformed record for refusal tests; no patient data
+##contig=<ID=chr1,length=248956422>
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	S1
+chr1	1000	.	A	G	50	PASS	.	GT:AD	0/1:10,10
+chr1	2000	.	C	T	50	PASS

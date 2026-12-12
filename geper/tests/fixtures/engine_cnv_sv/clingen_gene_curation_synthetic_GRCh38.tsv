@@ -1,0 +1,11 @@
+#ClinGen Gene Curation Results
+#08 Dec,2026
+#Genomic Locations are reported on GRCh38 (hg38): GCF_000001405.36
+# SYNTHETIC TEST DATA: invented genes, scores and regions for engine tests. Not real genomic data; no patient data.
+#Gene Symbol	Gene ID	cytoBand	Genomic Location	Haploinsufficiency Score	Haploinsufficiency Description	Triplosensitivity Score	Triplosensitivity Description	Date Last Evaluated
+HIGENE1	0	1p36	chr1:1000000-1100000	3	desc	0	desc	2026-01-01
+HIGENE2	0	1p36	chr1:2000000-2050000	3	desc	0	desc	2026-01-01
+HIGENE3	0	1p36	chr1:2500000-2560000	3	desc	0	desc	2026-01-01
+TSGENE1	0	1p36	chr1:3000000-3040000	0	desc	3	desc	2026-01-01
+SYNHI2	0	1p36	chr1:11000000-11050000	2	desc	0	desc	2026-01-01
+SYNNOLOC	0	1p36	tbd	3	desc	0	desc	2026-01-01

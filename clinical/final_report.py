@@ -77,7 +77,10 @@ def render_final_report(payload: Dict[str, Any]) -> RenderedFinalReport:
         # temporary directory: writable, private to the render, and gone with it (nothing about the report is left in a log file).
         env = dict(
             os.environ,
-            PYTHONPATH=str(root),
+            # the geper root, plus the repository root when the shared package sits there (the unified report imports `shared`)
+            PYTHONPATH=os.pathsep.join(
+                [str(root)] + ([str(root.parent)] if (root.parent / "shared").is_dir() else [])
+            ),
             PYTHONDONTWRITEBYTECODE="1",
             GEPER_LOG_DIR=os.path.join(work, "logs"),
         )

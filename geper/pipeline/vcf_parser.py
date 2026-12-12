@@ -12,6 +12,7 @@ CHROM  POS  ID  REF  ALT  QUAL  FILTER  INFO  [FORMAT  SAMPLE...]
 
 import gzip
 import re
+import sys
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -244,7 +245,11 @@ def _sample_allele_fraction(
     return _vaf_state(StageStatus.NOT_RUN, reason=_VAF_NO_AD_OR_AF_REASON, dp=dp)
 
 
-@dataclass
+# QA-OBS-007: a whole-genome VCF is millions of records, and `parse()` / the orchestrator keep every Variant for the run. `slots=True`
+# drops the per-instance __dict__ (a Variant carries no attribute beyond its declared fields; `dataclasses.replace` still works), and
+# the repeated short strings (chromosome, alleles, QUAL, FILTER) are interned where the Variant is built, so a million records share a
+# few hundred string objects instead of a million copies.
+@dataclass(slots=True)
 class Variant:
     """A single, already-normalized (one ALT per record) variant call."""
 
@@ -506,13 +511,13 @@ class VCFParser:
                 continue
 
             yield Variant(
-                chrom=chrom,
+                chrom=sys.intern(chrom),
                 pos=pos,
                 variant_id=variant_id,
-                ref=ref.upper(),
-                alt=alt.upper(),
-                qual=None if qual == "." else qual,
-                filter_status=None if filter_status == "." else filter_status,
+                ref=sys.intern(ref.upper()),
+                alt=sys.intern(alt.upper()),
+                qual=None if qual == "." else sys.intern(qual),
+                filter_status=None if filter_status == "." else sys.intern(filter_status),
                 info=info,
                 allele_fractions=self._allele_fractions(format_keys, sample_columns, alt_index, record_error),
             )
@@ -570,7 +575,9 @@ class VCFParser:
         for entry in info_field.split(";"):
             if "=" in entry:
                 key, _, value = entry.partition("=")
-                info[key] = value
+                info[sys.intern(key)] = (
+                    sys.intern(value) if len(value) <= 16 else value
+                )  # QA-OBS-007: INFO keys/short values repeat per record
             else:
-                info[entry] = "true"
+                info[sys.intern(entry)] = "true"
         return info

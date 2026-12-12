@@ -25,7 +25,7 @@ from __future__ import annotations
 import os
 import threading
 import uuid
-from typing import Iterator, Optional
+from typing import Iterator, List, Optional
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
 from fastapi.responses import JSONResponse
@@ -41,8 +41,9 @@ from clinical.data_access import (
     NotFoundError,
     Session,
 )
+from clinical.route_classes import BoundedBodyRoute
 
-router = APIRouter(prefix="/exceptions", tags=["exceptions"])
+router = APIRouter(prefix="/exceptions", tags=["exceptions"], route_class=BoundedBodyRoute)
 
 # A SECOND ROUTER IN THIS MODULE, AND IT CARRIES NO PREFIX. `router` above is
 # prefixed `/exceptions`, so a route outside that tree cannot live on it. The
@@ -52,7 +53,7 @@ router = APIRouter(prefix="/exceptions", tags=["exceptions"])
 # `auth_endpoints.py` is pinned by a structural guard NOT to import either
 # session dependency, precisely so that a login route can never grow into one
 # that accepts a session.
-session_router = APIRouter(tags=["authentication"])
+session_router = APIRouter(tags=["authentication"], route_class=BoundedBodyRoute)
 
 
 class ExceptionListItem(BaseModel):
@@ -585,6 +586,30 @@ def staff_me(session: Session = Depends(_get_session)) -> CallerIdentity:
     return CallerIdentity(user_id=str(session.user_id), org_id=str(session.org_id))
 
 
+class CallerAccess(BaseModel):
+    """The caller's OWN roles and the capabilities they grant. A hint for which screens to show: every route still checks the role itself,
+    and a role revoked mid-session disappears here on the next call."""
+
+    user_id: str
+    org_id: str
+    roles: List[str]
+    capabilities: List[str]
+
+
+@session_router.get(
+    "/auth/me/roles",
+    response_model=CallerAccess,
+    summary="The authenticated STAFF caller's own roles and what they may do",
+    responses={401: {"model": ErrorResponse, "description": "Not authenticated"}},
+)
+def staff_my_roles(session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)) -> CallerAccess:
+    """`DataAccess.read_own_access`, and nothing else. No parameter and no body, so it cannot be pointed at anybody else."""
+    access = dao.read_own_access(session)
+    return CallerAccess(
+        user_id=str(access["user_id"]), org_id=str(access["org_id"]), roles=access["roles"], capabilities=access["capabilities"]
+    )
+
+
 @session_router.get(
     "/auth/me/signing-identity",
     response_model=SigningIdentity,
@@ -699,16 +724,14 @@ def get_exceptions_for_order(
         )
 
     try:
-        # Check order exists
-        order = dao.get_order(session, order_uuid)
-        if order is None:
+        # Get exceptions with event history. The audited DAO read runs FIRST, so a probe for an absent or foreign order leaves an audit row in the
+        # caller's own organisation (INDIA-READINESS audit coverage); the existence check, which only decides 404 versus an empty list, follows it.
+        exception_dtos = dao.get_exceptions_for_order(session, order_uuid)
+        if not exception_dtos and dao.get_order(session, order_uuid) is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Order {order_id} not found",
             )
-
-        # Get exceptions with event history
-        exception_dtos = dao.get_exceptions_for_order(session, order_uuid)
 
         # Convert DTOs to response models
         result = []
@@ -745,7 +768,7 @@ def get_exceptions_for_order(
     except NotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found",
+            detail=f"Order {order_id} not found",
         )
     except AuthorizationError:
         # AUTH-01: the role gate lives in the DAO and runs before any row is read, so this says nothing about the target.

@@ -256,6 +256,18 @@ class TestTheOrdererCreatesPlacesAndCancelsAnOrder:
         assert _order_row(conn, order_id)[5] == "cancelled"
         assert client.post(f"/clinic/orders/{order_id}/cancellation", cookies=cookie).status_code == 400
 
+    def test_a_cancellation_can_carry_the_reason_the_patient_will_read(self, client, world, conn):
+        test_id = _make_test(client, world)
+        cookie = _cookies(_orderer_cookie(client, world))
+        made = lambda: client.post("/clinic/orders", json=_order_body(world, "a", test_id), cookies=cookie).json()["order_id"]  # noqa: E731
+        order_id = made()
+        assert client.post(f"/clinic/orders/{order_id}/cancellation", json={"reason": " Sample not collected. "}, cookies=cookie).status_code == 204
+        assert conn.execute("SELECT cancellation_reason FROM orders WHERE order_id = %s", (order_id,)).fetchone()[0] == "Sample not collected."
+        too_long = made()
+        assert client.post(f"/clinic/orders/{too_long}/cancellation", json={"reason": "x" * 301}, cookies=cookie).status_code == 400
+        assert client.post(f"/clinic/orders/{too_long}/cancellation", json={"reason": "x", "extra": 1}, cookies=cookie).status_code == 422
+        assert _order_row(conn, too_long)[5] == "draft"
+
     def test_the_audit_rows_name_the_orderer(self, client, world, conn):
         test_id = _make_test(client, world)
         cookie = _cookies(_orderer_cookie(client, world))

@@ -90,16 +90,23 @@ class TestFreshApplyAndTheLedger:
         from clinical.tests.migration_db import connect, scratch_database
 
         with scratch_database("onb_fresh") as dsn, connect(dsn) as c:
-            assert migrate.migrate(c) == tuple(range(1, 26))  # 0025 (ONB-41 + ONB-51) is the 25th
+            assert migrate.migrate(c) == tuple(range(1, 47))  # 0046 (analysis requests, staff UI route 4) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0033 (BE-011 incident fields) and 0032 (BE-008 shared rate limits) follows 0031; 0028 (audit-log anchoring), 0029 (guardian consent), 0030 (request periods) and 0031 (breach ledger) follow 0027; 0025 (ONB-41 + ONB-51) is the 25th; 0026 (genomic result documents) the 26th; 0027 (DPDP Data Principal requests) the 27th; 0034-0037 (QA-OBS-004 client context, QA-BUG-010 failed QC final, QA-BUG-002 duplicate decisions, India DOB timezone) follow 0033; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
             c.commit()
             ledger = history(c)
             files = migrate.discover()
             assert [(m.version, m.name, m.checksum) for m in files] == ledger
-            assert ledger[-2][:2] == (24, "platform_operators_and_onboarding")
-            assert ledger[-1][:2] == (25, "platform_credential_verifier_and_onboarding_audit")
+            # indexed by version (the ledger is in version order), so a later migration does not move these
+            assert ledger[23][:2] == (24, "platform_operators_and_onboarding")
+            assert ledger[24][:2] == (25, "platform_credential_verifier_and_onboarding_audit")
+            assert ledger[25][:2] == (26, "genomic_result_documents")  # migration 0026
+            assert ledger[26][:2] == (27, "data_principal_requests")  # migration 0027
+            assert ledger[27][:2] == (28, "audit_log_anchoring")  # migration 0028
+            assert ledger[28][:2] == (29, "guardian_consent")
+            assert ledger[29][:2] == (30, "data_principal_request_periods")
+            assert ledger[30][:2] == (31, "breach_reporting_workflow")
             # the checksum is the LF-normalised SHA-256 of the file's bytes
             raw = MIGRATION.read_bytes()
-            assert ledger[-2][2] == hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() == migrate.checksum_of(raw)
+            assert ledger[23][2] == hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest() == migrate.checksum_of(raw)
             state = migrate.inspect_state(c)
             assert state.ok and not state.pending and state.current_version == max(m.version for m in files), (
                 state
@@ -204,7 +211,7 @@ class TestUpgradeFromTheStateAfter0023:
         with scratch_database("onb_upgrade") as dsn, connect(dsn) as c:
             migrate.migrate(c, _upto(23))
             c.commit()
-            assert migrate.inspect_state(c).pending == (24, 25)
+            assert migrate.inspect_state(c).pending == (24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46)  # 0046 (analysis requests) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0040 (patient report summaries) follows 0039; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
             active, disabled = _world_at_0023(c)
             columns = _preexisting_columns(c)
             before = data_digest(c, columns)
@@ -348,6 +355,9 @@ class TestRollbackThenReapply:
             c.commit()
             for role in ("clinical_web", "clinical_worker"):
                 assert not c.execute("SELECT has_table_privilege(%s, 'organisations', 'INSERT')", (role,)).fetchone()[0]
+            # 0044 (hospital directory) references `platform_operators`, so it is rolled back before 0024
+            c.execute((ROLLBACK.parent / "0045_record_provenance.rollback.sql").read_text(encoding="utf-8"))  # 0045 is the newest
+            c.execute((ROLLBACK.parent / "0044_hospital_directory.rollback.sql").read_text(encoding="utf-8"))
             c.execute(ROLLBACK.read_text(encoding="utf-8"))
             c.commit()
             for role in ("clinical_web", "clinical_worker"):

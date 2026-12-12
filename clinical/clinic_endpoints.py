@@ -233,20 +233,31 @@ WHAT IS NOT HERE, AND WHY — each is a card, not an oversight.
 
 from __future__ import annotations
 
-from typing import Optional
+from datetime import datetime
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict
 
 from clinical.admin_endpoints import _forbidden, _not_found, _target
-from clinical.data_access import AuthorizationError, DataAccess, NotFoundError, Session
+from clinical.data_access import (
+    AuthorizationError,
+    DataAccess,
+    GuardianConsentError,
+    GuardianConsentRequired,
+    NotFoundError,
+    PossibleDuplicatePatientError,
+    Session,
+)
 from clinical.endpoints import _get_data_access, _get_session
+from clinical.route_classes import BoundedBodyRoute
 
 # PREFIXED, so that every clinician-facing act is visibly so in the route
 # census and in any access log, and so that a reverse proxy or a future
 # network policy can speak about the whole surface in one rule. It is not an
 # authorisation statement -- see the module docstring.
-router = APIRouter(prefix="/clinic", tags=["clinic"])
+router = APIRouter(prefix="/clinic", tags=["clinic"], route_class=BoundedBodyRoute)
 
 
 # ─── request and response models ─────────────────────────────────────────────
@@ -357,6 +368,47 @@ class ErrorResponse(BaseModel):
 # ─── the routes ──────────────────────────────────────────────────────────────
 
 
+def _duplicate_409(exc: PossibleDuplicatePatientError) -> HTTPException:
+    """
+    QA-BUG-002: not an error in the input and not a refusal for good -- the registering clinician must decide. Only THIS organisation's candidates are
+    named (id and registration time); the name, date of birth and sex are the caller's own input. Nothing was written.
+    """
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "message": str(exc),
+            "candidates": [{"patient_id": str(c["patient_id"]), "created_at": c["created_at"].isoformat()} for c in exc.candidates],
+            "decisions": {
+                "register_anyway": "POST /clinic/patients/duplicate-registration (name, dob, sex, reason)",
+                "use_existing": "POST /clinic/patients/duplicate-resolution (name, dob, sex, patient_id, reason)",
+            },
+        },
+    )
+
+
+class DuplicateRegistrationRequest(BaseModel):
+    """QA-BUG-002: register a patient the clinician states is a DIFFERENT person from the candidates the 409 listed. `reason` is required."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    dob: str
+    sex: str
+    reason: str
+
+
+class DuplicateResolutionRequest(BaseModel):
+    """QA-BUG-002: the clinician states the person IS one of the candidates already registered. No patient row is made. `reason` is required."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    dob: str
+    sex: str
+    patient_id: str
+    reason: str
+
+
 @router.post(
     "/patients",
     status_code=status.HTTP_201_CREATED,
@@ -367,6 +419,7 @@ class ErrorResponse(BaseModel):
         400: {"model": ErrorResponse, "description": "Unknown sex code, or a date of birth that is not ISO-8601"},
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
+        409: {"description": "A patient with the same name, date of birth and sex exists in this organisation; a decision is required"},
     },
 )
 def register_patient(
@@ -396,6 +449,73 @@ def register_patient(
         patient_id = dao.create_patient(session, body.name, body.dob, body.sex)
     except AuthorizationError:
         raise _forbidden()
+    except PossibleDuplicatePatientError as exc:
+        raise _duplicate_409(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return PatientRegistered(patient_id=str(patient_id))
+
+
+@router.post(
+    "/patients/duplicate-registration",
+    status_code=status.HTTP_201_CREATED,
+    response_model=PatientRegistered,
+    summary="Register a patient the clinician states is NOT a duplicate of the candidates listed (Orderer; reason required, audited)",
+    responses={
+        400: {"model": ErrorResponse, "description": "Missing reason, bad date or sex"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+    },
+)
+def register_patient_despite_duplicate(
+    body: DuplicateRegistrationRequest,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PatientRegistered:
+    """`DataAccess.create_patient` with the clinician's reasoned `register_anyway` decision, and nothing else."""
+    try:
+        patient_id = dao.create_patient(
+            session,
+            body.name,
+            body.dob,
+            body.sex,
+            duplicate_decision={"action": "register_anyway", "reason": body.reason},
+        )
+    except AuthorizationError:
+        raise _forbidden()
+    except PossibleDuplicatePatientError as exc:  # cannot happen with a valid decision; kept so a race never becomes a 500
+        raise _duplicate_409(exc)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return PatientRegistered(patient_id=str(patient_id))
+
+
+@router.post(
+    "/patients/duplicate-resolution",
+    status_code=status.HTTP_200_OK,
+    response_model=PatientRegistered,
+    summary="State that the person IS an already-registered candidate: no new patient is made (Orderer; reason required, audited)",
+    responses={
+        400: {"model": ErrorResponse, "description": "Missing reason, bad date or sex"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not a candidate of this organisation for these details"},
+    },
+)
+def resolve_duplicate_patient(
+    body: DuplicateResolutionRequest,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PatientRegistered:
+    """`DataAccess.resolve_duplicate_patient`, and nothing else. `patient_id` goes through `_target` like every identifier here."""
+    try:
+        patient_id = dao.resolve_duplicate_patient(
+            session, body.name, body.dob, body.sex, _target(body.patient_id), body.reason
+        )
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return PatientRegistered(patient_id=str(patient_id))
@@ -451,6 +571,8 @@ def record_consent(
         raise _forbidden()
     except NotFoundError:
         raise _not_found()
+    except GuardianConsentRequired as exc:  # DPDP s.9: a minor's consent needs a valid guardian authorisation first (answered after the role gate)
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except (
         ValueError
     ) as exc:  # AUTH-09 follow-up: an over-long / NUL scope is the caller's, answered after the role gate
@@ -525,6 +647,15 @@ class TestListItem(BaseModel):
     assembly: str
     status: str
     genes: list[str]
+
+
+class CancelOrderRequest(BaseModel):
+    """The OPTIONAL body of `POST /clinic/orders/{order_id}/cancellation`. `reason` is shown to the patient, so write it for them
+    (at most 300 characters; checked by `cancel_order` after the role gate, not here, for the reason `OrderRequest` gives)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Optional[str] = None
 
 
 class OrderRequest(BaseModel):
@@ -665,12 +796,13 @@ def place_order(
 )
 def cancel_order(
     order_id: str,
+    payload: Optional[CancelOrderRequest] = None,
     session: Session = Depends(_get_session),
     dao: DataAccess = Depends(_get_data_access),
 ) -> Response:
     target = _target(order_id)
     try:
-        dao.cancel_order(session, target)
+        dao.cancel_order(session, target, payload.reason if payload else None)
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:
@@ -937,6 +1069,63 @@ def get_order(
     return _order_view(row)
 
 
+class OrderReportItem(BaseModel):
+    """One report reached from an order. `kind` is original, reanalysis or amendment; `superseded_by` names the
+    latest approved or released amendment of this report (a draft amendment supersedes nothing)."""
+
+    report_id: str
+    state: str
+    is_retracted: bool
+    created_at: str
+    approved_at: Optional[str] = None
+    released_at: Optional[str] = None
+    kind: str
+    superseded_by: Optional[str] = None
+
+
+class OrderReports(BaseModel):
+    order_id: str
+    reports: list[OrderReportItem]
+
+
+@router.get(
+    "/orders/{order_id}/reports",
+    response_model=OrderReports,
+    summary="The reports reached from one order of the caller's own organisation (Orderer, Lab technician, Interpreter, Approver, Auditor)",
+    responses=_DETAIL_RESPONSES,
+)
+def list_order_reports(
+    order_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> OrderReports:
+    """`DataAccess.list_order_reports`, and nothing else. An order with no report yet is an empty list; an unknown
+    or another organisation's order is 404. Read-only: states and dates, no report content."""
+    target = _target(order_id)
+    try:
+        rows = dao.list_order_reports(session, target)
+    except AuthorizationError:
+        raise _forbidden()
+    if rows is None:
+        raise _not_found()
+    return OrderReports(
+        order_id=str(target),
+        reports=[
+            OrderReportItem(
+                report_id=str(r["report_id"]),
+                state=r["state"],
+                is_retracted=r["is_retracted"],
+                created_at=_iso(r["created_at"]),
+                approved_at=_iso(r["approved_at"]),
+                released_at=_iso(r["released_at"]),
+                kind=r["kind"],
+                superseded_by=_text(r["superseded_by"]),
+            )
+            for r in rows
+        ],
+    )
+
+
 @router.get(
     "/patients/{patient_id}/consents",
     response_model=ConsentPage,
@@ -991,3 +1180,167 @@ def get_consent(
     if row is None:
         raise _not_found()
     return _consent_view(row)
+
+
+# ─── INDIA-READINESS / DPDP s.9, Rules 10-12: consent for a child through a guardian (migration 0029) ─────────────────────────
+# The policy that decides what counts (accepted verification methods, whether verification is required, the age of majority, the mode) is
+# DATA set by an Administrator with the organisation's counsel: these routes record and read; they do not decide what the law requires.
+
+
+class GuardianPolicyBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: str
+    age_of_majority: int
+    verification_required: bool
+    accepted_methods: list[str]
+    require_separate_verifier: bool
+    authorisation_valid_days: Optional[int] = None
+    legal_basis_note: str = ""
+
+
+class GuardianBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    full_name: str
+    relationship: str
+    contact: Optional[str] = None
+    identity_evidence_ref: Optional[str] = None
+
+
+class GuardianAuthorisationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    guardian_id: str
+    scope: str
+    method: str
+    valid_until: Optional[datetime] = None
+
+
+class GuardianVerificationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: str
+    verification_ref: Optional[str] = None
+    note: str
+
+
+class GuardianWithdrawalBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str
+
+
+def _guardian_refusal(exc: Exception) -> HTTPException:
+    if isinstance(exc, AuthorizationError):
+        return _forbidden()
+    if isinstance(exc, NotFoundError):
+        return _not_found()
+    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.get("/guardian-consent-policy", summary="The organisation's current guardian-consent policy (the defaults until one is set)")
+def read_guardian_consent_policy(
+    session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+) -> Any:
+    try:
+        return jsonable_encoder(dao.get_guardian_consent_policy(session))
+    except AuthorizationError:
+        raise _forbidden()
+
+
+@router.put("/guardian-consent-policy", summary="Set the guardian-consent policy: a new version, Administrator only")
+def set_guardian_consent_policy(
+    body: GuardianPolicyBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+) -> Any:
+    try:
+        return jsonable_encoder(
+            dao.set_guardian_consent_policy(
+                session,
+                body.mode,
+                body.age_of_majority,
+                body.verification_required,
+                body.accepted_methods,
+                body.require_separate_verifier,
+                body.authorisation_valid_days,
+                body.legal_basis_note,
+            )
+        )
+    except (AuthorizationError, GuardianConsentError, ValueError) as exc:
+        raise _guardian_refusal(exc)
+
+
+@router.post("/patients/{patient_id}/guardians", status_code=status.HTTP_201_CREATED, summary="Record a patient's guardian (Orderer)")
+def record_guardian(
+    patient_id: str, body: GuardianBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+) -> Any:
+    try:
+        return jsonable_encoder(
+            dao.record_guardian(session, _target(patient_id), body.full_name, body.relationship, body.contact, body.identity_evidence_ref)
+        )
+    except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
+        raise _guardian_refusal(exc)
+
+
+@router.post(
+    "/patients/{patient_id}/guardian-authorisations",
+    status_code=status.HTTP_201_CREATED,
+    summary="Record a guardian's authorisation of consent for a scope: pending until verified (Orderer)",
+)
+def record_guardian_authorisation(
+    patient_id: str,
+    body: GuardianAuthorisationBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> Any:
+    try:
+        return jsonable_encoder(
+            dao.record_guardian_authorisation(
+                session, _target(patient_id), _target(body.guardian_id), body.scope, body.method, body.valid_until
+            )
+        )
+    except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
+        raise _guardian_refusal(exc)
+
+
+@router.get("/patients/{patient_id}/guardian-authorisations", summary="A patient's guardians, authorisations, history and the consents each backs")
+def list_guardian_authorisations(
+    patient_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+) -> Any:
+    try:
+        return jsonable_encoder(dao.list_guardian_authorisations(session, _target(patient_id)))
+    except (AuthorizationError, NotFoundError, ValueError) as exc:
+        raise _guardian_refusal(exc)
+
+
+@router.post("/guardian-authorisations/{authorisation_id}/verification", summary="Verify or reject an authorisation, once (Administrator, Legal and Privacy)")
+def verify_guardian_authorisation(
+    authorisation_id: str,
+    body: GuardianVerificationBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> Any:
+    try:
+        return jsonable_encoder(
+            dao.verify_guardian_authorisation(session, _target(authorisation_id), body.outcome, body.verification_ref, body.note)
+        )
+    except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
+        raise _guardian_refusal(exc)
+
+
+@router.post("/guardian-authorisations/{authorisation_id}/withdrawal", summary="Withdraw an authorisation and the consents resting on it")
+def withdraw_guardian_authorisation(
+    authorisation_id: str,
+    body: GuardianWithdrawalBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> Any:
+    try:
+        return jsonable_encoder(dao.withdraw_guardian_authorisation(session, _target(authorisation_id), body.reason))
+    except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
+        raise _guardian_refusal(exc)
+
+
+@router.get("/guardian-reconsent-due", summary="Guardian-given consents whose patient has since reached the age of majority")
+def list_consents_needing_reconsent(
+    session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+) -> Any:
+    try:
+        return jsonable_encoder(dao.list_consents_needing_reconsent(session))
+    except AuthorizationError:
+        raise _forbidden()

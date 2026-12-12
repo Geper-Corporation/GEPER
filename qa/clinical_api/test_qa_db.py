@@ -61,11 +61,9 @@ def test_application_roles_cannot_rewrite_audit_log(env):
             assert env.scalar("SELECT has_table_privilege(%s,'audit_log',%s)", (r, priv)) is False, (r, priv)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="QA-FINDING-003: audit_log has no immutability trigger; the table OWNER/superuser can UPDATE and DELETE audit rows (protection is grants-only)",
-)
 def test_audit_log_is_tamper_proof_even_for_the_owner(env):
+    """QA-FINDING-003, migration 0028: the append-only trigger refuses the owner's ordinary UPDATE/DELETE/TRUNCATE. It does NOT stop a
+    superuser who disables the trigger -- that is detected, not prevented, by the external anchors (docs/AUDIT_LOG_INTEGRITY.md)."""
     h = Hospital(env)
     assert attempt(env, "UPDATE audit_log SET action='tampered' WHERE org_id=%s", (h.org,))[0] == "err"
     assert attempt(env, "DELETE FROM audit_log WHERE org_id=%s", (h.org,))[0] == "err"

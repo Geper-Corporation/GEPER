@@ -46,6 +46,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from config import CONFIG
+from pipeline import offline_bundle
 from pipeline.variant_normalization import bare_spdi
 from pipeline.vcf_parser import Variant
 from utils.exceptions import ExternalAPIError
@@ -196,7 +197,14 @@ class DbSNPClient:
             term = f"{chrom}[CHR] AND {variant.pos - 1}:{variant.pos + 1}[{position_field}]"
         else:
             term = f"{chrom}[CHR] AND {variant.pos}[{position_field}]"
-        uids = self._esearch(term)
+        offline = offline_bundle.offline_enabled()
+        search_source = "offline_bundle" if offline else "esearch"
+        offline_candidates: List[Dict[str, Any]] = []
+        if offline:
+            offline_candidates = self._offline_candidates(variant, assembly)
+            uids = [c["uid"] for c in offline_candidates]
+        else:
+            uids = self._esearch(term)
 
         if not uids:
             logger.info(f"No dbSNP record found for '{term}'.")
@@ -204,7 +212,7 @@ class DbSNPClient:
                 "rsid": None,
                 "found": False,
                 "match_status": DbSNPMatchStatus.NOT_FOUND.value,
-                "source": "esearch",
+                "source": search_source,
                 "detail": None,
                 "record_count": 0,
                 "matched_record_count": 0,
@@ -213,7 +221,7 @@ class DbSNPClient:
                 "primary_record": None,
             }
 
-        candidates = self._esummary(uids, variant, assembly)
+        candidates = offline_candidates if offline else self._esummary(uids, variant, assembly)
         matched = [c for c in candidates if c.get("variant_match") is True]
 
         if matched:
@@ -236,7 +244,7 @@ class DbSNPClient:
             "rsid": rsid,
             "found": match_status == DbSNPMatchStatus.MATCHED,
             "match_status": match_status.value,
-            "source": "esearch",
+            "source": search_source,
             "detail": detail,
             "record_count": len(candidates),
             "matched_record_count": len(matched),
@@ -452,8 +460,49 @@ class DbSNPClient:
             records.append(record)
         return records
 
+    def _offline_candidates(self, variant: Variant, assembly: Optional[str]) -> List[Dict[str, Any]]:
+        """
+        Offline mode: the candidates at the variant's position, read from the bundle's dbSNP VCF over the same window the
+        online `esearch` uses (the position, or position +/-1 for an indel). Each candidate carries the `spdi` field in
+        esummary's shape, so `_variant_match` decides the match exactly as it does online. The bundle holds GRCh38 only;
+        a GRCh37 run gets an `OfflineDataError` (see OFFLINE_MODE.md: GRCh37 rsID attribution is the PIPE-08 question).
+        """
+        from pipeline.hgvs_utils import refseq_chrom_accession  # local: hgvs_utils pulls in PVS1/PS1 models
+
+        vcf, _, build = offline_bundle.dbsnp_vcf(assembly)
+        accession = refseq_chrom_accession(offline_bundle.bare_chrom(variant.chrom), build)
+        if accession is None:
+            raise offline_bundle.OfflineDataError(
+                f"Contig '{variant.chrom}' has no {build} RefSeq accession, so the offline dbSNP copy cannot be searched."
+            )
+        lo, hi = variant.pos, variant.pos
+        if len(variant.ref) != len(variant.alt) and variant.pos > 1:
+            lo, hi = variant.pos - 1, variant.pos + 1
+        spdis: Dict[str, List[str]] = {}
+        for row in vcf.rows(accession, lo, hi):
+            if lo <= row.pos <= hi and row.alts:
+                spdis.setdefault(row.rsid, []).append(row.spdi())
+        candidates: List[Dict[str, Any]] = []
+        for rsid in sorted(spdis, key=lambda r: int(r[2:]) if r[2:].isdigit() else 0):
+            entry = {"spdi": ",".join(spdis[rsid])}
+            candidates.append(
+                {
+                    "uid": rsid[2:],
+                    "rsid": rsid,
+                    "spdi": entry["spdi"],
+                    "clinical_significance": None,
+                    "genes": [],
+                    "variant_match": self._variant_match(entry, variant, assembly),
+                }
+            )
+        return candidates
+
     def _fetch_variation_detail(self, rsid: str) -> Optional[Dict[str, Any]]:
         """Fetch richer detail (alleles, frequency, gene context) for a known rsID."""
+        if offline_bundle.offline_enabled():
+            # The Variation Services detail has no bulk equivalent in the bundle; offline it is left unset, the same
+            # outcome as a failed online detail fetch. The dbSNP release is recorded in the run's provenance instead.
+            return None
         numeric_id = rsid.lstrip("rs")
         url = f"{self.variation_base}/refsnp/{numeric_id}"
         try:

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 
 import pytest
 
@@ -85,6 +86,18 @@ def _audit(conn, like="staff_%"):
         rows = cur.fetchall()
     conn.rollback()
     return rows
+
+
+_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _dump_without_uuids(rows):
+    """Text dump of audit rows with UUID-shaped identifiers removed.
+
+    Random UUIDv4 resource/org/user ids can contain digit runs such as "1990" by chance; they are identifiers,
+    not data, so they must not trip substring checks for seeded values.
+    """
+    return _UUID_RE.sub("<uuid>", json.dumps(rows, default=str))
 
 
 @pytest.fixture()
@@ -551,7 +564,11 @@ class TestEveryReadIsAuditedWithNoPayload:
         _get(client, world, "orderer", f"/clinic/orders/{seeded['order']}")
         _get(client, world, "labtech", f"/lab/samples/{seeded['sample']}")
         _get(client, world, "orderer", f"/clinic/patients/{seeded['patient']}/consents?scope=research&status=withdrawn")
-        dump = json.dumps(_audit(conn), default=str)
+        rows = _audit(conn)
+        assert rows
+        # Every row must carry an empty payload, so the substring check below cannot pass vacuously.
+        assert all(r[4] == "{}" for r in rows), [(r[0], r[4]) for r in rows]
+        dump = _dump_without_uuids(rows)
         for secret in ("Second", "Patient A", "1985", "1990", INDICATION, QC_REASON, "research", "withdrawn"):
             assert secret not in dump, secret
 

@@ -1375,6 +1375,15 @@ class TestTheCatalogueSaysWhatTheBehaviourProved:
             # MIGRATION 0024 (hospital onboarding): `staff_invitations` is keyed by `invitation_id` alone and no table refers to an invitation, so there is no
             # foreign key a composite (org_id, invitation_id) key could anchor; its own foreign keys are all composite (org_id, user_id) into `users`
             "staff_invitations",
+            # MIGRATION 0027 (DPDP): `data_principal_request_events` is keyed by `event_id` alone and no table refers to an event; its foreign keys are the
+            # composite (org_id, request_id) into `data_principal_requests` (which does carry UNIQUE (org_id, request_id)) and (org_id, actor_id) into `users`
+            "data_principal_request_events",
+            # MIGRATIONS 0029 and 0031 (INDIA COMPLIANCE ENGINEERING): four append-only ledger tables keyed by their own row id alone, to which no table refers.
+            # Each one's foreign keys are composite (org_id, ...) into the table it belongs to (and into `users`), so the organisation cannot be crossed.
+            "guardian_authorisation_events",
+            "breach_evidence",
+            "breach_report_events",
+            "breach_notice_deliveries",
             "test_genes",  # gained org_id at migration 0013 (DBP-32); its key is still gene_id alone
             "totp_backup_codes",
         }, still_lacking

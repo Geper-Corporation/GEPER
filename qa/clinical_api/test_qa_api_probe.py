@@ -202,7 +202,6 @@ def test_patient_validation(env, make_client):
         assert r.status_code in (400, 422), (str(b)[:80], r.status_code, r.text[:100])
 
 
-@pytest.mark.xfail(strict=True, reason="QA-BUG-001: a date of birth in the future (2999-01-01) is accepted (201)")
 def test_future_date_of_birth_is_rejected(env, make_client):
     c = _orderer(env, make_client, Hospital(env))
     assert c.post("/clinic/patients", json={"name": "Future", "dob": "2999-01-01", "sex": "F"}).status_code in (
@@ -211,15 +210,22 @@ def test_future_date_of_birth_is_rejected(env, make_client):
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="QA-BUG-002: identical name+dob+sex registered twice creates two patient rows (no duplicate detection)",
-)
 def test_duplicate_patient_is_detected(env, make_client):
+    # QA-BUG-002 (FIXED): the same normalised name + dob + sex in one organisation is a 409 that writes nothing; the clinician decides.
+    # Replacement coverage for the former strict xfail: clinical/tests/test_qa_bug_002_duplicate_patient_decision.py (39 tests).
     c = _orderer(env, make_client, Hospital(env))
     ok = {"name": "Asha Rao", "dob": "1990-05-04", "sex": "F"}
-    assert c.post("/clinic/patients", json=ok).status_code == 201
-    assert c.post("/clinic/patients", json=ok).status_code in (409, 422)
+    first = c.post("/clinic/patients", json=ok)
+    assert first.status_code == 201
+    before = env.scalar("SELECT count(*) FROM patients")
+    again = c.post("/clinic/patients", json={**ok, "name": "  ASHA  rao "})
+    assert again.status_code == 409
+    assert [x["patient_id"] for x in again.json()["detail"]["candidates"]] == [first.json()["patient_id"]]
+    assert env.scalar("SELECT count(*) FROM patients") == before, "a detected duplicate must write nothing"
+    # never hard-blocked: a reasoned clinician decision registers a genuinely different person
+    forced = c.post("/clinic/patients/duplicate-registration", json={**ok, "reason": "twin"})
+    assert forced.status_code == 201
+    assert forced.json()["patient_id"] != first.json()["patient_id"]
 
 
 @pytest.mark.parametrize("payload", SQLI)

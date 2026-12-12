@@ -434,3 +434,24 @@ class TestOperatorPrerequisitesAreReportedBeforeTheWindow:
                 assert c.execute("SELECT max(version) FROM schema_migrations").fetchone()[0] == 12
             assert migration_preflight.main(["--details", "13"]) == 5
             assert "prerequisite 0013: ACTION REQUIRED" in capsys.readouterr().out
+
+
+class TestMigration0026Prerequisites:
+    """0026 creates `genomic_result_documents` and its trigger function; a stray copy of either is a CONFLICT learned before the
+    window, never adopted. Nothing is reported for a database where 0026 is not pending or nothing stands in its way."""
+
+    def test_a_stray_table_or_function_is_a_conflict_and_a_clean_database_has_none(self):
+        with scratch_database("rem_pre") as dsn:
+            assert _findings(dsn, (26,)) == []
+            with connect(dsn) as c:
+                c.execute("CREATE TABLE public.genomic_result_documents (x int)")
+                c.execute(
+                    "CREATE FUNCTION public.genomic_result_documents_immutable() RETURNS trigger LANGUAGE plpgsql "
+                    "AS $$ BEGIN RETURN NULL; END $$"
+                )
+                c.commit()
+            found = _findings(dsn, (26,))
+            assert [(f.version, f.severity) for f in found] == [(26, "CONFLICT"), (26, "CONFLICT")], found
+            assert "genomic_result_documents already exists" in found[0].label
+            assert "genomic_result_documents_immutable() already exists" in found[1].label
+            assert _findings(dsn, (13,)) == [], "only a pending 0026 reports it"

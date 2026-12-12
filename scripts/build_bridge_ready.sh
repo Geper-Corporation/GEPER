@@ -58,6 +58,8 @@ if [ ! -d "$SEED" ]; then
   echo "       The seed is untracked and exists in no repository; see the" >&2
   echo "       'offline model-cache seed' section of DOCKER.md for what it" >&2
   echo "       is and what is known about regenerating it." >&2
+  echo "       To make one (needs internet once): scripts/build_model_cache_seed.py fetch," >&2
+  echo "       as docs/ONSITE_OFFLINE_INSTALL.md, step 2, shows." >&2
   exit 1
 fi
 

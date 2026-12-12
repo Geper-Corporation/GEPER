@@ -52,6 +52,13 @@ BOUND_REQUIRED = {
     ),
     "platform_register_organisation": ("'X Hospital'", "NULL", "'{}'::jsonb"),
     "platform_update_organisation": ("gen_random_uuid()", "'{}'::jsonb", "now()"),
+    "platform_set_organisation_timezone": ("gen_random_uuid()", "'UTC'"),  # MIGRATION 0037
+    # 0044: the hospital directory listing
+    "platform_directory_get": ("gen_random_uuid()",),
+    "platform_directory_save": ("gen_random_uuid()", "'{}'::jsonb", "NULL::timestamptz"),
+    "platform_directory_set_logo": ("gen_random_uuid()", "NULL::bytea", "now()"),
+    "platform_directory_publish": ("gen_random_uuid()", "'x'", "now()"),
+    "platform_directory_withdraw": ("gen_random_uuid()", "'x'"),
     "platform_organisation_request_reactivation": ("gen_random_uuid()", "'because'"),
     "platform_set_organisation_status": ("gen_random_uuid()", "'suspended'", "'because'"),
     "platform_invite_initial_administrator": ("gen_random_uuid()", "'a@b.cc'", "decode(repeat('ab', 32), 'hex')", "now() + interval '1 hour'"),

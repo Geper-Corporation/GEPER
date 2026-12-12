@@ -320,6 +320,49 @@ class TestOrderManagement:
         assert order["state"] == "cancelled"
         assert order["cancelled_at"] is not None
 
+    def _cancelled_with(self, dao, session_admin, patient_with_consent, conn, reason):
+        patient_id, consent_id, test_id = patient_with_consent
+        order_id = dao.create_order(session_admin, patient_id=patient_id, test_id=test_id, required_scope="testing", consent_id=consent_id)
+        dao.cancel_order(session_admin, order_id, reason)
+        conn.commit()
+        with conn.cursor() as cur:
+            cur.execute("SELECT state, cancellation_reason FROM orders WHERE order_id = %s", (order_id,))
+            return order_id, cur.fetchone()
+
+    def test_cancel_order_records_the_reason(self, dao, session_admin, patient_with_consent, conn):
+        """The reason the hospital gives is stored with the cancellation, trimmed."""
+        _, row = self._cancelled_with(dao, session_admin, patient_with_consent, conn, "  The sample could not be collected.  ")
+        assert tuple(row) == ("cancelled", "The sample could not be collected.")
+
+    def test_cancel_order_without_a_reason_records_none(self, dao, session_admin, patient_with_consent, conn):
+        """No reason is the usual case, and a blank one is none: the portal then says it is not sure why."""
+        for given in (None, "", "   "):
+            _, row = self._cancelled_with(dao, session_admin, patient_with_consent, conn, given)
+            assert tuple(row) == ("cancelled", None)
+
+    def test_cancel_order_refuses_a_reason_over_300_characters(self, dao, session_admin, patient_with_consent, conn):
+        patient_id, consent_id, test_id = patient_with_consent
+        order_id = dao.create_order(session_admin, patient_id=patient_id, test_id=test_id, required_scope="testing", consent_id=consent_id)
+        with pytest.raises(ValueError, match="at most 300"):
+            dao.cancel_order(session_admin, order_id, "x" * 301)
+        assert dao.get_order(session_admin, order_id)["state"] == "draft"
+
+    def test_a_recorded_reason_cannot_be_rewritten_and_belongs_only_to_a_cancellation(self, dao, session_admin, patient_with_consent, conn):
+        import psycopg
+
+        order_id, _ = self._cancelled_with(dao, session_admin, patient_with_consent, conn, "Ordered twice by mistake.")
+        with pytest.raises(psycopg.errors.Error):
+            with conn.cursor() as cur:
+                cur.execute("UPDATE orders SET cancellation_reason = 'Something else' WHERE order_id = %s", (order_id,))
+        conn.rollback()
+        patient_id, consent_id, test_id = patient_with_consent
+        live = dao.create_order(session_admin, patient_id=patient_id, test_id=test_id, required_scope="testing", consent_id=consent_id)
+        conn.commit()
+        with pytest.raises(psycopg.errors.Error):
+            with conn.cursor() as cur:
+                cur.execute("UPDATE orders SET cancellation_reason = 'Not cancelled' WHERE order_id = %s", (live,))
+        conn.rollback()
+
     def test_cancel_order_placed(self, dao, session_admin, patient_with_consent):
         """Can cancel a placed order."""
         patient_id, consent_id, test_id = patient_with_consent

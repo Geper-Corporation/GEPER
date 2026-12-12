@@ -196,6 +196,7 @@ def clinical_dsn() -> str:
             )
         pytest.skip(f"{db_guard.DSN_ENV} not set")
     db_guard.exit_unless_disposable(dsn)
+    db_guard.claim_database(dsn)  # one run per database: a concurrent run would DROP SCHEMA under this one
     return dsn
 
 

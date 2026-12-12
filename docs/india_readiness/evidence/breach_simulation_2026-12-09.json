@@ -1,0 +1,45 @@
+{
+  "affected_by_query": 3,
+  "note": "made-up patients and accounts in a scratch database; no real data",
+  "obligations": [
+    {
+      "basis": "CERT-In Directions 28.04.2022, direction (ii); FAQ Q30",
+      "due": "2026-06-01T18:00:00+00:00",
+      "in_force": true,
+      "regime": "CERT-In",
+      "what": "report the incident (Annexure I type) to incident@cert-in.org.in; partial information is allowed first"
+    },
+    {
+      "basis": "DPDP Rules 2025, Rule 7(1)",
+      "due": "without delay",
+      "in_force": false,
+      "regime": "DPDP",
+      "what": "intimate each affected Data Principal: nature, extent, timing, consequences, measures, safety steps, contact"
+    },
+    {
+      "basis": "DPDP Rules 2025, Rule 7(2)(a)",
+      "due": "without delay",
+      "in_force": false,
+      "regime": "DPDP",
+      "what": "intimate the Board: description, nature, extent, timing, location, likely impact"
+    },
+    {
+      "basis": "DPDP Rules 2025, Rule 7(2)(b): 72 hours, or longer if the Board allows on a written request",
+      "due": "2026-06-04T12:00:00+00:00",
+      "in_force": false,
+      "regime": "DPDP",
+      "what": "give the Board the detailed report (facts, mitigation, findings on the cause, remedies, report of the intimations)"
+    }
+  ],
+  "released_to_outside": 0,
+  "seeded_patients": 5,
+  "simulated_awareness": "2026-06-01T12:00:00+00:00",
+  "simulated_first_act": "2026-06-01T09:00:00+00:00",
+  "synthetic": true,
+  "unattributed_act_types": [
+    [
+      "staff_directory",
+      "list_users"
+    ]
+  ]
+}

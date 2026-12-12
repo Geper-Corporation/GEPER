@@ -358,7 +358,18 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
         # DATA-11 cutover (0023) retires the legacy roles' row-level policies: it is admitted explicitly and fenced as narrowly as the
         # two above -- every DROP in it is `DROP POLICY IF EXISTS` of a named legacy policy, never a table, column, index, function or
         # constraint (checked below).
-        assert dropping == {VOCABULARY_VERSION, 20, 23}, dropping
+        # INDIA READINESS (0030) replaces the one CHECK that fixed every patient request at 90 days with a per-type due window (a grievance is
+        # capped at 90 days, the other kinds are not). It is admitted explicitly and fenced as narrowly as the others: exactly one DROP, of exactly
+        # that constraint, re-added in the same migration as `data_principal_requests_due_window` (checked below), never a table, column,
+        # index or function.
+        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39}, dropping
+        body_0030 = "\n".join(
+            line
+            for line in next(m for m in migrate.discover() if m.version == 30).sql.splitlines()
+            if not line.strip().startswith("--")
+        ).upper()
+        assert body_0030.count("DROP ") == 1 and "DROP CONSTRAINT DATA_PRINCIPAL_REQUESTS_DUE_WITHIN_90_DAYS" in body_0030, body_0030
+        assert "ADD CONSTRAINT DATA_PRINCIPAL_REQUESTS_DUE_WINDOW" in body_0030
         body_0020 = "\n".join(
             line
             for line in next(m for m in migrate.discover() if m.version == 20).sql.splitlines()

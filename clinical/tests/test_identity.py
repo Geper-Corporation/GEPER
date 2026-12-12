@@ -529,7 +529,7 @@ class TestRoles:
             dao.assign_role(admin_session, target, "Approver")
 
     def test_approver_basis_is_retrievable(self, dao, org_a, admin_session):
-        """ISO 15189 7.4.1.5 c): who granted it, when, and on what basis."""
+        """NABL 112A 6(j)(i) (ISO 15189:2022 Cl. 7.4.1): who granted it, when, and on what basis."""
         target = dao.create_user(org_a, "signer@a.example", "a sufficiently long password")
         dao.assign_role(admin_session, target, "Approver", basis="GMC 7654321, histopathology")
 
@@ -829,6 +829,8 @@ class TestStructuralIsolation:
     # and a test suite is not a request-handling path.
     _SYSTEM_SESSION_CALL_SITES = frozenset(
         {
+            # staff UI route 4: the analysis-request sender, its own process (main()), no human actor, referenced by no served route
+            ("geper/api/analysis_request_sender.py", "AnalysisRequestSender::_session"),
             ("geper/api/exception_retry_worker.py", "ExceptionRetryWorker::_process_all_orgs"),
             ("geper/api/submission_worker.py", "InterpretationWorker::_create_submission_failure_exception"),
             ("geper/api/submission_worker.py", "InterpretationWorker::_clinical_preflight"),

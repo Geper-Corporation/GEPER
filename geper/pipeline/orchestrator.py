@@ -29,7 +29,7 @@ import dataclasses
 import json
 import os
 from contextlib import nullcontext
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from utils.profiling import StageProfiler
 from component_identity import SHORT_NAME
@@ -80,6 +80,7 @@ from pipeline.models.pending_plugins import build_default_registry
 from pipeline.models.status import build_ai_model_status, rollup_run_status
 from pipeline.prioritization_engine import rank_batch
 from pipeline.protein_translator import ProteinTranslator
+from pipeline import offline_bundle
 from pipeline.provenance import (
     NOT_READ_MARKER,
     TOOL_SOURCE_ALIGNER,
@@ -242,6 +243,12 @@ _FUNCTIONAL_EVIDENCE_PROVENANCE_NOTE = {
 }
 
 
+
+def _vcf_chunk_size() -> int:
+    """QA-OBS-007: records held at once while streaming the input VCF (`GEPER_VCF_CHUNK_SIZE`); never below 1."""
+    return max(1, int(CONFIG.VCF_CHUNK_SIZE))
+
+
 class GeperPipeline:
     """End-to-end orchestrator for the GEPER variant analysis pipeline."""
 
@@ -264,6 +271,7 @@ class GeperPipeline:
         negative_result_report: bool = False,
         variant_caller_completed: Optional[bool] = None,
         caller_attestation: Optional[Dict[str, Any]] = None,
+        case_evidence: Optional[Any] = None,
     ):
         log_environment_versions()
 
@@ -435,6 +443,10 @@ class GeperPipeline:
         # --hpo-terms / --phenotype-file).
         self.phenotype_result = phenotype_result
 
+        # Laboratory-asserted case-level ACMG evidence (pipeline/case_evidence.py::CaseEvidenceSet; CLI:
+        # --case-evidence). None by default, so the nine case-level criteria stay "not_evaluated" exactly as before.
+        self.case_evidence = case_evidence
+
         if self.ai_only:
             logger.info(
                 "AI-only mode is ON: BLAST is disabled for this pipeline "
@@ -571,6 +583,10 @@ class GeperPipeline:
                 )
         except Exception as exc:  # noqa: BLE001 -- provenance capture must never break pipeline startup
             logger.warning(f"Ensembl release provenance capture failed: {exc}")
+
+        if offline_bundle.offline_enabled():
+            # Offline mode: which dated local copy answered each bundle source.
+            offline_bundle.capture_offline_provenance(self.provenance)
 
         try:
             blast = capture_blast_local_tool_versions()
@@ -875,20 +891,23 @@ class GeperPipeline:
         json_path = os.path.join(self.output_dir, "geper_results.json")
         report_path = os.path.join(self.output_dir, "geper_report.md")
 
+        # QA-OBS-007: the VCF is STREAMED, never held. Pass 1 (below) reads it once keeping only what the run-level decisions need -- the record
+        # count and the set of chromosome names -- and leaves the parser holding the header, the sample columns and the skipped-record counts.
+        # The per-variant work then re-reads the file in bounded chunks (`_iter_variant_chunks`), so at most `VCF_CHUNK_SIZE` Variant records
+        # exist at once whatever the size of the input. (The result document still accumulates one result per analysed variant: that is the
+        # output, not the input.)
         parser = VCFParser(vcf_path)
+        if max_variants is not None:
+            logger.info(f"Test mode: will stop after {max_variants} variant(s).")
         try:
-            variant_iter = parser.iter_variants()
-            if max_variants is not None:
-                variant_iter = itertools.islice(variant_iter, max_variants)
-                logger.info(f"Test mode: will stop after {max_variants} variant(s).")
-            variants: List[Variant] = list(variant_iter)
+            variant_count, scanned_chroms = self._scan_vcf(parser, max_variants)
         except VCFParsingError as exc:
             raise PipelineError(f"Fatal error parsing input VCF: {exc}") from exc
 
         # Tool versions that produced this report -- needs the parsed header.
         self._capture_tool_provenance(parser.header_lines)
 
-        if not variants:
+        if not variant_count:
             if not self.negative_result_report:
                 raise PipelineError(f"'{vcf_path}' contained no usable variant records.")
             return self._write_negative_result(vcf_path, parser, json_path, report_path)
@@ -896,10 +915,10 @@ class GeperPipeline:
         # --- Assembly preflight (issue #5) ---------------------------------
         # Runs before any variant is processed / any reference sequence
         # is fetched, using the header lines the parser already
-        # collected while reading up to `variants`.
+        # collected while scanning the records (pass 1).
         # The record chromosomes are passed for the all-mitochondrial exception
         # (card #15): the header alone cannot prove a run is ALL mito.
-        record_chroms = [v.chrom for v in variants]
+        record_chroms = sorted(scanned_chroms)  # only the SET of chromosomes matters to both checks
         try:
             resolved_assembly = validate_assembly(parser.header_lines, self._cli_assembly, record_chroms=record_chroms)
         except AssemblyMismatchError as exc:
@@ -926,7 +945,8 @@ class GeperPipeline:
         # SequenceContextGenerator.prefetch_regions docstring).
         try:
             with self._timer("ensembl_prefetch"):
-                self.sequence_context_gen.prefetch_regions(variants, self.router.recommended_flank_size)
+                for chunk in self._iter_variant_chunks(vcf_path, max_variants):
+                    self.sequence_context_gen.prefetch_regions(chunk, self.router.recommended_flank_size)
         except Exception as exc:  # noqa: BLE001 - optimization only, must never block a run
             logger.warning(
                 f"Ensembl batch prefetch failed unexpectedly ({exc}); continuing with normal per-variant fetching."
@@ -950,7 +970,8 @@ class GeperPipeline:
         if not self.ai_only and self.blast_enable_prefetch:
             try:
                 with self._timer("blast_prefetch"):
-                    self._prefetch_blast_results(variants)
+                    for chunk in self._iter_variant_chunks(vcf_path, max_variants):
+                        self._prefetch_blast_results(chunk)
             except Exception as exc:  # noqa: BLE001 - optimization only, must never block a run
                 logger.warning(
                     f"BLAST batch prefetch failed unexpectedly ({exc}); continuing with normal per-variant BLAST calls."
@@ -967,7 +988,8 @@ class GeperPipeline:
         if self.mmsplice_enable_prefetch and self._model_availability.get("mmsplice", True):
             try:
                 with self._timer("mmsplice_prefetch"):
-                    self._prefetch_mmsplice_results(variants)
+                    for chunk in self._iter_variant_chunks(vcf_path, max_variants):
+                        self._prefetch_mmsplice_results(chunk)
             except Exception as exc:  # noqa: BLE001 - optimization only, must never block a run
                 logger.warning(
                     f"MMSplice batch prefetch failed unexpectedly ({exc}); "
@@ -1045,7 +1067,7 @@ class GeperPipeline:
                 )
             if verdict == "reuse":
                 reused, left_behind = resume_guard.reusable_results(
-                    prior_document, {self._variant_key(v) for v in variants}
+                    prior_document, self._selected_variant_keys(vcf_path, max_variants)
                 )
                 for prior_result in reused:
                     result_builder.add_variant_result(prior_result)
@@ -1069,20 +1091,24 @@ class GeperPipeline:
                     "this run starts fresh."
                 )
 
-        total = len(variants)
-        for i, variant in enumerate(variants, start=1):
-            if self._variant_key(variant) in completed_keys:
-                continue
+        total = variant_count
+        i = 0
+        for chunk in self._iter_variant_chunks(vcf_path, max_variants):
+            for variant in chunk:
+                i += 1
+                if self._variant_key(variant) in completed_keys:
+                    continue
 
-            logger.info(f"Processing variant {i}/{total}: {variant.chrom}:{variant.pos}")
-            variant_result = self._process_variant(variant)
-            result_builder.add_variant_result(variant_result)
+                logger.info(f"Processing variant {i}/{total}: {variant.chrom}:{variant.pos}")
+                variant_result = self._process_variant(variant)
+                result_builder.add_variant_result(variant_result)
 
-            stats["processed"] += 1
-            stats[self._classify_variant_result(variant_result)] += 1
+                stats["processed"] += 1
+                stats[self._classify_variant_result(variant_result)] += 1
 
-            if i % CONFIG.CHECKPOINT_INTERVAL == 0:
-                result_builder.write(json_path)
+                if i % CONFIG.CHECKPOINT_INTERVAL == 0:
+                    result_builder.write(json_path)
+            del chunk  # the chunk's Variant records are released before the next one is read
 
         # Re-check bootstrapped-dataset provenance now that every variant
         # has been processed: ClinGen/HPO/Orphanet/AlphaMissense download
@@ -1149,7 +1175,7 @@ class GeperPipeline:
 
         if self.negative_result_report and max_variants is None and negative_result.reportable_variant_count(json_document.get("variants", [])) == 0:
             # Records were analysed but none is reportable: attach the distinct negative-result block (additive key).
-            neg_doc = self._negative_document(vcf_path, parser, json_document.get("variants", []), len(variants))
+            neg_doc = self._negative_document(vcf_path, parser, json_document.get("variants", []), variant_count)
             json_document["negative_result"] = neg_doc["negative_result"]
             result_builder.negative_result = neg_doc["negative_result"]
 
@@ -1519,6 +1545,54 @@ class GeperPipeline:
     # ------------------------------------------------------------------
     # Run-summary / bookkeeping helpers (issue #7, #8)
     # ------------------------------------------------------------------
+    # ── QA-OBS-007: streaming access to the input VCF ──────────────────────────────────────────────────────────────────────────────
+    @staticmethod
+    def _scan_vcf(parser: VCFParser, max_variants: Optional[int]) -> Tuple[int, set]:
+        """Pass 1: stream the records once, keeping only their COUNT and the set of chromosome names (what the assembly preflight and the
+        progress counter need). Leaves `parser` holding the header, sample columns and skipped-record counts, exactly as a full parse did."""
+        count = 0
+        chroms: set = set()
+        iterator = parser.iter_variants()
+        if max_variants is not None:
+            iterator = itertools.islice(iterator, max_variants)
+        try:
+            for variant in iterator:
+                count += 1
+                chroms.add(variant.chrom)
+        finally:
+            close = getattr(iterator, "close", None)
+            if close is not None:
+                close()
+        return count, chroms
+
+    @staticmethod
+    def _iter_variant_chunks(vcf_path: str, max_variants: Optional[int]) -> Iterator[List[Variant]]:
+        """Re-read the VCF and yield its records in lists of at most `CONFIG.VCF_CHUNK_SIZE`, in file order, honouring `max_variants`.
+        Nothing but the current chunk is referenced here, so memory for the INPUT is bounded by the chunk size, not by the file."""
+        size = _vcf_chunk_size()
+        iterator = VCFParser(vcf_path).iter_variants()
+        if max_variants is not None:
+            iterator = itertools.islice(iterator, max_variants)
+        try:
+            while True:
+                chunk = list(itertools.islice(iterator, size))
+                if not chunk:
+                    return
+                yield chunk
+        except VCFParsingError as exc:
+            raise PipelineError(f"Fatal error parsing input VCF: {exc}") from exc
+        finally:
+            close = getattr(iterator, "close", None)
+            if close is not None:
+                close()
+
+    def _selected_variant_keys(self, vcf_path: str, max_variants: Optional[int]) -> set:
+        """The (chrom, pos, ref, alt) key of every selected record, streamed (only needed when a checkpoint is being reused)."""
+        keys = set()
+        for chunk in self._iter_variant_chunks(vcf_path, max_variants):
+            keys.update(self._variant_key(v) for v in chunk)
+        return keys
+
     @staticmethod
     def _variant_key(variant: Variant) -> Tuple[str, int, str, str]:
         return (variant.chrom, variant.pos, variant.ref, variant.alt)
@@ -1925,6 +1999,11 @@ class GeperPipeline:
             spliceformer_result=spliceformer_result,
             splicebert_result=splicebert_result,
             mtdna_population_result=(mtdna_result or {}).get("population"),
+            case_evidence=(
+                self.case_evidence.for_variant(variant.chrom, variant.pos, variant.ref, variant.alt)
+                if self.case_evidence is not None
+                else None
+            ),
         )
 
         context_dict = (

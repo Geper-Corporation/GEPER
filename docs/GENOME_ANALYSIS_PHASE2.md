@@ -12,7 +12,7 @@ CNVs or structural variants.**
 | Capability | State |
 |---|---|
 | FASTQ → QC → alignment → variant calling (`kim_pipeline`) | Small variants only (FreeBayes). No CNV/SV caller. |
-| `geper/pipeline/vcf_parser.py` | Skips `<…>` symbolic ALTs (counted in a log line, **not** recorded in `run_document`). Bracket breakends such as `G]2:5000]` are **not** filtered by that check — see "Known pre-existing issue". |
+| `geper/pipeline/vcf_parser.py` | Skips `<…>` symbolic ALTs (`symbolic_structural_allele`) and, since PIPE-15, bracket breakends, IUPAC codes and other non-A/C/G/T/N alleles (`invalid_allele_sequence`); every skip is counted in `unanalysed_summary`. |
 | CNV / SV representation, validation, ingestion | **New:** `clinical/genome_analysis/structural.py`, `structural_vcf.py` |
 | Map layout data | **New:** `visualization.py` |
 | Clinician API | **New:** `GET /clinic/patients/{id}/genome/map[/{name}?start=&end=]` |
@@ -56,12 +56,13 @@ A separately validated caller's VCF, supplied with an **operator declaration** o
 * Records are never merged; overlapping CNVs stack on lanes and are listed in
   `overlaps`.
 
-## Known pre-existing issue (not changed here)
+## Formerly known issue: resolved by PIPE-15
 
-`vcf_parser` skips only `<…>` symbolic ALTs. A bracket-notation BND ALT in a
-small-variant VCF is not covered by that check and flows toward sequence-context
-code expecting plain bases. This is existing pipeline behaviour and is reported,
-not altered, per "do not change existing pipeline behaviour".
+This section used to record that a bracket-notation BND ALT in a small-variant VCF was
+not filtered and flowed toward sequence-context code. PIPE-15 closed it:
+`geper/pipeline/vcf_parser.py` now refuses any REF/ALT that is not a literal A/C/G/T/N
+sequence (breakends, IUPAC codes, malformed alleles), records it as
+`invalid_allele_sequence` and counts it in `unanalysed_summary`. Corrected 2026-12-08.
 
 ## Migration (implemented as 0010; uncommitted)
 

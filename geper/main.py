@@ -33,6 +33,7 @@ from datetime import datetime  # noqa: E402
 from component_identity import COMPONENT_NAME, SHORT_NAME  # noqa: E402
 from config import CONFIG  # noqa: E402
 from pipeline.hpo.utils import build_phenotype_result  # noqa: E402
+from pipeline.case_evidence import CaseEvidenceError, load_case_evidence  # noqa: E402
 from pipeline.orchestrator import GeperPipeline  # noqa: E402
 from report import negative_result  # noqa: E402
 from pipeline.run_status import EXIT_OK, degraded_reasons, exit_code_for_document  # noqa: E402
@@ -194,6 +195,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--case-evidence",
+        default=None,
+        help=(
+            "Path to a laboratory case-evidence JSON file (schema geper.case_evidence/1) for the case-level ACMG/AMP "
+            "criteria PS2, PM6, PM3, BP2, PP1, BS4, BS2, BP5 and PS4. Each entry must name who asserted it and a "
+            "different person who reviewed it; unreviewed entries are not counted. A malformed file stops the run. "
+            "Optional: without it these criteria stay 'not_evaluated'."
+        ),
+    )
+    parser.add_argument(
         "--phenotype-file",
         default=None,
         help=(
@@ -291,6 +302,14 @@ def main() -> int:
 
     phenotype_result = build_phenotype_result(args.hpo_terms, args.phenotype_file, logger=logger)
 
+    case_evidence = None
+    if args.case_evidence:
+        try:
+            case_evidence = load_case_evidence(args.case_evidence)
+        except (OSError, CaseEvidenceError) as exc:
+            logger.error(f"case evidence NOT accepted: {exc}")
+            return 1
+
     try:
         # Round 19: GeperPipeline's own __init__ now validates
         # --output-dir is genuinely writable (see
@@ -315,6 +334,7 @@ def main() -> int:
             negative_result_report=args.negative_result_report,
             variant_caller_completed=caller_completed,
             caller_attestation=caller_attestation,
+            case_evidence=case_evidence,
         )
 
         HEALTH.run_startup_checks(default_service_checks())

@@ -153,8 +153,10 @@ def _assert_no_clinical_content(raw, *extra):
     text = raw.decode() if isinstance(raw, bytes) else raw
     for needle in FORBIDDEN_TEXT + tuple(str(e) for e in extra):
         assert needle not in text, f"{needle!r} reached a patient response: {text}"
+    # `cancellation_reason` is the words the hospital chose for the patient when it cancelled an ORDER (migration 0041): not a retraction reason.
+    scanned = text.lower().replace("cancellation_reason", "")
     for word in FORBIDDEN_WORDS:
-        assert word not in text.lower(), f"{word!r} appears in a patient response: {text}"
+        assert word not in scanned, f"{word!r} appears in a patient response: {text}"
 
 
 def _clinical_ids(conn, org, report_id):
@@ -318,9 +320,17 @@ class TestData16NoPortalRouteCanEmitAWithdrawnReportOrAnArtefact:
         "/portal/me/trends",
         "/portal/me/tests",
         "/portal/me",
+        "/portal/me/account",
+        "/portal/me/test-details",
+        "/portal/me/consents",
         "/portal/logout",
         "/portal/me/genome/chromosomes",
         "/portal/me/genome/chromosomes/{name}",
+        # INDIA-READINESS / DPDP s.11: counts and recipients only, never a report id or content. Covered by the withdrawal-adjacent
+        # routes read back in `test_the_serialised_responses_carry_no_finding_classification_variant_gene_text_hash_approver_or_reason`.
+        "/portal/me/data-summary",
+        # INDIA-READINESS / DPDP ss.12-14: the patient's own requests and the replies; never a report id or content. Read back below.
+        "/portal/me/requests",
     }
 
     def test_the_census_only_two_modules_serve_a_patient_session_and_every_route_is_one_this_file_covers(self):
@@ -363,7 +373,21 @@ class TestData16NoPortalRouteCanEmitAWithdrawnReportOrAnArtefact:
         assert set(serving) <= {"portal_endpoints.py", "genome_endpoints.py", "credential_endpoints.py"}, serving
         assert {"portal_endpoints.py", "genome_endpoints.py"} <= set(serving), serving
         every = set().union(*serving.values())
-        assert every <= self.ROUTES | {"/portal/password"}, (
+        # `/portal/me/request-timelines` publishes the organisation's per-type deadlines for patient requests: policy text, no report and no
+        # patient record (its own file, test_india_request_deadlines.py, proves it is served only to a patient session).
+        # `/portal/me/tests/{order_id}/cancellation-requests` (migration 0039) records the patient's request to cancel one of their own orders: it
+        # returns the request record, never a report or an artefact (its own file, test_order_cancellation_requests.py, proves the isolation).
+        assert every <= self.ROUTES | {
+            "/portal/password",
+            "/portal/me/request-timelines",
+            "/portal/me/tests/{order_id}/cancellation-requests",
+            # Migration 0040 (option B1): the sealed plain-language summary of one released report. Fixed sentences only, off by default, one
+            # anonymous refusal for every miss, and a withdrawn report is refused (test_patient_report_summary.py proves each).
+            "/portal/me/reports/{report_id}/summary",
+            # The patient's own mobile number for text-message sign-in codes: a credential route like `/portal/password`; no report, no artefact.
+            "/portal/phone",
+            "/portal/phone/confirm",
+        }, (
             f"a patient route this file does not cover: {sorted(every - self.ROUTES)}"
         )
         # the artefact routes are staff routes: none of them is in the patient set
@@ -901,7 +925,7 @@ class TestRpt19TheNoticeIsFixedClearAndContainsNothingClinical:
                     )
         assert str(replacement) in responses[0].text, "positive control: the valid replacement is listed as a report"
         # the other withdrawal-adjacent routes carry nothing of it either
-        for path in ("/portal/me/trends", "/portal/me/tests", "/portal/me"):
+        for path in ("/portal/me/trends", "/portal/me/tests", "/portal/me", "/portal/me/data-summary", "/portal/me/requests"):
             _assert_no_clinical_content(_get(client, cookie, path).content, *forbidden_values[:-1])
         dao_session = dao.patient_login(org["first_email"], org["org_id"], PASSWORD)
         item = dao.get_my_released_report(dao_session, run["report_id"])

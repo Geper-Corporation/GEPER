@@ -1,0 +1,24 @@
+##fileformat=VCFv4.1
+##comment=SYNTHETIC TEST FIXTURE for geper repeat-expansion engine tests. No patient data. Coordinates are placeholders.
+##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Type of structural variant">
+##INFO=<ID=END,Number=1,Type=Integer,Description="End position of the variant">
+##INFO=<ID=REF,Number=1,Type=Integer,Description="Reference copy number">
+##INFO=<ID=RL,Number=1,Type=Integer,Description="Reference length in bp">
+##INFO=<ID=RU,Number=1,Type=String,Description="Repeat unit in the reference orientation">
+##INFO=<ID=REPID,Number=1,Type=String,Description="Repeat identifier as specified in the variant catalog">
+##INFO=<ID=VARID,Number=1,Type=String,Description="Variant identifier as specified in the variant catalog">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=SO,Number=1,Type=String,Description="Type of reads that support the allele">
+##FORMAT=<ID=REPCN,Number=1,Type=String,Description="Number of repeat units spanned by the allele">
+##FORMAT=<ID=REPCI,Number=1,Type=String,Description="Confidence interval for REPCN">
+##FORMAT=<ID=ADSP,Number=1,Type=String,Description="Number of spanning reads consistent with the allele">
+##FORMAT=<ID=ADFL,Number=1,Type=String,Description="Number of flanking reads consistent with the allele">
+##FORMAT=<ID=ADIR,Number=1,Type=String,Description="Number of in-repeat reads consistent with the allele">
+##FORMAT=<ID=LC,Number=1,Type=Float,Description="Locus coverage">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	SYNTHETIC_SAMPLE
+synthetic_contig_1	1000	.	C	<STR40>,<STR42>	.	PASS	END=1057;REF=19;RL=57;RU=CAG;VARID=HTT;REPID=HTT	GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC	1/2:SPANNING/SPANNING:40/42:40-40/41-43:10/10:3/3:0/0:40.0
+synthetic_contig_2	2000	.	C	<STR30>	.	PASS	END=2060;REF=20;RL=60;RU=CGG;VARID=FMR1;REPID=FMR1	GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC	0/1:SPANNING/SPANNING:20/30:20-20/29-31:10/10:3/3:0/0:40.0
+synthetic_contig_3	3000	.	C	<STR12>	.	PASS	END=3015;REF=5;RL=15;RU=CAG;VARID=DMPK;REPID=DMPK	GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC	0/1:SPANNING/SPANNING:5/12:5-5/12-12:10/10:3/3:0/0:40.0
+synthetic_contig_4	4000	.	C	<STR9>	.	PASS	END=4018;REF=6;RL=18;RU=GAA;VARID=FXN;REPID=FXN	GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC	0/1:SPANNING/SPANNING:6/9:6-6/9-9:10/10:3/3:0/0:40.0
+synthetic_contig_5	5000	.	C	<STR23>	.	PASS	END=5042;REF=14;RL=42;RU=CTG;VARID=ATXN3;REPID=ATXN3	GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC	0/1:SPANNING/SPANNING:14/23:14-14/22-24:10/10:3/3:0/0:40.0
+synthetic_contig_6	6000	.	C	<STR8>	.	PASS	END=6012;REF=2;RL=12;RU=GGCCCC;VARID=C9ORF72;REPID=C9ORF72	GT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC	0/1:SPANNING/SPANNING:2/8:2-2/8-8:10/10:3/3:0/0:40.0

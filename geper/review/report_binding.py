@@ -20,7 +20,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 _SIGNOFF_KEYS = ("review_status", "reviewed_by", "reviewed_at", "content_hash", "content_hash_version", "patient_meta_sha256")
 
@@ -42,9 +42,30 @@ def binding_document(document: Dict[str, Any]) -> Dict[str, Any]:
     return clean
 
 
+def binding_canonical(document: Dict[str, Any]) -> str:
+    """The canonical text of `binding_document(document)`: exactly the bytes `document_binding_sha256` hashes."""
+    return json.dumps(binding_document(document), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
 def document_binding_sha256(document: Dict[str, Any]) -> str:
     """SHA-256 (hex) of the canonical form of `binding_document(document)`."""
-    canonical = json.dumps(
-        binding_document(document), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return hashlib.sha256(binding_canonical(document).encode("utf-8")).hexdigest()
+
+
+# ── The review a sign-off saw (route 3 of the staff UI plan; PENDING SIGN-OFF REVIEW before real use) ──
+#
+# `claims_canonical` is the ONE text form of a report's reviewer claims, and `claims_digest` its SHA-256. The server builds the list
+# (`DataAccess.read_report_document`, every claim recorded on THE REPORT, oldest first, each with its id) and returns both; a signer's
+# client returns the digest with the approval, and the server refuses the approval if the claims have changed since (a claim added,
+# or one superseded, after the signer read them). The list is passed in already shaped: plain JSON values (strings, None, numbers,
+# lists and dicts), timestamps as the server's UTC ISO-8601 text.
+
+
+def claims_canonical(claims: List[Dict[str, Any]]) -> str:
+    """The canonical text of a claim list (sorted keys, compact separators, UTF-8). Order is the caller's: oldest first."""
+    return json.dumps(list(claims), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+
+
+def claims_digest(claims: List[Dict[str, Any]]) -> str:
+    """SHA-256 (hex) of `claims_canonical(claims)`."""
+    return hashlib.sha256(claims_canonical(claims).encode("utf-8")).hexdigest()

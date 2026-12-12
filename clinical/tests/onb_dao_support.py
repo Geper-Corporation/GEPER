@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import re
 import uuid
 from typing import Any, Optional
 
@@ -31,6 +32,46 @@ from clinical.data_access import (
     Session,
 )
 from clinical.tests.verify_data11_support import build_database
+
+# A value the system generated itself: a UUID, or a long hexadecimal / prefixed reference (a session reference, a hash, a ticket reference). Such a value is
+# random, so a SHORT string (a six-digit code) can occur inside one by chance; looking for a short secret inside these says nothing about whether the
+# secret was written down.
+_GENERATED_IDENTIFIER = re.compile(
+    r"^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|(?:[A-Za-z]+_)?[0-9a-fA-F]{16,})$"
+)
+
+
+def _string_leaves(value: Any):
+    """Every string a JSON-like value holds, keys included."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, inner in value.items():
+            yield str(key)
+            yield from _string_leaves(inner)
+    elif isinstance(value, (list, tuple)):
+        for inner in value:
+            yield from _string_leaves(inner)
+    elif value is not None:
+        yield str(value)
+
+
+def audit_rows_exposing(rows, needle: str) -> list[tuple]:
+    """The `(action, details, resource_id)` rows in which `needle` was WRITTEN, as opposed to merely occurring by chance in an identifier.
+
+    A row exposes the needle when any string it holds (a detail key, a detail value, the resource id) contains it, EXCEPT a string that is wholly a
+    system-generated identifier (a UUID, or a long hexadecimal reference): those are random, and a short needle such as a six-digit code occurs
+    inside one now and then (`00000011-d687-...`), which made `needle not in <the whole audit text>` fail at random (QA audit BE-018). Nothing
+    else is excused: a needle that is a whole value, or part of free text, or a key, is still found."""
+    if not needle:
+        raise ValueError("an empty needle is found everywhere")
+    found = []
+    for action, details, resource_id in rows:
+        leaves = list(_string_leaves(details)) + ([str(resource_id)] if resource_id is not None else []) + [str(action)]
+        if any(needle in leaf and not _GENERATED_IDENTIFIER.match(leaf) for leaf in leaves):
+            found.append((action, details, resource_id))
+    return found
+
 
 KEY = base64.urlsafe_b64encode(bytes(range(32))).decode("ascii")  # the key the whole suite's second-factor tests use
 GOOD_PASSWORD = "correct horse battery staple 41"  # passes the AUTH-14 policy (12+ characters, not on the blocklist)
@@ -127,6 +168,11 @@ class Env:
 
     def last_log(self) -> int:
         return self.scalar("SELECT coalesce(max(log_id), 0) FROM audit_log")
+
+    def audit_exposes(self, needle: str) -> list[tuple]:
+        """The audit rows in which a short secret (a one-time code) was written. See `audit_rows_exposing` for why this is not a substring test on the
+        whole text. Long random secrets (tokens, passwords) are still checked with `whole_audit_text`: a chance collision with those is impossible."""
+        return audit_rows_exposing(self.rows("SELECT action, details, resource_id FROM audit_log"), needle)
 
     def whole_audit_text(self) -> str:
         return "\n".join(

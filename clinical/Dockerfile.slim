@@ -94,7 +94,7 @@ COPY clinical/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 # it at /app/geper (clinical/final_report.py: the "geper" directory beside "clinical"); GEPER_REPORT_ROOT overrides.
 COPY geper/annotation/__init__.py geper/annotation/thousand_genomes_sas.py /app/geper/annotation/
 COPY geper/component_identity.py geper/config.py /app/geper/
-COPY geper/pipeline/__init__.py geper/pipeline/acmg_rules.py geper/pipeline/hgvs_utils.py geper/pipeline/interpretation_outcome.py geper/pipeline/provenance.py geper/pipeline/stage_schemas.py geper/pipeline/vcf_parser.py /app/geper/pipeline/
+COPY geper/pipeline/__init__.py geper/pipeline/acmg_rules.py geper/pipeline/case_evidence.py geper/pipeline/hgvs_utils.py geper/pipeline/interpretation_outcome.py geper/pipeline/offline_bundle.py geper/pipeline/provenance.py geper/pipeline/stage_schemas.py geper/pipeline/vcf_parser.py /app/geper/pipeline/
 COPY geper/pipeline/ensembl/__init__.py geper/pipeline/ensembl/provider.py /app/geper/pipeline/ensembl/
 COPY geper/pipeline/gnomad/__init__.py geper/pipeline/gnomad/cache.py geper/pipeline/gnomad/lookup.py geper/pipeline/gnomad/models.py geper/pipeline/gnomad/provider.py geper/pipeline/gnomad/utils.py /app/geper/pipeline/gnomad/
 COPY geper/pipeline/models/__init__.py geper/pipeline/models/status.py /app/geper/pipeline/models/
@@ -118,8 +118,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["python", "-c", "import sys,urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4); sys.exit(0 if r.status==200 else 1)"]
 
 ENTRYPOINT ["docker-entrypoint.sh"]
+# QA audit BE-016: on SIGTERM uvicorn stops accepting and lets in-flight requests finish for up to 25 s (an engineering default); the compose files give the
+# container 30 s (`stop_grace_period`) before Docker sends SIGKILL, so a request in a transaction is not cut off by the default 10 s.
 # ONE WORKER by decision. Raising it is a deliberate act with a cost stated above.
-CMD ["python", "-m", "uvicorn", "clinical.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-server-header", "--log-config", "/app/clinical/log_config.json"]
+CMD ["python", "-m", "uvicorn", "clinical.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-server-header", "--timeout-graceful-shutdown", "25", "--log-config", "/app/clinical/log_config.json"]
 
 # -- test: runtime plus the test tools -----------------------------------------
 FROM runtime AS test

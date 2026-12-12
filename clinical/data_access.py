@@ -49,14 +49,19 @@ import os
 import re
 import secrets
 import threading
+import unicodedata
 import uuid
+import zoneinfo
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Protocol, Sequence
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence
 
 from clinical.retention import resolve_vcf_retention_days
+from clinical import genomic_results as _genomic_results
+from clinical import patient_summary as _patient_summary
 from clinical import password_policy as _password_policy
+from clinical import request_context
 from clinical.password_policy import MAX_PASSWORD_BYTES, InvalidPasswordError
 
 if TYPE_CHECKING:
@@ -84,10 +89,77 @@ STAFF_ORDER_CLINICAL_ROLES = ("Orderer", "Interpreter", "Approver")  # may see o
 STAFF_CONSENT_READ_ROLES = ("Orderer", "Interpreter", "Approver", "Auditor")
 STAFF_SAMPLE_READ_ROLES = ("Lab technician", "Orderer", "Interpreter", "Approver", "Auditor")
 STAFF_SAMPLE_QC_REASON_ROLES = ("Lab technician", "Orderer", "Interpreter", "Approver")  # may see qc_reason
+# Staff UI route 3: who may read a report's full stored document and claims for review (GET /review/reports/{id}/document).
+# The people who prepare and approve a report; not an Auditor or Administrator (genomic content is clinical, as GENOME_READ_ROLES).
+REPORT_DOCUMENT_READ_ROLES = ("Interpreter", "Approver")
+# The staff report list (GET /review/reports). An Auditor sees the list without `patient_id`; an Administrator is not
+# given it (administration is not reading the clinical record). Kept beside the other staff-list role sets so the
+# policy is reviewed in one place.
+STAFF_REPORT_LIST_ROLES = ("Interpreter", "Approver", "Auditor")
+STAFF_REPORT_CLINICAL_ROLES = ("Interpreter", "Approver")
+# Staff UI route 4 (migration 0046): who may ask for a QC-passed sample's VCF to be analysed by the Bij AI service, and who may read those
+# requests. NOT FOR REAL PATIENT DATA YET: where the Bij AI service runs, and who operates it, is an open DPDP processor / transfer decision.
+ANALYSIS_REQUEST_ROLES = ("Lab technician", "Interpreter")
+ANALYSIS_REQUEST_READ_ROLES = ("Lab technician", "Interpreter", "Approver", "Auditor")
+ANALYSIS_REQUEST_ASSEMBLIES = ("GRCh37", "GRCh38")
+ANALYSIS_REQUEST_VCF_PATH_MAX = 1024
+ANALYSIS_REQUEST_SAMPLE_REF_MAX = 256
+# How many times the sender tries to hand one request to the service before it is recorded as failed, and how long it waits after
+# each attempt (the last value repeats). The wait also bounds how soon a request whose sender crashed mid-attempt is tried again.
+ANALYSIS_REQUEST_MAX_ATTEMPTS = 8
+ANALYSIS_REQUEST_BACKOFF_SECONDS = (30, 120, 600, 1800, 3600)
+# What the staff UI may offer the signed-in person (`GET /auth/me/roles`). Each capability names the SAME role set the gate of its DataAccess
+# method checks (STAFF_CAPABILITY_GATES names that method; tests/test_my_roles.py holds the two equal), so the menu and the server never
+# disagree. A capability is a hint for which screens to show; the gate stays the authority and re-reads the roles on every call.
+STAFF_CAPABILITIES = {
+    "patient.read": STAFF_PATIENT_READ_ROLES,
+    "order.read": STAFF_ORDER_READ_ROLES,
+    "order.create": ("Orderer",),
+    "order.cancel": ("Orderer",),
+    "sample.read": STAFF_SAMPLE_READ_ROLES,
+    "sample.receive": ("Lab technician",),
+    "sample.qc": ("Lab technician",),
+    "report.read": REPORT_READ_ROLES,
+    "report.list": STAFF_REPORT_LIST_ROLES,
+    "report.document.read": REPORT_DOCUMENT_READ_ROLES,
+    "report.approve": ("Approver",),
+    "report.finalise": ("Approver",),
+    "report.release": ("Approver",),
+    "patient_summary.seal": ("Approver",),
+    "analysis.request": ANALYSIS_REQUEST_ROLES,
+    "analysis.read": ANALYSIS_REQUEST_READ_ROLES,
+    "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
+    "user.roles.manage": ("Administrator",),
+}
+# capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
+STAFF_CAPABILITY_GATES = {
+    "patient.read": "list_patients",
+    "order.read": "list_orders",
+    "order.create": "create_order",
+    "order.cancel": "cancel_order",
+    "sample.read": "list_samples",
+    "sample.receive": "receive_sample",
+    "sample.qc": "record_qc",
+    "report.read": "read_report_status", "report.list": "list_reports",
+    "report.document.read": "read_report_document",
+    "report.approve": "_approve_report",
+    "report.finalise": "finalise_report",
+    "report.release": "release_report",
+    "patient_summary.seal": "seal_patient_summary",
+    "analysis.request": "create_analysis_request",
+    "analysis.read": "read_analysis_request",
+    "data_request.inbox": "get_data_principal_request_inbox",
+    "user.roles.manage": "assign_role",
+}
 STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200
 STAFF_LIST_MAX_OFFSET = 1_000_000_000  # AUTH-09: well inside bigint; beyond it a list is not being paged
 STAFF_PATIENT_NAME_MAX = 300  # AUTH-09
+# QA-BUG-001 (docs/qa/BUG_REPORT.md, approved requirement "reject `dob > today`"): a date of birth is never later than TODAY, where today is the
+# date of the service's injected clock (UTC); the system has no per-organisation timezone to read a local date from. The age bound below is
+# the report's "ideally also an upper age sanity bound": the longest verified human lifespan is 122 years, so a date more than 150 years back
+# is a data-entry slip (1099-05-04, 0001-01-01), never a patient. Both are refusals of impossible input, not clinical rules.
+PATIENT_MAX_AGE_YEARS = 150
 STAFF_FILTER_MAX = (
     200  # AUTH-09 follow-up: longest value any equality filter (state, priority, scope, status, owner) is given
 )
@@ -373,6 +445,58 @@ def derive_order_stages(
     ]
 
 
+# Patient-facing progress wording. FIXED TEXT, one string per situation, chosen by `describe_order_progress` from the derived stages only. No
+# free text from any record (a QC reason, a note, a name) can reach a patient through it. The wording is a proposed default for the
+# operator and the hospital's clinical lead to approve; changing a sentence here changes nothing else.
+PORTAL_PROGRESS_MESSAGES = {
+    "cancelled": "This test was cancelled.",
+    "preparing": "Your doctor is preparing this test order.",
+    "awaiting_sample": "We are waiting for your sample to reach the laboratory.",
+    "qc_failed": "The laboratory could not use your sample. The laboratory or your doctor will contact you.",
+    "qc_running": "Your sample has arrived and is being checked.",
+    "awaiting_analysis": "Your sample passed its checks. Analysis comes next.",
+    "in_review": "The analysis is complete and is being reviewed by the clinical team.",
+    "awaiting_release": "Your report has been approved and is waiting to be released to you.",
+    "ready": "Your report is ready.",
+}
+
+
+def describe_order_progress(stages: list[dict[str, str]]) -> dict[str, Any]:
+    """
+    WHERE THE ORDER IS, in one place, from the six derived stages and nothing else (a PURE FUNCTION: no session, no clock, no row).
+
+    `current_stage` is the stage the order is waiting at (or stopped at); `situation` names which fixed sentence applies; `message` is that
+    sentence; `attention` is `failed` or `cancelled` when the order has stopped for a reason the patient should be told about, else `none`.
+    Where the derived stages do not support a distinction (sample and analysis are never `in_progress`) this does not invent one: the sentence
+    says what comes next, not that it is running.
+    """
+    state = {s["stage"]: s["state"] for s in stages}
+    if state["order"] == "cancelled":
+        return {"current_stage": "order", "situation": "cancelled", "message": PORTAL_PROGRESS_MESSAGES["cancelled"], "attention": "cancelled"}
+    if state["order"] != "completed":
+        situation, stage = "preparing", "order"
+    elif state["sample"] != "completed":
+        situation, stage = "awaiting_sample", "sample"
+    elif state["qc"] == "failed":
+        situation, stage = "qc_failed", "qc"
+    elif state["qc"] != "completed":
+        situation, stage = "qc_running", "qc"
+    elif state["analysis"] != "completed":
+        situation, stage = "awaiting_analysis", "analysis"
+    elif state["review"] != "completed":
+        situation, stage = "in_review", "review"
+    elif state["report"] != "completed":
+        situation, stage = "awaiting_release", "report"
+    else:
+        situation, stage = "ready", "report"
+    return {
+        "current_stage": stage,
+        "situation": situation,
+        "message": PORTAL_PROGRESS_MESSAGES[situation],
+        "attention": "failed" if situation == "qc_failed" else "none",
+    }
+
+
 # ─── Errors ──────────────────────────────────────────────────────────────────
 
 
@@ -401,6 +525,160 @@ def _portal_read_details(surface: str):
             out["report_ids_truncated"] = len(ids) > PORTAL_AUDIT_LIST_IDS_CAP
         elif surface == "detail" and isinstance(result, dict):
             out["withdrawn_notice_served"] = result.get("status") == PORTAL_REPORT_WITHDRAWN
+        return out
+
+    return build
+
+# ── INDIA-READINESS / DPDP: Data Principal requests (migration 0027) ──
+DATA_PRINCIPAL_REQUEST_KINDS = ("grievance", "access", "correction", "erasure", "consent_withdrawal", "nomination", "other", "order_cancellation")
+# Migration 0039: `order_cancellation` is a request about ONE order and is recorded only through its own act (it names the order), never by the
+# generic submit with a free-text kind. Asking cancels nothing: staff review it, cancel the order through the staff route, and then resolve it.
+DATA_PRINCIPAL_ORDER_KIND = "order_cancellation"
+DATA_PRINCIPAL_REQUEST_EVENTS = ("acknowledged", "resolved", "rejected")
+# DPDP Rules 2025, Rule 14(3): a GRIEVANCE is answered "within a reasonable period ... not exceeding ninety days". That is the only numeric
+# period the Rules were found to give (docs/india_readiness/20). It is a CEILING for grievances, enforced by the database, not a default for
+# every kind of request. Migration 0030: the period actually promised, per kind, is set by the organisation (with a recorded basis) and shown to
+# the patient. The defaults below are ENGINEERING defaults used until an organisation sets its own: only the grievance figure is a legal figure
+# (and only as a ceiling); 30 days for the other kinds is NOT a statutory period and must not be described as one.
+DATA_PRINCIPAL_REQUEST_DUE_DAYS = 90  # the grievance ceiling (Rule 14(3)); kept under its original name for existing callers
+DATA_PRINCIPAL_STATUTORY_CAP_DAYS = {"grievance": 90}
+DATA_PRINCIPAL_REQUEST_DEFAULT_DAYS = {
+    "grievance": 90,
+    "access": 30,
+    "correction": 30,
+    "erasure": 30,
+    "consent_withdrawal": 30,
+    "nomination": 30,
+    "other": 30,
+    "order_cancellation": 30,  # an engineering default, not a statutory period; the organisation sets its own (migration 0030)
+}
+DATA_PRINCIPAL_REQUEST_MAX_NON_STATUTORY_DAYS = 365
+DATA_PRINCIPAL_REQUEST_TEXT_MAX = 4000
+# A ceiling on OPEN requests per patient, so the portal cannot be used to flood the queue. Not a limit on the right itself:
+# staff can still record a request through record_data_principal_request.
+DATA_PRINCIPAL_REQUEST_OPEN_CAP = 20
+
+
+# ── INDIA-READINESS / DPDP s.9, Rules 10-12: consent for a child through a guardian (migration 0029) ──
+# THE LAW IS NOT DECIDED HERE. Which verification methods satisfy Rule 10, whether the Fourth Schedule exemption applies to a given
+# organisation, and the validity period of a guardian's authorisation are decisions for the organisation with Indian counsel. They are DATA
+# (`guardian_consent_policy_versions`), and the defaults fail CLOSED: a minor's consent is refused until a guardian authorisation exists, is
+# verified by a method the organisation has listed, and is verified by a different person than the one who recorded it.
+GUARDIAN_RELATIONSHIPS = ("mother", "father", "legal_guardian", "court_appointed_guardian", "other_lawful_guardian")
+GUARDIAN_POLICY_MODES = ("enforce", "record_only", "off")
+GUARDIAN_DEFAULT_POLICY: dict[str, Any] = {
+    "mode": "enforce",
+    "age_of_majority": 18,  # DPDP Act s.2(f): a child is a person who has not completed eighteen years
+    "verification_required": True,
+    "accepted_methods": (),  # EMPTY: no method is accepted until the organisation lists one (fail closed)
+    "require_separate_verifier": True,
+    "authorisation_valid_days": None,
+    "legal_basis_note": "",
+}
+GUARDIAN_METHOD_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+GUARDIAN_MAX_METHODS = 20
+
+
+class GuardianConsentError(ValueError):
+    """A guardian-consent act was refused (bad input, an act out of order, or a rule of the organisation's policy)."""
+
+
+class GuardianConsentRequired(GuardianConsentError):
+    """A minor's act needs a valid guardian authorisation that does not exist (none, unverified, withdrawn, expired, or not covering the scope)."""
+
+
+class BreachWorkflowError(ValueError):
+    """A breach-workflow request that is malformed or out of order. The text is fixed and never echoes caller data."""
+
+
+BREACH_INCIDENT_NOT_FOUND = "Breach incident not found"
+BREACH_REPORT_NOT_FOUND = "Breach report not found"
+BREACH_CERT_IN_REPORT_HOURS = 6  # pinned to scripts/compliance/breach_clock.py by a test
+BREACH_BOARD_DETAILED_HOURS = 72
+BREACH_DPDP_RULE_7_IN_FORCE_FROM = _datetime.date(2027, 5, 13)
+BREACH_REGIMES = ("cert_in", "dpdp_board_initial", "dpdp_board_detailed", "dpdp_principal_notice")
+BREACH_AFFECTED_MAX = 100000
+BREACH_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
+    # a MINIMAL engineering set; the official CERT-In form governs and extra text fields are allowed
+    "cert_in": ("incident_type", "description", "contact"),
+    # mirrors scripts/compliance/breach_notices.py (a test pins them together)
+    "dpdp_board_initial": ("description", "nature", "extent", "timing", "location", "likely_impact"),
+    "dpdp_board_detailed": (
+        "updated_description", "events_and_reasons", "mitigation", "findings_on_cause", "remedies_against_recurrence",
+        "report_of_intimations_to_principals",
+    ),
+    "dpdp_principal_notice": ("description", "consequences", "mitigation", "safety_measures", "contact"),
+}
+# BE-011. A PLACEHOLDER list of incident categories, NOT the CERT-In list and NOT confirmed by counsel: it exists so an incident can be filed under
+# a stable label and so the evidence bundle has a structured field. A test pins it; when counsel confirms or replaces it, change it here with
+# that test (the database does not constrain the value, so no migration is needed).
+BREACH_INCIDENT_CATEGORIES_UNCONFIRMED = (
+    "unauthorised_access",
+    "credential_compromise",
+    "data_exfiltration",
+    "malware_or_ransomware",
+    "denial_of_service",
+    "web_application_compromise",
+    "insider_misuse",
+    "lost_or_stolen_device",
+    "third_party_or_supplier_incident",
+    "other",
+)
+BREACH_AFFECTED_SYSTEMS_MAX = 50
+BREACH_WARN_HOURS_ENV = "CLINICAL_BREACH_WARN_HOURS"  # how long before a deadline it is listed as due soon; default 2 hours
+BREACH_WARN_HOURS_DEFAULT = 2
+BREACH_WARN_HOURS_MAX = 168
+BREACH_BUNDLE_VERSION = 1
+# BE-019. Idempotency keys for writes a client may retry (migration 0038). Both periods are application settings, not policy.
+IDEMPOTENCY_TTL_ENV = "CLINICAL_IDEMPOTENCY_TTL_SECONDS"  # how long a key is remembered; default 24 hours
+IDEMPOTENCY_STALE_ENV = "CLINICAL_IDEMPOTENCY_STALE_SECONDS"  # an unfinished request older than this is treated as abandoned; default 300 s
+IDEMPOTENCY_TTL_DEFAULT = 86400
+IDEMPOTENCY_STALE_DEFAULT = 300
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_BREACH_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,59}$")
+
+
+class DataPrincipalRequestError(ValueError):
+    """A data-principal request act was refused (closed already, acknowledged already, or too many open requests)."""
+
+
+def _validate_dpr(kind: Any, details: Any, *, order_request: bool = False) -> tuple[str, str]:
+    if kind not in DATA_PRINCIPAL_REQUEST_KINDS or (kind == DATA_PRINCIPAL_ORDER_KIND and not order_request):
+        allowed = [k for k in DATA_PRINCIPAL_REQUEST_KINDS if k != DATA_PRINCIPAL_ORDER_KIND]
+        raise ValueError(f"kind must be one of {', '.join(allowed)}")
+    if not isinstance(details, str) or not details.strip():
+        raise ValueError("Please describe the request.")
+    details = details.strip()
+    if len(details) > DATA_PRINCIPAL_REQUEST_TEXT_MAX:
+        raise ValueError(f"The description is longer than {DATA_PRINCIPAL_REQUEST_TEXT_MAX} characters.")
+    return kind, details
+
+
+def _dpr_status(events: list[dict[str, Any]]) -> str:
+    """submitted | acknowledged | resolved | rejected: derived from the events, never stored."""
+    names = [e["event"] for e in events]
+    for closing in ("resolved", "rejected"):
+        if closing in names:
+            return closing
+    return "acknowledged" if "acknowledged" in names else "submitted"
+
+
+def _dpr_portal_details(surface: str):
+    """The audit `details` of a portal data-principal-request act: the acting patient, the surface, the correlation id, and for a
+    submission its kind. Never the free text."""
+
+    def build(params: dict[str, Any], result: Any) -> dict[str, Any]:
+        ps = params.get("patient_session")
+        out: dict[str, Any] = {
+            "surface": f"data_principal_request_{surface}",
+            "actor": f"patient_login:{getattr(ps, 'patient_login_id', None)}",
+            "patient_id": str(getattr(ps, "patient_id", None)),
+            "correlation_id": params.get("correlation_id"),
+        }
+        if surface == "submit":
+            out["kind"] = params.get("kind") if params.get("kind") in DATA_PRINCIPAL_REQUEST_KINDS else "invalid"
+        elif isinstance(result, list):
+            out["request_count"] = len(result)
         return out
 
     return build
@@ -485,6 +763,121 @@ class TwoPersonApprovalError(AuthorizationError):
     """
 
 
+class PossibleDuplicatePatientError(Exception):
+    """
+    QA-BUG-002: a patient with the same normalised name, date of birth and sex already exists in the caller's OWN organisation. Nothing was written.
+    `candidates` are the matching patients of this organisation (id and registration time; the name is the caller's own input). The registering
+    clinician must decide -- register anyway with a reason, or use the existing patient -- through `create_patient(duplicate_decision=...)` or
+    `resolve_duplicate_patient`. Deliberately NOT a ValueError: it is not a malformed input, and the HTTP layer answers it differently (409).
+    """
+
+    def __init__(self, candidates: list[dict[str, Any]]):
+        super().__init__("A patient with the same name, date of birth and sex is already registered in this organisation.")
+        self.candidates = candidates
+
+
+PATIENT_DUPLICATE_REASON_MAX = 2000
+
+
+def normalise_person_name(name: str) -> str:
+    """
+    The matching form of a person's name for duplicate detection (QA-BUG-002): NFKC, case-folded, punctuation removed, whitespace collapsed.
+    Accents and the order of the words are NOT normalised (stripping combining marks would damage Indic scripts, and word order cannot be reordered
+    safely), so "Jose" and "José", or "Rao Asha" and "Asha Rao", are different keys; fuzzy matching is out of scope.
+    """
+    text = unicodedata.normalize("NFKC", name).casefold()
+    text = "".join(" " if unicodedata.category(ch).startswith(("P", "Z", "C")) else ch for ch in text)
+    return " ".join(text.split())
+
+
+def patient_registration_lock_key(org_id: Any, dob: "_datetime.date", sex: str, name: str) -> str:
+    """QA-BUG-002: the advisory-lock key that serialises registrations of the same person (organisation, date of birth, sex, normalised name)."""
+    return f"patient-registration:{org_id}:{dob.isoformat()}:{sex}:{normalise_person_name(name)}"
+
+
+_DOB_ORG_TIMEZONE_ENV = "CLINICAL_DOB_USE_ORG_TIMEZONE"
+
+# Option B1 (docs/india_readiness/50_...): the patient summary is served only when this deployment switch is ON. DEFAULT OFF, and anything other than an
+# explicit on-value is off. Switching it on is a clinical and legal decision (Q1-Q4, Q8 of the options paper), not an engineering one.
+PATIENT_SUMMARY_ENV = "CLINICAL_PATIENT_SUMMARY_ENABLED"
+
+
+def patient_summary_enabled() -> bool:
+    return os.environ.get(PATIENT_SUMMARY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+#: An organisation whose own timezone is not configured but whose country is India is treated as this zone (the organisation-timezone rule is on by default).
+INDIA_DEFAULT_TIMEZONE = "Asia/Kolkata"
+
+
+_DOB_ORG_TIMEZONE_OFF_VALUES = ("0", "false", "no", "off", "disable", "disabled")
+
+
+def dob_use_org_timezone() -> bool:
+    """True when the date-of-birth "not in the future" check uses the ORGANISATION's local date (the India DOB timezone item).
+
+    ON BY DEFAULT since the regression suite for it passed (founder instruction after review): an Indian organisation is judged on its configured zone,
+    else on Asia/Kolkata, and every other organisation without a configured zone stays on UTC, exactly as before. `CLINICAL_DOB_USE_ORG_TIMEZONE` is now
+    the way BACK to pure UTC: any of 0/false/no/off/disable/disabled turns the rule off for the whole deployment. Unset, blank or unrecognised keeps the
+    default (on): a typo in a safety switch must not silently change which date a birth is judged against.
+    """
+    return os.environ.get(_DOB_ORG_TIMEZONE_ENV, "").strip().lower() not in _DOB_ORG_TIMEZONE_OFF_VALUES
+
+
+def valid_timezone_name(name: Any) -> bool:
+    """True for an IANA zone name this host's tz database knows (what an organisation's `timezone` may hold)."""
+    if not isinstance(name, str) or not name or len(name) > 64 or name != name.strip():
+        return False
+    try:
+        zoneinfo.ZoneInfo(name)
+    except (zoneinfo.ZoneInfoNotFoundError, ValueError, OSError):
+        return False
+    return True
+
+
+def effective_organisation_timezone(timezone: Optional[str], country: Optional[str]) -> str:
+    """The zone whose local date counts as "today" for an organisation: its configured zone, else Asia/Kolkata for an Indian one, else UTC."""
+    if timezone and valid_timezone_name(timezone):
+        return timezone
+    if not timezone and country == "IN":
+        return INDIA_DEFAULT_TIMEZONE
+    return "UTC"
+
+
+class QcCorrectionError(ValueError):
+    """QA-BUG-010: a QC correction act that is out of order (nothing failed to correct, one already awaits a decision, already decided)."""
+
+
+class QcFailureIsFinalError(QcCorrectionError):
+    """QA-BUG-010: `record_qc` was called on a sample whose QC already FAILED. A failed verdict is final; the way back is a correction request
+    approved by a second, different person (`request_qc_correction` / `decide_qc_correction`). The text is fixed and echoes nothing."""
+
+
+class AnalysisRequestRefusedError(ValueError):
+    """Staff UI route 4: a sample cannot be sent for analysis now. `code` is one of a closed set (the HTTP layer returns it as a 409's
+    `code`): sample_not_qc_passed, order_not_active, consent_not_active, vcf_path_refused, assembly_refused, sample_ref_refused,
+    analysis_already_active. The text is fixed and echoes nothing the caller sent."""
+
+    CODES = (
+        "sample_not_qc_passed",
+        "order_not_active",
+        "consent_not_active",
+        "vcf_path_refused",
+        "assembly_refused",
+        "sample_ref_refused",
+        "analysis_already_active",
+    )
+
+    def __init__(self, code: str, message: str):
+        assert code in self.CODES, code
+        super().__init__(message)
+        self.code = code
+
+
+
+QC_CORRECTION_REQUESTER_ROLE = "Lab technician"
+QC_CORRECTION_REVIEWER_ROLE = "Approver"  # a PRODUCT choice (the second person); the database enforces only "a different person"
+QC_CORRECTION_REASON_MAX = 2000
+
+
 class OpenDisagreementError(ValueError):
     """RPT-06 (founder decision): a report with an OPEN clinical disagreement (a 'disagree' claim that has not been
     acknowledged and resolved) cannot be approved. A ValueError, so the routes answer 400 with this message; it names the
@@ -500,6 +893,16 @@ class AnalysisIncompleteError(ValueError):
 class ReportBindingMismatchError(ValueError):
     """RPT-01 (founder decision): the document the sign-off was rendered from is not the document the server stores. The
     approval is refused and nothing is written."""
+
+
+class ReviewChangedError(ValueError):
+    """Staff UI route 3: the reviewer claims on the report are not the ones the signer read (`claims_digest` presented with the
+    approval no longer matches). The approval is refused and nothing is written; the signer reads the report again."""
+
+
+class ClaimsDigestRequiredError(ValueError):
+    """Staff UI route 3: a sign-off over the API must present the `claims_digest` it was shown with the report document, so the
+    server can confirm the claims are still the ones the signer read. None was presented; nothing is written."""
 
 
 class FinalReportIntegrityError(RuntimeError):
@@ -1038,6 +1441,51 @@ class ConfigurationError(Exception):
     """Raised when the layer is asked to do something it was not configured for."""
 
 
+#: INDIA-READINESS (DPDP Act 2023 s.6(6); docs/india_readiness/06_DPDP_GAP_CLOSURE.md, gap G-1). What `record_pipeline_result`
+#: does when, at the moment of recording, the order is cancelled or its consent no longer passes Policy C:
+#:   * `record_blocked_draft` -- THE DEFAULT, founder decision 14 read as R-b (GEPER_C1_CANCELLATION_VS_RETRACTION_ANALYSIS.md
+#:     section 3): the result is recorded as a draft that approval and release refuse (RPT-03).
+#:   * `refuse` -- reading R-a: nothing is recorded; the submission is cancelled and the order gets its exception. The analysis
+#:     document states R-a "needs a founder (and Legal/Privacy) ruling". It is BUILT AND TESTED here so that ruling is a
+#:     configuration change, not an engineering project; it is NOT switched on by this commit.
+#: Any other value is a ConfigurationError at recording time (fail closed and visible, never a silent default).
+WITHDRAWAL_RECORDING_POLICIES = ("record_blocked_draft", "refuse")
+
+
+def dpdp_declared_processors(environ: Any = None) -> dict[str, Any]:
+    """
+    INDIA-READINESS / DPDP s.11(1)(b). The Data Processors (cloud host, software vendor, sequencing partner ...) a hospital
+    shares patients' data with are a CONTRACTUAL fact of the deployment, not a row in this schema. The deployment DECLARES them
+    in CLINICAL_DPDP_DECLARED_PROCESSORS as a JSON list of {"name", "role", "data_shared"} objects. Unset, empty or malformed
+    is reported as `declared: false` -- never as "nobody", which would be a false statement to a Data Principal.
+    """
+    env = os.environ if environ is None else environ
+    raw = (env.get("CLINICAL_DPDP_DECLARED_PROCESSORS") or "").strip()
+    entries: list[dict[str, str]] = []
+    if raw:
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, list) and all(
+            isinstance(p, dict) and all(isinstance(p.get(k), str) and p.get(k).strip() for k in ("name", "role", "data_shared"))
+            for p in parsed
+        ):
+            entries = [{k: p[k].strip() for k in ("name", "role", "data_shared")} for p in parsed]
+    return {"declared": bool(entries), "declared_by_deployment": True, "entries": entries}
+
+
+def withdrawal_recording_policy(environ: Any = None) -> str:
+    """The configured CLINICAL_WITHDRAWAL_RECORDING_POLICY, read on every call (so a change needs no code change)."""
+    env = os.environ if environ is None else environ
+    value = (env.get("CLINICAL_WITHDRAWAL_RECORDING_POLICY") or "record_blocked_draft").strip()
+    if value not in WITHDRAWAL_RECORDING_POLICIES:
+        raise ConfigurationError(
+            f"CLINICAL_WITHDRAWAL_RECORDING_POLICY must be one of {', '.join(WITHDRAWAL_RECORDING_POLICIES)}"
+        )
+    return value
+
+
 # ONB-53 OPTION C. THE CLINICAL FLOOR of `PUT /admin/organisation/retention-policy`. A floor is NOT the DAO's sanity range above (1 day): it is the shortest
 # retention an Administrator may set THROUGH THE ROUTE. CLINICAL HAS NOT SUPPLIED THE RANGE. The defaults below are an ENGINEERING DEFAULT, not a clinical rule: the
 # product's own defaults (clinical/retention.py DEFAULT_ADULT_VCF_RETENTION_DAYS = 1825 and DEFAULT_MINOR_VCF_RETENTION_DAYS = 3650, "five years minimum, ten for
@@ -1167,6 +1615,24 @@ class VcfChangedError(ValueError):
     """
 
 
+class ConsentNoLongerValidError(ValueError):
+    """
+    record_pipeline_result under CLINICAL_WITHDRAWAL_RECORDING_POLICY=refuse (reading R-a; INDIA-READINESS, DPDP Act 2023
+    s.6(6); docs/india_readiness/06_DPDP_GAP_CLOSURE.md): the order
+    behind this sample was cancelled, or its consent no longer passes Policy C (the order's own consent AND the patient's
+    latest consent for the scope must be present and not withdrawn), at the moment the result would be recorded. Nothing is
+    recorded. `reason` is `order_cancelled` or `consent_withdrawn` -- the same two codes the submission worker's
+    cancellation watch already uses, so the worker stops the submission the same way whichever check saw it first.
+    """
+
+    def __init__(self, reason: str, sample_id: Any) -> None:
+        self.reason = reason
+        super().__init__(
+            f"Sample {sample_id}: the result was not recorded because "
+            + ("the order was cancelled." if reason == "order_cancelled" else "the consent covering the order is no longer valid.")
+        )
+
+
 class DuplicateInterpretationError(Exception):
     """
     record_pipeline_result: an interpretation with this submission key
@@ -1197,6 +1663,24 @@ class CallSetConflictError(Exception):
     NOT an AuthorizationError or NotFoundError: `transactional` commits work done before those two, and a refused
     lifecycle act must roll back, not commit.
     """
+
+
+class GenomicResultDocumentError(ValueError):
+    """
+    record_genomic_result_documents (migration 0027): the batch of analysis-layer result documents cannot be stored AS GIVEN -- a
+    document fails the envelope or digest check (clinical/genomic_results.py), the documents disagree on the pipeline sample or run,
+    the sample is not the run's VCF sample, or a layer repeats. NOTHING of the batch is stored. `reasons` are machine codes only;
+    no document content is carried.
+    """
+
+    def __init__(self, message: str, reasons: Sequence[str]) -> None:
+        super().__init__(message)
+        self.reasons = tuple(reasons)
+
+
+class DuplicateGenomicResultError(GenomicResultDocumentError):
+    """record_genomic_result_documents: a document is byte-for-byte (same digest) the live document already stored for its run and
+    layer. Nothing of the batch is stored; a re-analysis that changes the document supersedes instead."""
 
 
 _TRANSIENT_CATEGORY = "transient_submission_failure"  # ExceptionCategory.TRANSIENT_SUBMISSION_FAILURE's value
@@ -1657,6 +2141,21 @@ def default_secret_cipher(raw: Optional[str] = None) -> Optional[SecretCipher]:
     authentication failure. Absent is a deployment that has not turned MFA on;
     malformed is a deployment that thinks it has.
     """
+    # QA audit BE-002: an optional key-management provider (clinical/kms.py). Unset: nothing below changes. Set: new values are envelope-encrypted under it,
+    # and values written before it (Fernet, from the two shares) still decrypt through `legacy`. A malformed provider configuration REFUSES, never "no key".
+    from clinical import kms as _kms
+
+    try:
+        _provider = _kms.provider_from_environment()
+        _cache_seconds = _kms.data_key_cache_seconds_from_environment() if _provider is not None else 0.0
+    except _kms.KmsError as exc:
+        raise ConfigurationError(f"The key-management configuration is not usable: {exc}") from None
+
+    def _through_kms(legacy_cipher: Optional[SecretCipher]) -> Optional[SecretCipher]:
+        if _provider is None:
+            return legacy_cipher
+        return _kms.EnvelopeSecretCipher(_provider, "totp-secret", legacy=legacy_cipher, data_key_cache_seconds=_cache_seconds)
+
     if raw is None:
         # D-09 (founder decision: two distinct custodians for key access). In the production configuration the key is accepted ONLY as two
         # shares in two separately mounted files (`clinical/key_custody.py`); the old single-key variable is accepted ONLY while the
@@ -1674,7 +2173,7 @@ def default_secret_cipher(raw: Optional[str] = None) -> Optional[SecretCipher]:
                 raise ConfigurationError(
                     f"Both the key shares and {TOTP_SECRET_KEYS_ENV} are set; set exactly one (the shares are the only accepted form)."
                 )
-            return FernetSecretCipher(shared.split(","))
+            return _through_kms(FernetSecretCipher(shared.split(",")))
         if legacy and not key_custody.LEGACY_SINGLE_KEY_ACCEPTED:
             raise ConfigurationError(
                 f"{TOTP_SECRET_KEYS_ENV} is no longer accepted: the key must be supplied as two shares from two custodians "
@@ -1684,8 +2183,8 @@ def default_secret_cipher(raw: Optional[str] = None) -> Optional[SecretCipher]:
     else:
         value = raw.strip()
     if not value:
-        return None
-    return FernetSecretCipher(value.split(","))
+        return _through_kms(None)
+    return _through_kms(FernetSecretCipher(value.split(",")))
 
 
 @dataclass(frozen=True)
@@ -1915,6 +2414,22 @@ ORG_SCOPED_TABLES = (
     # statement there is, and there are none.
     "report_retractions",
     "retraction_notifications",
+    # INDIA READINESS / migrations 0029-0031. All eleven carry org_id (so none may be exempted) and every statement against them binds it:
+    # the guardian consent records, the per-organisation request periods, and the breach incident ledger.
+    "guardian_consent_policy_versions",
+    "guardians",
+    "guardian_authorisations",
+    "guardian_authorisation_events",
+    "data_principal_request_period_versions",
+    "breach_incidents",
+    "breach_evidence",
+    "breach_reports",
+    "breach_report_events",
+    "breach_affected_persons",
+    "breach_notice_deliveries",
+    "idempotency_keys",
+    # Migration 0046 (staff UI route 4): every statement against it binds `org_id = %s`.
+    "analysis_requests",
     # DBP-32 / migration 0013. `test_genes` gained `org_id` (backfilled from its parent test, NOT NULL, composite FK
     # (test_id, org_id) -> tests), so it is no longer exempt: the interlock above permits an exemption only where the
     # column does not exist. Every statement against it binds org_id: the INSERT in create_test writes it and the
@@ -1935,6 +2450,17 @@ ORG_SCOPED_TABLES = (
     # may NOT be exempted. Every statement this file issues against it binds `org_id = %s` (the reads) or goes through a `tenant_*` / `auth_*` definer function
     # that takes the organisation from the database's own binding or from the invitation row (the writes): there is no INSERT or UPDATE of it in this file.
     "staff_invitations",
+    # Migration 0027 (DPDP Data Principal requests): both carry org_id with composite foreign keys and may NOT be exempted. Every statement this file
+    # issues against them binds `org_id = %s` (the portal reads also bind the patient from the session).
+    "data_principal_requests",
+    "data_principal_request_events",
+    # Migrations 0035 / 0036 (QA-BUG-010, QA-BUG-002): append-only decision ledgers with composite keys; every statement binds `org_id = %s`.
+    "sample_qc_correction_requests",
+    "sample_qc_correction_decisions",
+    "patient_duplicate_decisions",
+    "patient_report_summaries",  # migration 0040 (option B1)
+    "record_provenance",  # migration 0045: read through data_provenance.HISTORY_SQL, which binds org_id; written only by an operator on the administrative DSN
+    "directory_listings",  # migration 0044: no application role touches it; only the platform_directory_* and directory_* functions
 )
 
 
@@ -2000,6 +2526,29 @@ TABLES_EXEMPT_FROM_ORG_SCOPING = {
     "platform_sessions": (
         "No org_id: operator sessions (see platform_operators). No application role holds any privilege on it; it is read and written only by the "
         "platform_* definer functions of migration 0024, and data_access.py issues zero statements against it."
+    ),
+    # Migration 0028 (audit-log anchoring): the three tables of the audit ANCHOR LEDGER. They describe the audit log as a whole (a contiguous id range, a
+    # count, a digest, a time, a store reference): there is no tenant dimension to carry and, deliberately, no organisation, user, resource or content
+    # column. data_access.py issues ZERO statements against any of them; only the clinical_audit_anchor and clinical_audit_verifier roles hold any
+    # privilege on them, and rows enter only through the audit_anchor_* definer functions (they are append-only by trigger).
+    "audit_anchor_batches": (
+        "No org_id: one row per sealed, contiguous range of the whole audit log (ids, count, digests, time) -- a fact about the log, not about a hospital. "
+        "Reachable only by clinical_audit_anchor / clinical_audit_verifier and the audit_anchor_seal definer function (migration 0028); append-only."
+    ),
+    "audit_anchor_receipts": (
+        "No org_id: which external store holds the signed copy of which batch (store, key, version, hash). Reachable only by clinical_audit_anchor / "
+        "clinical_audit_verifier and the audit_anchor_record_receipt definer function (migration 0028); append-only; no tenant data."
+    ),
+    "audit_anchor_events": (
+        "No org_id: the anchoring service's own failure and alarm record (publish failures, lag, conflicts), bounded diagnostic JSON with no audit content. "
+        "Reachable only by clinical_audit_anchor / clinical_audit_verifier and the audit_anchor_record_event definer function (migration 0028); append-only."
+    ),
+    # Migration 0032 (BE-008, shared login throttling): attempt counters for UNAUTHENTICATED callers, which belong to no organisation yet (the point is to
+    # count attempts BEFORE anything about the caller is known). data_access.py issues ZERO statements against it.
+    "rate_limit_windows": (
+        "No org_id: per (scope, SHA-256 of the source address or account, fixed window) attempt counts for login throttling, kept at most two windows; "
+        "no patient, organisation or credential data. No role holds any privilege on the table: it is reached only through the rate_limit_hit definer "
+        "function (migration 0032), executable by clinical_auth and clinical_platform alone."
     ),
 }
 
@@ -2794,6 +3343,56 @@ def _is_transactional(func: Any) -> bool:
     return getattr(func, "__code__", None) is _TRANSACTIONAL_CODE
 
 
+# QA audit BE-007. A request that serves a person (modes `web` and `auth`) must not be able to hold a connection, a lock or an open transaction without limit: with
+# one connection per request and a small gate in front of them (clinical/endpoints.py), one slow statement or one abandoned transaction would turn into 503s for
+# everyone. The limits are set TRANSACTION-LOCAL (`set_config(..., true)`), so they hold behind a transaction-pooling proxy and never leak between requests.
+# The numbers are ENGINEERING DEFAULTS, not clinical or legal figures; an operator sets them with the variables below (a malformed value refuses to start).
+# The `worker` and `provision` modes, the retention principal, the migrator and the maintenance tools are NOT limited here: they legitimately run long.
+REQUEST_TIMEOUT_MODES = ("web", "auth")
+REQUEST_TIMEOUT_SETTINGS = (
+    ("statement_timeout", "CLINICAL_STATEMENT_TIMEOUT_MS", 30_000),
+    ("lock_timeout", "CLINICAL_LOCK_TIMEOUT_MS", 5_000),
+    ("idle_in_transaction_session_timeout", "CLINICAL_IDLE_IN_TRANSACTION_TIMEOUT_MS", 60_000),
+)
+_MAX_REQUEST_TIMEOUT_MS = 3_600_000  # an hour: a ceiling for a configured value, so "unlimited" cannot be configured by accident
+
+
+def request_timeouts_from_environment(environ: Optional[Mapping[str, str]] = None) -> dict[str, int]:
+    """The PostgreSQL timeouts (milliseconds) applied to each web/auth transaction. Unset or blank: the default. A value that is SET but is not a whole number in
+    1..3,600,000 raises `ConfigurationError` naming the variable, as every limit in this service does."""
+    env = os.environ if environ is None else environ
+    out: dict[str, int] = {}
+    for setting, variable, default in REQUEST_TIMEOUT_SETTINGS:
+        raw = str(env.get(variable, "")).strip()
+        if not raw:
+            out[setting] = default
+            continue
+        try:
+            value = int(raw)
+        except ValueError:
+            raise ConfigurationError(f"{variable}={raw!r} is not a whole number of milliseconds.") from None
+        if not 1 <= value <= _MAX_REQUEST_TIMEOUT_MS:
+            raise ConfigurationError(f"{variable}={value} must be between 1 and {_MAX_REQUEST_TIMEOUT_MS} milliseconds.")
+        out[setting] = value
+    return out
+
+
+def _apply_request_timeouts(self) -> None:
+    """Set this transaction's statement, lock and idle-in-transaction limits (web and auth modes only; see above)."""
+    timeouts = getattr(self, "_request_timeouts", None)
+    if not timeouts:
+        return
+    connection = self._DataAccess__connection
+    if not hasattr(connection, "cursor"):  # a test double that never reaches a database
+        return
+    cursor = connection.cursor()
+    try:
+        for setting, value in timeouts.items():
+            cursor.execute("SELECT set_config(%s, %s, true)", (setting, str(value)))
+    finally:
+        cursor.close()
+
+
 def transactional(func):
     """
     Decorator that wraps a DataAccess method in explicit transaction management.
@@ -2807,6 +3406,7 @@ def transactional(func):
             return func(self, *args, **kwargs)
         self._in_transaction = True
         try:
+            _apply_request_timeouts(self)
             _bind_org_context(self, args, kwargs)
             result = func(self, *args, **kwargs)
             self._DataAccess__connection.commit()
@@ -2887,6 +3487,7 @@ class DataAccess:
         if tenant_mode not in MODES:
             raise ValueError(f"unknown tenant_mode {tenant_mode!r}")
         self._tenant_mode = tenant_mode
+        self._request_timeouts = request_timeouts_from_environment() if tenant_mode in REQUEST_TIMEOUT_MODES else None
         # D-07: the immutable object store the FINAL signed artefacts live in, and the staging retention period their objects are
         # first written with. Both come from explicit deployment settings with NO default (the lock mode and the period are
         # undecided); when neither is supplied nor configured, finalising and releasing REFUSE (fail closed). Resolved lazily so a
@@ -2986,9 +3587,13 @@ class DataAccess:
         ip_address: Optional[str] = None,
     ) -> None:
         """Write an audit entry with the Phase 2 schema."""
+        # QA-OBS-004: the `user_agent` column (migration 0034) is named ONLY when there is a client string to record. A write outside a request
+        # (a worker, the CLIs, a database still at the pre-0034 state during a staged upgrade or rollback) is the unchanged statement.
+        user_agent = request_context.current_user_agent()
         self._execute(
-            'INSERT INTO audit_log (org_id, user_id, "timestamp", actor_role, action, resource_type, resource_id, outcome, details, ip_address) '
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            'INSERT INTO audit_log (org_id, user_id, "timestamp", actor_role, action, resource_type, resource_id, outcome, details, ip_address'
+            + (", user_agent) " if user_agent is not None else ") ")
+            + ("VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)" if user_agent is not None else "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"),
             (
                 org_id,
                 user_id,
@@ -3000,7 +3605,9 @@ class DataAccess:
                 resource_id.replace("\x00", "\\x00") if isinstance(resource_id, str) else resource_id,
                 outcome,
                 json.dumps(audit_details_for_write(details or {}), default=str),
-                ip_address,
+                # QA-OBS-004: an explicit address wins; otherwise the address of the request being served (clinical/request_context.py).
+                ip_address if ip_address is not None else request_context.current_ip(),
+                *((user_agent,) if user_agent is not None else ()),
             ),
         )
 
@@ -3041,10 +3648,19 @@ class DataAccess:
         not exist is the event most worth recording, and it has no valid
         org_id to record against.
         """
+        user_agent = request_context.current_user_agent()  # QA-OBS-004: named in the statement only when there is one (see _write_audit_entry)
         self._execute(
-            'INSERT INTO audit_log (org_id, user_id, action, details, ip_address, "timestamp") '
-            "VALUES (%s, %s, %s, %s, %s, %s)",
-            (org_id, user_id, action, json.dumps(audit_details_for_write(details or {}), default=str), ip_address, self._clock.now()),
+            'INSERT INTO audit_log (org_id, user_id, action, details, ip_address, "timestamp"'
+            + (", user_agent) VALUES (%s, %s, %s, %s, %s, %s, %s)" if user_agent is not None else ") VALUES (%s, %s, %s, %s, %s, %s)"),
+            (
+                org_id,
+                user_id,
+                action,
+                json.dumps(audit_details_for_write(details or {}), default=str),
+                ip_address if ip_address is not None else request_context.current_ip(),
+                self._clock.now(),
+                *((user_agent,) if user_agent is not None else ()),
+            ),
         )
 
     # ── authentication ───────────────────────────────────────────────────────
@@ -3665,7 +4281,7 @@ class DataAccess:
         signing authority would collapse the separation the role table exists
         to express.
 
-        `basis` is mandatory for Approver -- ISO 15189 7.4.1.5 c) requires the
+        `basis` is mandatory for Approver -- NABL 112A 6(j)(i) (ISO 15189:2022 Cl. 7.4.1) requires the
         reviewer's identity and authority to be retrievable, and the schema
         CHECK refuses the row without it.
 
@@ -3701,7 +4317,7 @@ class DataAccess:
         if role == "Approver" and not basis:
             raise ValueError(
                 "Assigning Approver requires a qualification basis "
-                "(ISO 15189 7.4.1.5 c): reviewer authority must be retrievable)."
+                "(NABL 112A 6(j)(i), under ISO 15189:2022 Cl. 7.4.1: the person authorising release must be identifiable)."
             )
         if role == "Approver" and target_user_id == session.user_id:
             # FOUNDER DECISION (AUTH-04): administrators cannot grant themselves Approver. Refused before anything is read
@@ -3878,6 +4494,22 @@ class DataAccess:
         Defaults to the session's own user.
         """
         return self._user_roles_rows(session, target_user_id)
+
+    @auditable(
+        action="own_access_read",
+        resource_type="role",
+        requires_session=True,
+        auditable=False,
+        reason="list operation, not a resource action (the caller's own roles, as get_user_roles)",
+    )
+    @transactional
+    def read_own_access(self, session: Session) -> dict[str, Any]:
+        """The CALLER'S OWN active roles and the capabilities they grant (STAFF_CAPABILITIES). Self only by construction: no user id is
+        taken. No role gate: any staff session may know its own roles. `System` is never listed (a system principal cannot log in)."""
+        roles = sorted({r.role for r in self._user_roles_rows(session) if r.role != "System"})
+        held = set(roles)
+        capabilities = sorted(name for name, allowed in STAFF_CAPABILITIES.items() if held.intersection(allowed))
+        return {"user_id": session.user_id, "org_id": session.org_id, "roles": roles, "capabilities": capabilities}
 
     def _user_roles_rows(self, session: Session, target_user_id: Optional[uuid.UUID] = None) -> List[RoleAssignment]:
         """
@@ -4722,7 +5354,7 @@ class DataAccess:
 
         WHAT THIS METHOD DELIBERATELY DOES NOT DO:
           * It does not grant Approver. An Approver signs reports and the
-            grant needs a qualification basis (ISO 15189 7.4.1.5 c);
+            grant needs a qualification basis (NABL 112A 6(j)(i), ISO 15189:2022 Cl. 7.4.1);
             inventing one here would collapse the separation `assign_role`
             exists to state.
           * It does not seed retention policies. `_resolve_vcf_retention_days`
@@ -6796,8 +7428,7 @@ class DataAccess:
         action="administration_activity_read",
         resource_type="audit_log",
         requires_session=True,
-        auditable=False,
-        reason="a read of the caller's own organisation's administration events; the full audit read (`read_audit`) is Auditor-only and is likewise not itself an audited act",
+        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     @transactional
     def read_administration_activity(
@@ -6951,8 +7582,7 @@ class DataAccess:
         action="audit_read",
         resource_type="audit_log",
         requires_session=True,
-        auditable=False,
-        reason="audit access is not a resource action",
+        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     @transactional
     def read_audit(
@@ -7039,7 +7669,12 @@ class DataAccess:
         # entry names the patient by identifier (`resource_id` is the new patient's id, from the result). Existing rows are
         # append-only and are NOT rewritten. This builder also serves the `denied` and `error` rows of a failed attempt, so
         # those carry no name or date either.
-        details_builder=lambda params, result: {"sex": params.get("sex")},
+        # `duplicate_decision` is named only when a clinician made one, so an ordinary registration's row is exactly {"sex": ...} as before
+        details_builder=lambda params, result: (
+            {"sex": params.get("sex"), "duplicate_decision": "registered_anyway"}
+            if isinstance(params.get("duplicate_decision"), Mapping)
+            else {"sex": params.get("sex")}
+        ),
     )
     @transactional
     def create_patient(
@@ -7048,9 +7683,15 @@ class DataAccess:
         name: str,
         dob: "_datetime.date | str",
         sex: str,
+        duplicate_decision: Optional[Mapping[str, Any]] = None,
     ) -> uuid.UUID:
         """
         Create a patient record in this organisation.
+
+        QA-BUG-002: if a patient with the same NORMALISED name, date of birth and sex is already registered in the caller's own organisation, this
+        raises `PossibleDuplicatePatientError` and writes nothing, unless the clinician has decided: `duplicate_decision={"action":
+        "register_anyway", "reason": "..."}` registers the new patient and records the reasoned decision (table `patient_duplicate_decisions`, plus the
+        audit row). Nothing is merged and nothing is blocked for good. To say "this is the person already registered" use `resolve_duplicate_patient`.
 
         REQUIRES THE ORDERER ROLE (w162, human ruling 2026-09-19: "PATIENT
         REGISTRATION + CONSENT -- the ORDERER/CLINICIAN owns both. Do NOT make
@@ -7111,9 +7752,39 @@ class DataAccess:
                 dob = _datetime.date.fromisoformat(dob)
             except ValueError:
                 raise ValueError(f"Date of birth must be an ISO-8601 date (YYYY-MM-DD), not {dob!r}")
+        # QA-BUG-001 (after the role gate and the format parse, like the other value checks): a future date of birth made a patient with
+        # a negative age on a clinical report. The clock is the injected one, so a test can pin "today".
+        if isinstance(dob, _datetime.datetime) or not isinstance(dob, _datetime.date):
+            raise ValueError("Date of birth must be a date (YYYY-MM-DD).")
+        _today = self._dob_today(session)
+        if dob > _today:
+            raise ValueError("Date of birth cannot be in the future.")
+        try:
+            _oldest = _today.replace(year=_today.year - PATIENT_MAX_AGE_YEARS)
+        except ValueError:  # today is 29 February and the cut-off year has none
+            _oldest = _today.replace(year=_today.year - PATIENT_MAX_AGE_YEARS, day=28)
+        if dob < _oldest:
+            raise ValueError(f"Date of birth cannot be more than {PATIENT_MAX_AGE_YEARS} years ago.")
 
         if sex not in ("M", "F", "O", "U"):
             raise ValueError(f"Sex must be one of M/F/O/U, not {sex!r}")
+
+        # QA-BUG-002 (race): two requests registering the same person at the same moment would each see "no candidate" and both insert. A
+        # transaction-scoped advisory lock keyed on (organisation, normalised name, date of birth, sex) serialises them: the second request
+        # waits for the first to commit (the lock is released with the transaction, together with the patient, decision and audit rows),
+        # then RE-CHECKS and so finds it. No unique constraint is involved -- a clinician's reasoned "register anyway" must stay possible --
+        # and the lock is per key, so unrelated registrations never wait for each other. Taken before the candidate read, and only after
+        # the role gate and the value checks, so a refused call never takes it.
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (patient_registration_lock_key(session.org_id, dob, sex, name),),
+        )
+        candidates = self._duplicate_patient_candidates(session, name, dob, sex)
+        decision_reason: Optional[str] = None
+        if candidates:
+            decision_reason = self._duplicate_register_anyway_reason(duplicate_decision)
+            if decision_reason is None:
+                raise PossibleDuplicatePatientError(candidates)
 
         patient_id = uuid.uuid4()
         now = self._clock.now()
@@ -7121,7 +7792,108 @@ class DataAccess:
             "INSERT INTO patients (patient_id, org_id, name, dob, sex, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (patient_id, session.org_id, name, dob, sex, now),
         )
+        if candidates:
+            self._execute(
+                "INSERT INTO patient_duplicate_decisions (org_id, decision, patient_id, matched_patient_ids, reason, decided_by, decided_at) "
+                "VALUES (%s, 'registered_anyway', %s, %s, %s, %s, %s)",
+                (session.org_id, patient_id, [c["patient_id"] for c in candidates], decision_reason, session.user_id, now),
+            )
         return patient_id
+
+    def _dob_today(self, session: Session) -> "_datetime.date":
+        """
+        "Today" for the date-of-birth check. UTC (the injected clock's date, exactly as before) unless `CLINICAL_DOB_USE_ORG_TIMEZONE` is on; then the
+        local date in the organisation's effective timezone (`effective_organisation_timezone`), so a birth in India at 02:00 IST is not "in the future".
+        Fails to UTC if the organisation row or its zone cannot be read: never later than the old rule on a read failure.
+        """
+        now = self._clock.now()
+        if not dob_use_org_timezone():
+            return now.date()
+        # A database that predates migrations 0024/0037 has no `country`/`timezone` column; selecting a missing column would abort the whole
+        # transaction, so look in the catalogue first and fall back to UTC (the pre-existing rule) when either is absent.
+        present = self._query_one(
+            "SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.organisations'::regclass "
+            "AND attname IN ('timezone', 'country') AND NOT attisdropped",
+        )
+        if present is None or present[0] != 2:
+            return now.date()
+        row = self._query_one("SELECT timezone, country FROM organisations WHERE org_id = %s", (session.org_id,))
+        if row is None:
+            return now.date()
+        zone = effective_organisation_timezone(row[0], row[1])
+        aware = now if now.tzinfo is not None else now.replace(tzinfo=_datetime.timezone.utc)
+        return aware.astimezone(zoneinfo.ZoneInfo(zone)).date()
+
+    def _duplicate_patient_candidates(
+        self, session: Session, name: str, dob: "_datetime.date", sex: str
+    ) -> list[dict[str, Any]]:
+        """The caller's OWN organisation's active patients with the same date of birth, sex and normalised name (QA-BUG-002)."""
+        key = normalise_person_name(name)
+        rows = self._query(
+            "SELECT patient_id, name, created_at FROM patients WHERE org_id = %s AND dob = %s AND sex = %s AND NOT disabled "
+            "ORDER BY created_at, patient_id",
+            (session.org_id, dob, sex),
+        )
+        return [{"patient_id": r[0], "created_at": r[2]} for r in rows if normalise_person_name(r[1]) == key]
+
+    @staticmethod
+    def _duplicate_register_anyway_reason(decision: Optional[Mapping[str, Any]]) -> Optional[str]:
+        """The reason of a valid 'register_anyway' decision, None when there is none; a malformed one is a ValueError."""
+        if decision is None:
+            return None
+        if not isinstance(decision, Mapping) or decision.get("action") != "register_anyway":
+            raise ValueError("A duplicate decision is {'action': 'register_anyway', 'reason': ...}.")
+        reason = decision.get("reason")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Registering a possible duplicate needs a reason.")
+        if len(reason) > PATIENT_DUPLICATE_REASON_MAX:
+            raise ValueError(f"A duplicate-decision reason may be at most {PATIENT_DUPLICATE_REASON_MAX} characters.")
+        return reason
+
+    @auditable(
+        action="patient_duplicate_resolved",
+        resource_type="patient",
+        resource_id_param="existing_patient_id",
+        requires_session=True,
+        details_builder=lambda params, result: {"decision": "used_existing"},
+    )
+    @transactional
+    def resolve_duplicate_patient(
+        self,
+        session: Session,
+        name: str,
+        dob: "_datetime.date | str",
+        sex: str,
+        existing_patient_id: uuid.UUID,
+        reason: str,
+    ) -> uuid.UUID:
+        """
+        QA-BUG-002: the clinician states that the person being registered IS the patient already registered. No patient row is created; the
+        decision is recorded and audited, and the existing patient's id is returned. The named patient must be one of THIS organisation's genuine
+        candidates for the name, date of birth and sex given, so this method is not a way to probe for a patient id or to attach to an arbitrary one
+        (an id that is not a candidate is the same NotFoundError as a missing one). Orderer only, like registration.
+        """
+        self._require_role(session, "Orderer")
+        if isinstance(dob, str):
+            try:
+                dob = _datetime.date.fromisoformat(dob)
+            except ValueError:
+                raise ValueError(f"Date of birth must be an ISO-8601 date (YYYY-MM-DD), not {dob!r}")
+        if not isinstance(name, str) or not name.strip() or not isinstance(dob, _datetime.date) or sex not in ("M", "F", "O", "U"):
+            raise ValueError("A name, a date of birth and a sex (M/F/O/U) are required.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Using the existing patient needs a reason.")
+        if len(reason) > PATIENT_DUPLICATE_REASON_MAX:
+            raise ValueError(f"A duplicate-decision reason may be at most {PATIENT_DUPLICATE_REASON_MAX} characters.")
+        candidates = self._duplicate_patient_candidates(session, name, dob, sex)
+        if existing_patient_id not in [c["patient_id"] for c in candidates]:
+            raise NotFoundError("Patient not found")
+        self._execute(
+            "INSERT INTO patient_duplicate_decisions (org_id, decision, patient_id, matched_patient_ids, reason, decided_by, decided_at) "
+            "VALUES (%s, 'used_existing', %s, %s, %s, %s, %s)",
+            (session.org_id, existing_patient_id, [c["patient_id"] for c in candidates], reason, session.user_id, self._clock.now()),
+        )
+        return existing_patient_id
 
     @auditable(
         action="consent_recorded",
@@ -7195,11 +7967,13 @@ class DataAccess:
         # Create new consent
         consent_id = uuid.uuid4()
         now = self._clock.now()
+        # INDIA-READINESS / DPDP s.9: a MINOR's consent needs a valid guardian authorisation for this scope (see `_guardian_gate`)
+        authorised_by = self._guardian_gate(session.org_id, patient_id, scope, now)
         self._execute(
             "INSERT INTO consents (consent_id, org_id, patient_id, scope, "
-            "  recorded_by, recorded_at, superseded_by) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-            (consent_id, session.org_id, patient_id, scope, session.user_id, now, None),
+            "  recorded_by, recorded_at, superseded_by, authorised_by) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (consent_id, session.org_id, patient_id, scope, session.user_id, now, None, authorised_by),
         )
 
         # If superseding an old consent, update its superseded_by pointer
@@ -7376,14 +8150,19 @@ class DataAccess:
         resource_type="order",
         resource_id_param="order_id",
         requires_session=True,
+        # The reason's TEXT is not copied into the audit trail (it is free text); only whether one was given.
         details_builder=lambda params, result: {
             "order_id": str(params.get("order_id")),
+            "reason_recorded": bool(str(params.get("reason") or "").strip()),
         },
     )
     @transactional
-    def cancel_order(self, session: Session, order_id: uuid.UUID) -> None:
+    def cancel_order(self, session: Session, order_id: uuid.UUID, reason: Optional[str] = None) -> None:
         """
         Cancel an order.
+
+        `reason`: optional, at most 300 characters, in words fit for the PATIENT to read -- the portal shows it to them,
+        and where there is none it says it does not know why. It is stored with the cancellation and never changed.
 
         Requires the Orderer role (w129 phase B). Withdrawal is the third and
         last of the ordering operations this file defines -- counted by
@@ -7403,11 +8182,15 @@ class DataAccess:
         if order[1] in ("reported", "closed", "cancelled"):
             raise ValueError(f"Cannot cancel order in '{order[1]}' state")
 
+        written = (reason or "").strip() or None
+        if written is not None and len(written) > 300:
+            raise ValueError("The reason must be at most 300 characters")
+
         now = self._clock.now()
         self._execute(
-            "UPDATE orders SET state = %s, cancelled_at = %s WHERE order_id = %s AND org_id = %s "
+            "UPDATE orders SET state = %s, cancelled_at = %s, cancellation_reason = %s WHERE order_id = %s AND org_id = %s "
             "AND state NOT IN ('reported', 'closed', 'cancelled')",
-            ("cancelled", now, order_id, session.org_id),
+            ("cancelled", now, written, order_id, session.org_id),
         )
 
     # ── the test catalogue (stage 2) ─────────────────────────────────────────
@@ -7722,13 +8505,16 @@ class DataAccess:
         if qc_status not in ("passed", "failed"):
             raise ValueError(f"QC status must be 'passed' or 'failed', not {qc_status!r}")
 
-        # Validate sample exists in this org
+        # Validate sample exists in this org. QA-BUG-010: the row is LOCKED, and a FAILED verdict is final -- the second recording used to overwrite it
+        # (a failed sample could be flipped to passed with one call and no trace). The database refuses it too (trigger `samples_failed_qc_is_final`).
         sample = self._query_one(
-            "SELECT sample_id FROM samples WHERE sample_id = %s AND org_id = %s",
+            "SELECT sample_id, qc_status FROM samples WHERE sample_id = %s AND org_id = %s FOR UPDATE",
             (sample_id, session.org_id),
         )
         if sample is None:
             raise NotFoundError(f"Sample {sample_id} not found")
+        if sample[1] == "failed":
+            raise QcFailureIsFinalError("A failed QC result is final and cannot be re-recorded; request a correction for a second reviewer.")
 
         now = self._clock.now()
         self._execute(
@@ -7736,6 +8522,140 @@ class DataAccess:
             "qc_recorded_at = %s WHERE sample_id = %s AND org_id = %s",
             (qc_status, qc_reason, session.user_id, now, sample_id, session.org_id),
         )
+
+    @auditable(
+        action="qc_correction_requested",
+        resource_type="sample",
+        resource_id_param="sample_id",
+        requires_session=True,
+        details_builder=lambda params, result: {"request_id": str(result)} if result else {},
+    )
+    @transactional
+    def request_qc_correction(self, session: Session, sample_id: uuid.UUID, reason: str) -> uuid.UUID:
+        """
+        QA-BUG-010: ask for a FAILED QC verdict to be corrected to 'passed'. Nothing changes on the sample: the failed verdict stays as it was, in
+        place and in the frozen `original_*` copy this writes. A SECOND, DIFFERENT person (`decide_qc_correction`) decides; until then the sample
+        is failed. Lab technician only. One open request per sample.
+        """
+        self._require_role(session, QC_CORRECTION_REQUESTER_ROLE)
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A correction needs a reason.")
+        if len(reason) > QC_CORRECTION_REASON_MAX:
+            raise ValueError(f"A correction reason may be at most {QC_CORRECTION_REASON_MAX} characters.")
+        row = self._query_one(
+            "SELECT qc_status, qc_reason, qc_recorded_by, qc_recorded_at FROM samples WHERE sample_id = %s AND org_id = %s FOR UPDATE",
+            (sample_id, session.org_id),
+        )
+        if row is None:
+            raise NotFoundError(f"Sample {sample_id} not found")
+        if row[0] != "failed":
+            raise QcCorrectionError("Only a sample whose QC failed can be corrected.")
+        open_request = self._query_one(
+            "SELECT 1 FROM sample_qc_correction_requests q WHERE q.org_id = %s AND q.sample_id = %s "
+            "AND NOT EXISTS (SELECT 1 FROM sample_qc_correction_decisions d WHERE d.org_id = q.org_id AND d.request_id = q.request_id)",
+            (session.org_id, sample_id),
+        )
+        if open_request is not None:
+            raise QcCorrectionError("A correction for this sample is already awaiting a decision.")
+        request_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO sample_qc_correction_requests (org_id, request_id, sample_id, original_qc_status, original_qc_reason, "
+            "original_recorded_by, original_recorded_at, proposed_qc_status, reason, requested_by, requested_at) "
+            "VALUES (%s, %s, %s, 'failed', %s, %s, %s, 'passed', %s, %s, %s)",
+            (session.org_id, request_id, sample_id, row[1], row[2], row[3], reason.strip(), session.user_id, self._clock.now()),
+        )
+        return request_id
+
+    @auditable(
+        action="qc_correction_decided",
+        resource_type="qc_correction",
+        resource_id_param="request_id",
+        requires_session=True,
+        details_builder=lambda params, result: {"decision": params.get("decision")},
+    )
+    @transactional
+    def decide_qc_correction(self, session: Session, request_id: uuid.UUID, decision: str, reason: str) -> None:
+        """
+        QA-BUG-010: the SECOND person approves or rejects a correction request (Approver). The decider must be neither the requester nor the person
+        who recorded the failed result (`TwoPersonApprovalError`; the database enforces the same). Rejecting changes nothing on the sample.
+        Approving changes the sample to 'passed' with the CORRECTION's reason and the approver as the verdict's author -- the original failed
+        verdict, its author and its time remain in the request row, and all three events are audited separately.
+        """
+        self._require_role(session, QC_CORRECTION_REVIEWER_ROLE)
+        if decision not in ("approved", "rejected"):
+            raise ValueError("A decision is 'approved' or 'rejected'.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A decision needs a reason.")
+        if len(reason) > QC_CORRECTION_REASON_MAX:
+            raise ValueError(f"A decision reason may be at most {QC_CORRECTION_REASON_MAX} characters.")
+        req = self._query_one(
+            "SELECT sample_id, requested_by, original_recorded_by, reason, proposed_qc_status FROM sample_qc_correction_requests "
+            "WHERE request_id = %s AND org_id = %s",
+            (request_id, session.org_id),
+        )
+        if req is None:
+            raise NotFoundError("Correction request not found")
+        # serialise concurrent decisions on the SAMPLE row (the request roles may lock `samples`, not the append-only request table; the UNIQUE
+        # `request_id` on the decisions table is the backstop)
+        self._query_one("SELECT 1 FROM samples WHERE sample_id = %s AND org_id = %s FOR UPDATE", (req[0], session.org_id))
+        if self._query_one(
+            "SELECT 1 FROM sample_qc_correction_decisions WHERE request_id = %s AND org_id = %s", (request_id, session.org_id)
+        ):
+            raise QcCorrectionError("This correction request has already been decided.")
+        if session.user_id == req[1] or (req[2] is not None and session.user_id == req[2]):
+            raise TwoPersonApprovalError(
+                "A QC correction must be decided by a different person from the one who requested it and the one who recorded the failed result."
+            )
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO sample_qc_correction_decisions (org_id, request_id, decision, reason, decided_by, decided_at) VALUES (%s, %s, %s, %s, %s, %s)",
+            (session.org_id, request_id, decision, reason.strip(), session.user_id, now),
+        )
+        if decision == "approved":
+            current = self._query_one(
+                "SELECT qc_status FROM samples WHERE sample_id = %s AND org_id = %s", (req[0], session.org_id)
+            )
+            if current is None or current[0] != "failed":
+                raise QcCorrectionError("The sample is no longer in the failed state this request was made against.")
+            # name the approved request for the database trigger, for THIS transaction only; the trigger checks it against the decision just written
+            self._query_one("SELECT set_config('geper.qc_correction_request', %s, true)", (str(request_id),))
+            self._execute(
+                "UPDATE samples SET qc_status = %s, qc_reason = %s, qc_recorded_by = %s, qc_recorded_at = %s WHERE sample_id = %s AND org_id = %s",
+                (req[4], req[3], session.user_id, now, req[0], session.org_id),
+            )
+
+    @auditable(
+        action="qc_corrections_read",
+        resource_type="sample",
+        resource_id_param="sample_id",
+        requires_session=True,
+    )
+    @transactional
+    def list_qc_corrections(self, session: Session, sample_id: uuid.UUID) -> list[dict[str, Any]]:
+        """QA-BUG-010: the correction history of one sample of the caller's organisation, oldest first (requests with their decisions, if any)."""
+        self._require_any_role(session, STAFF_SAMPLE_READ_ROLES)
+        rows = self._query(
+            "SELECT q.request_id, q.original_qc_reason, q.original_recorded_at, q.reason, q.requested_at, "
+            "       d.decision, d.reason, d.decided_at "
+            "FROM sample_qc_correction_requests q "
+            "LEFT JOIN sample_qc_correction_decisions d ON d.org_id = q.org_id AND d.request_id = q.request_id "
+            "WHERE q.org_id = %s AND q.sample_id = %s ORDER BY q.requested_at, q.request_id",
+            (session.org_id, sample_id),
+        )
+        return [
+            {
+                "request_id": r[0],
+                "original_qc_status": "failed",
+                "original_qc_reason": r[1],
+                "original_recorded_at": r[2],
+                "reason": r[3],
+                "requested_at": r[4],
+                "decision": r[5],
+                "decision_reason": r[6],
+                "decided_at": r[7],
+            }
+            for r in rows
+        ]
 
     @auditable(
         action="consent_withdrawn",
@@ -7873,12 +8793,8 @@ class DataAccess:
         action="portal_patient_record_read",
         resource_type="patient",
         requires_session=False,
-        auditable=False,
-        reason="every patient-record reader in this layer is auditable=False, and whether a patient "
-        "portal changes that is an OPEN RULING -- it is one decision covering get_patient, get_order, "
-        "get_consent, get_sample and the held find_variant_trends_for_patient, and it changes the "
-        "trends endpoint's stated two-round-trip cost. Deciding it here, for one method, would settle "
-        "by accident a question that needs settling on purpose",
+        resource_id_from_result=lambda result: str(result["patient_id"]) if isinstance(result, dict) and result.get("patient_id") else None,
+        details_builder=_portal_read_details("record"),
     )
     @transactional
     def get_my_patient_record(self, patient_session: "PatientSession") -> dict[str, Any]:
@@ -7910,12 +8826,237 @@ class DataAccess:
             "created_at": row[4],
         }
 
+    # INDIA-READINESS / DPDP Act 2023 s.11(1) (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, gap G-3): the Data Principal's right
+    # to "a summary of personal data which is being processed ... and the processing activities" and "the identities of all
+    # other Data Fiduciaries and Data Processors with whom the personal data has been shared ... along with a description of
+    # the personal data so shared". Audited like every portal report read (D5): one row per request, identifiers only, so a
+    # fulfilled s.11 request is itself on the record.
+    @auditable(
+        action="portal_data_summary_read",
+        resource_type="patient",
+        requires_session=False,
+        resource_id_from_result=lambda result: str(result["patient_id"]) if isinstance(result, dict) else None,
+        details_builder=_portal_read_details("data_summary"),
+    )
+    @transactional
+    def get_my_data_principal_summary(
+        self, patient_session: "PatientSession", correlation_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        """
+        The authenticated patient's own DPDP s.11 summary. TAKES NO PATIENT IDENTIFIER (see `get_my_patient_record`).
+
+        WHAT IT IS: counts of every class of record this service holds about the patient, the consents with their status, the
+        retention period(s) resolved for the patient's genomic files, and every recipient a report of theirs was released to
+        (from `release_events`). Counts and categories only: no report content, no variant, no hash.
+
+        WHAT IT IS NOT, stated so it is not mistaken for more: (1) data held OUTSIDE this database (the processing host's
+        FASTQ/BAM/VCF files, backups, the hospital's own HIS) is not counted here; (2) the hospital's own Data Processors (cloud
+        host, software vendor) are not in this schema at all -- they are DECLARED by the deployment
+        (CLINICAL_DPDP_DECLARED_PROCESSORS, see `dpdp_declared_processors`) and returned with `declared_by_deployment`, never
+        inferred. Whether this satisfies s.11 for a given hospital is a Legal/Privacy determination, not this method's.
+        """
+        self._require_patient_session(patient_session)
+        org_id, patient_id = patient_session.org_id, patient_session.patient_id
+        row = self._query_one(
+            "SELECT p.patient_id, p.created_at, "
+            " (SELECT count(*) FROM external_identifiers e WHERE e.org_id = p.org_id AND e.patient_id = p.patient_id), "
+            " (SELECT count(*) FROM orders o WHERE o.org_id = p.org_id AND o.patient_id = p.patient_id), "
+            " (SELECT count(*) FROM samples s JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "   WHERE o.org_id = p.org_id AND o.patient_id = p.patient_id), "
+            " (SELECT count(*) FROM vcfs v JOIN sequencing_runs r ON r.org_id = v.org_id AND r.id = v.sequencing_run_id "
+            "   JOIN samples s ON s.org_id = r.org_id AND s.sample_id = r.sample_id "
+            "   JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "   WHERE o.org_id = p.org_id AND o.patient_id = p.patient_id AND v.tombstoned_at IS NULL), "
+            " (SELECT count(*) FROM interpretations i JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+            "   JOIN sequencing_runs r ON r.org_id = v.org_id AND r.id = v.sequencing_run_id "
+            "   JOIN samples s ON s.org_id = r.org_id AND s.sample_id = r.sample_id "
+            "   JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "   WHERE o.org_id = p.org_id AND o.patient_id = p.patient_id AND i.tombstoned_at IS NULL), "
+            " (SELECT count(*) FROM reports rp JOIN interpretations i ON i.org_id = rp.org_id AND i.id = rp.interpretation_id "
+            "   JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+            "   JOIN sequencing_runs r ON r.org_id = v.org_id AND r.id = v.sequencing_run_id "
+            "   JOIN samples s ON s.org_id = r.org_id AND s.sample_id = r.sample_id "
+            "   JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "   WHERE o.org_id = p.org_id AND o.patient_id = p.patient_id AND rp.tombstoned_at IS NULL), "
+            " (SELECT array_agg(DISTINCT v.retention_days ORDER BY v.retention_days) FROM vcfs v "
+            "   JOIN sequencing_runs r ON r.org_id = v.org_id AND r.id = v.sequencing_run_id "
+            "   JOIN samples s ON s.org_id = r.org_id AND s.sample_id = r.sample_id "
+            "   JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "   WHERE o.org_id = p.org_id AND o.patient_id = p.patient_id AND v.tombstoned_at IS NULL "
+            "   AND v.retention_days IS NOT NULL) "
+            "FROM patients p WHERE p.patient_id = %s AND p.org_id = %s",
+            (patient_id, org_id),
+        )
+        if row is None:
+            raise NotFoundError(PATIENT_NOT_FOUND)
+        consents = self._query(
+            "SELECT scope, recorded_at, withdrawn_at, superseded_by FROM consents "
+            "WHERE org_id = %s AND patient_id = %s ORDER BY recorded_at, consent_id",
+            (org_id, patient_id),
+        )
+        recipients = self._query(
+            "SELECT re.consumer, count(*), min(re.released_at), max(re.released_at) FROM release_events re "
+            "JOIN reports rp ON rp.org_id = re.org_id AND rp.id = re.report_id "
+            "JOIN interpretations i ON i.org_id = rp.org_id AND i.id = rp.interpretation_id "
+            "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+            "JOIN sequencing_runs r ON r.org_id = v.org_id AND r.id = v.sequencing_run_id "
+            "JOIN samples s ON s.org_id = r.org_id AND s.sample_id = r.sample_id "
+            "JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "WHERE o.org_id = %s AND o.patient_id = %s GROUP BY re.consumer ORDER BY re.consumer",
+            (org_id, patient_id),
+        )
+        return {
+            "patient_id": row[0],
+            "record_created_at": row[1],
+            "held": {
+                "identity_record": 1,
+                "external_identifiers": int(row[2]),
+                "test_orders": int(row[3]),
+                "samples": int(row[4]),
+                "variant_files": int(row[5]),
+                "interpretations": int(row[6]),
+                "reports": int(row[7]),
+            },
+            "genomic_file_retention_days": [int(d) for d in (row[8] or [])],
+            "consents": [
+                {
+                    "scope": c[0],
+                    "recorded_at": c[1],
+                    "status": "withdrawn" if c[2] is not None else ("superseded" if c[3] is not None else "active"),
+                    "withdrawn_at": c[2],
+                }
+                for c in consents
+            ],
+            "released_to": [
+                {"recipient": r[0], "release_count": int(r[1]), "first_released_at": r[2], "last_released_at": r[3]}
+                for r in recipients
+            ],
+            "processors": dpdp_declared_processors(),
+        }
+
+    # INDIA-READINESS / DPDP Act 2023 ss.12-14 (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, gaps G-2, G-4, G-5): a Data
+    # Principal's request (grievance, correction, erasure, consent withdrawal, nomination, access, other) becomes a tracked record
+    # with a due date (migration 0027). Submitting a request DOES NOT erase, correct or withdraw anything: those acts stay with
+    # their own controlled paths and, for erasure, a Legal ruling against the retention obligations. The patient sees their own
+    # requests and every status change; staff see the clock.
+
+    @auditable(
+        action="portal_data_principal_request_submitted",
+        resource_type="data_principal_request",
+        requires_session=False,
+        resource_id_from_result=lambda result: str(result["request_id"]) if isinstance(result, dict) else None,
+        details_builder=_dpr_portal_details("submit"),
+    )
+    @transactional
+    def submit_my_data_principal_request(
+        self, patient_session: "PatientSession", kind: str, details: str, correlation_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Record a request FROM the authenticated patient about their own data. TAKES NO PATIENT IDENTIFIER. The free text is stored
+        in the request row and never copied into the audit log (it may hold personal data)."""
+        self._require_patient_session(patient_session)
+        kind, details = _validate_dpr(kind, details)
+        # INDIA-READINESS / DPDP s.9: a MINOR's own submission needs a valid guardian authorisation (see `_guardian_gate`); a guardian's
+        # request is recorded by staff through `record_data_principal_request`
+        self._guardian_gate(patient_session.org_id, patient_session.patient_id, None, self._clock.now())
+        open_count = self._query_one(
+            "SELECT count(*) FROM data_principal_requests q WHERE q.org_id = %s AND q.patient_id = %s AND NOT EXISTS ("
+            " SELECT 1 FROM data_principal_request_events e WHERE e.org_id = q.org_id AND e.request_id = q.request_id"
+            " AND e.event IN ('resolved', 'rejected'))",
+            (patient_session.org_id, patient_session.patient_id),
+        )
+        if open_count is not None and int(open_count[0]) >= DATA_PRINCIPAL_REQUEST_OPEN_CAP:
+            raise DataPrincipalRequestError(
+                f"You already have {DATA_PRINCIPAL_REQUEST_OPEN_CAP} open requests. Please wait for a reply, or contact your "
+                "hospital's data protection contact person."
+            )
+        return self._insert_dpr(patient_session.org_id, patient_session.patient_id, kind, details, "portal", None)
+
+    @auditable(
+        action="portal_order_cancellation_requested",
+        resource_type="data_principal_request",
+        requires_session=False,
+        resource_id_from_result=lambda result: str(result["request_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {
+            "surface": "order_cancellation_request",
+            "actor": f"patient_login:{getattr(params.get('patient_session'), 'patient_login_id', None)}",
+            "patient_id": str(getattr(params.get("patient_session"), "patient_id", None)),
+            "order_id": str(params.get("order_id")),
+            "correlation_id": params.get("correlation_id"),
+        },
+    )
+    @transactional
+    def submit_my_order_cancellation_request(
+        self, patient_session: "PatientSession", order_id: uuid.UUID, reason: Optional[str] = None, correlation_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        """The authenticated patient asks for ONE of their own orders to be cancelled. Cancels NOTHING: it records a request that staff
+        review (acknowledge, then cancel the order and resolve, or reject with a reason). The order is looked up through the patient's own
+        id and organisation, so an unknown order and another patient's order are the same NotFoundError. One open request per order. The
+        reason is optional free text, stored in the request and never copied into the audit log."""
+        self._require_patient_session(patient_session)
+        order = self._query_one(
+            "SELECT o.cancelled_at FROM orders o WHERE o.org_id = %s AND o.order_id = %s AND o.patient_id = %s",
+            (patient_session.org_id, order_id, patient_session.patient_id),
+        )
+        if order is None:
+            raise NotFoundError("order not found")
+        if order[0] is not None:
+            raise DataPrincipalRequestError("This order has already been cancelled.")
+        text = (reason or "").strip() or "The patient asks for this order to be cancelled."
+        _, text = _validate_dpr(DATA_PRINCIPAL_ORDER_KIND, text, order_request=True)
+        self._guardian_gate(patient_session.org_id, patient_session.patient_id, None, self._clock.now())
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"dpr-order:{patient_session.org_id}:{order_id}",)
+        )
+        already = self._query_one(
+            "SELECT 1 FROM data_principal_requests q WHERE q.org_id = %s AND q.order_id = %s AND q.kind = %s AND NOT EXISTS ("
+            " SELECT 1 FROM data_principal_request_events e WHERE e.org_id = q.org_id AND e.request_id = q.request_id"
+            " AND e.event IN ('resolved', 'rejected'))",
+            (patient_session.org_id, order_id, DATA_PRINCIPAL_ORDER_KIND),
+        )
+        if already is not None:
+            raise DataPrincipalRequestError("A request to cancel this order is already open.")
+        return self._insert_dpr(
+            patient_session.org_id, patient_session.patient_id, DATA_PRINCIPAL_ORDER_KIND, text, "portal", None, order_id
+        )
+
+    @auditable(
+        action="portal_data_principal_requests_read",
+        resource_type="patient",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_dpr_portal_details("list"),
+    )
+    @transactional
+    def list_my_data_principal_requests(
+        self, patient_session: "PatientSession", correlation_id: Optional[str] = None
+    ) -> list[dict[str, Any]]:
+        """The authenticated patient's own requests with their status and history. Staff identities are not shown to the patient."""
+        self._require_patient_session(patient_session)
+        rows = self._query(
+            "SELECT request_id, patient_id, kind, channel, details, submitted_at, submitted_by_user, due_by, order_id "
+            "FROM data_principal_requests WHERE org_id = %s AND patient_id = %s ORDER BY submitted_at, request_id",
+            (patient_session.org_id, patient_session.patient_id),
+        )
+        events = self._query(
+            "SELECT e.request_id, e.event, e.actor_id, e.recorded_at, e.note FROM data_principal_request_events e "
+            "JOIN data_principal_requests q ON q.org_id = e.org_id AND q.request_id = e.request_id "
+            "WHERE e.org_id = %s AND q.patient_id = %s "
+            "ORDER BY e.recorded_at, CASE e.event WHEN 'acknowledged' THEN 1 ELSE 2 END, e.event_id",
+            (patient_session.org_id, patient_session.patient_id),
+        )
+        out = self._dpr_assemble(rows, events) if rows else []
+        for r in out:
+            for e in r["events"]:
+                e.pop("actor_id", None)
+            r.pop("submitted_by_user", None)
+        return out
+
     @auditable(
         action="portal_orders_read",
         resource_type="order",
         requires_session=False,
-        auditable=False,
-        reason="see get_my_patient_record -- the same open ruling covers this method",
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("orders"),
     )
     @transactional
     def list_my_test_orders(self, patient_session: "PatientSession") -> list[dict[str, Any]]:
@@ -7958,15 +9099,17 @@ class DataAccess:
         self._require_patient_session(patient_session)
         rows = self._query(
             "SELECT o.order_id, o.created_at, o.placed_at, o.cancelled_at, "
-            "       sm.total, sm.qc_pending, sm.qc_passed, sm.qc_failed, "
-            "       an.interpretations, an.reports_total, an.reports_signed_off, an.reports_released "
+            "       sm.total, sm.qc_pending, sm.qc_passed, sm.qc_failed, sm.first_received_at, sm.last_qc_at, "
+            "       an.interpretations, an.reports_total, an.reports_signed_off, an.reports_released, o.cancellation_reason "
             "FROM orders o "
             "JOIN patients p ON p.patient_id = o.patient_id AND p.org_id = o.org_id "
             "LEFT JOIN LATERAL ("
             "    SELECT count(*) AS total, "
             "           count(*) FILTER (WHERE s.qc_status = 'pending') AS qc_pending, "
             "           count(*) FILTER (WHERE s.qc_status = 'passed')  AS qc_passed, "
-            "           count(*) FILTER (WHERE s.qc_status = 'failed')  AS qc_failed "
+            "           count(*) FILTER (WHERE s.qc_status = 'failed')  AS qc_failed, "
+            "           min(s.received_at) AS first_received_at, "
+            "           max(s.qc_recorded_at) FILTER (WHERE s.qc_status <> 'pending') AS last_qc_at "
             "      FROM samples s "
             "     WHERE s.org_id = o.org_id AND s.order_id = o.order_id"
             ") sm ON TRUE "
@@ -7993,27 +9136,37 @@ class DataAccess:
             "ORDER BY o.created_at",
             (patient_session.patient_id, patient_session.org_id),
         )
-        return [
-            {
-                "order_id": r[0],
-                "created_at": r[1],
-                "placed_at": r[2],
-                "cancelled_at": r[3],
-                "stages": derive_order_stages(
-                    placed_at=r[2],
-                    cancelled_at=r[3],
-                    sample_count=r[4] or 0,
-                    qc_pending=r[5] or 0,
-                    qc_passed=r[6] or 0,
-                    qc_failed=r[7] or 0,
-                    interpretation_count=r[8] or 0,
-                    report_count=r[9] or 0,
-                    reports_signed_off=r[10] or 0,
-                    reports_released=r[11] or 0,
-                ),
-            }
-            for r in rows
-        ]
+        out = []
+        for r in rows:
+            stages = derive_order_stages(
+                placed_at=r[2],
+                cancelled_at=r[3],
+                sample_count=r[4] or 0,
+                qc_pending=r[5] or 0,
+                qc_passed=r[6] or 0,
+                qc_failed=r[7] or 0,
+                interpretation_count=r[10] or 0,
+                report_count=r[11] or 0,
+                reports_signed_off=r[12] or 0,
+                reports_released=r[13] or 0,
+            )
+            out.append(
+                {
+                    "order_id": r[0],
+                    "created_at": r[1],
+                    "placed_at": r[2],
+                    "cancelled_at": r[3],
+                    # Why the hospital cancelled it, in words it chose for the patient; None when none was recorded.
+                    "cancellation_reason": r[14],
+                    "stages": stages,
+                    "progress": describe_order_progress(stages),
+                    # The two times a patient can be told that are recorded as such: when the first sample arrived and when its last
+                    # QC verdict was recorded (None until then). No time is inferred for a stage that has none.
+                    "sample_received_at": r[8],
+                    "qc_recorded_at": r[9] if not (r[5] or 0) else None,
+                }
+            )
+        return out
 
     # ── w135: the patient's own RELEASED reports ─────────────────────────────
     #
@@ -8134,7 +9287,7 @@ class DataAccess:
 
         WHAT IS DELIBERATELY NOT RETURNED, each with its reason:
           * `interpretation_id` -- the handle to raw pipeline output (above).
-          * `approver_id` / any approver name -- ISO 15189 7.4.1.5 c) requires
+          * `approver_id` / any approver name -- NABL 112A 6(j)(i) (ISO 15189:2022 Cl. 7.4.1) requires
             the authoriser to be RETRIEVABLE, and it is, from `reports`, by a
             staff reader. Naming a member of laboratory staff to a patient over
             an unauthenticated-by-default internet surface is a separate
@@ -8235,6 +9388,138 @@ class DataAccess:
             self._audit_portal_withdrawn_reads(patient_session, [row[0]], "detail")
             return {"status": PORTAL_REPORT_WITHDRAWN, "report_id": row[0], "released_at": row[2], "withdrawn_at": row[8]}
         return {"report_id": row[0], "order_id": row[1], "released_at": row[2], "is_retracted": row[4]}
+
+    _REPORT_LIVE_RESULT_DOCS_SQL = (
+        "SELECT g.analysis_type, g.section_state, g.validation_state "
+        "FROM reports rep "
+        "JOIN interpretations i ON i.org_id = rep.org_id AND i.id = rep.interpretation_id "
+        "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+        "JOIN genomic_result_documents g ON g.org_id = v.org_id AND g.sequencing_run_id = v.sequencing_run_id "
+        "WHERE rep.org_id = %s AND rep.id = %s "
+        "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id) "
+        "ORDER BY g.analysis_type"
+    )
+
+    def _build_patient_summary_body(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
+        """The B1 body for one report, from its LIVE result documents' states only. ValueError when there is nothing to summarise."""
+        rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
+        return _patient_summary.build_summary((r[0], r[1], r[2]) for r in rows)
+
+    PATIENT_SUMMARY_READ_ROLES = ("Interpreter", "Approver")
+
+    @auditable(
+        action="patient_summary_read",
+        resource_type="report",
+        resource_id_param="report_id",
+        requires_session=True,
+        auditable=True,
+        reason="B1: a clinician previews the exact patient summary, or reads the sealed one",
+        details_builder=lambda params, result: {
+            "report_id": str(params.get("report_id")),
+            "sealed": bool(result.get("sealed")) if isinstance(result, dict) else None,
+        },
+    )
+    @transactional
+    def get_report_patient_summary(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
+        """The sealed patient summary of a report if there is one, otherwise the PREVIEW of what sealing would store. Nothing is written."""
+        self._require_any_role(session, self.PATIENT_SUMMARY_READ_ROLES)
+        if self._query_one("SELECT 1 FROM reports WHERE id = %s AND org_id = %s", (report_id, session.org_id)) is None:
+            raise NotFoundError(f"Report {report_id} not found")
+        sealed = self._query_one(
+            "SELECT body, body_sha256, report_content_hash, sealed_at FROM patient_report_summaries WHERE org_id = %s AND report_id = %s",
+            (session.org_id, report_id),
+        )
+        if sealed is not None:
+            body = sealed[0] if isinstance(sealed[0], dict) else json.loads(sealed[0])
+            return {"sealed": True, "body": body, "body_sha256": sealed[1], "sealed_at": sealed[3]}
+        body = self._build_patient_summary_body(session, report_id)
+        return {"sealed": False, "body": body, "body_sha256": _patient_summary.body_digest(body), "sealed_at": None}
+
+    @auditable(
+        action="patient_summary_sealed",
+        resource_type="report",
+        resource_id_param="report_id",
+        requires_session=True,
+        auditable=True,
+        reason="B1: the Approver who signed seals the exact plain-language summary a patient may be shown, bound to the approved report's hash",
+        details_builder=lambda params, result: {
+            "report_id": str(params.get("report_id")),
+            "template_version": result.get("template_version") if isinstance(result, dict) else None,
+            "body_sha256": result.get("body_sha256") if isinstance(result, dict) else None,
+        },
+    )
+    @transactional
+    def seal_patient_summary(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
+        """
+        Seal the patient summary of an APPROVED (or released) report. Only the Approver who signed it may. The text is built here from fixed sentences and
+        the states of the report's live result documents (clinical/patient_summary.py); the caller supplies nothing but the report id. One per report,
+        never replaced: a second call is refused. Sealing does NOT release anything and does not make the summary visible: that needs the deployment
+        switch and the report's own release to the portal.
+        """
+        self._require_role(session, "Approver")
+        report = self._query_one(
+            "SELECT state, approver_id, content_hash FROM reports WHERE id = %s AND org_id = %s FOR UPDATE",
+            (report_id, session.org_id),
+        )
+        if report is None:
+            raise NotFoundError(f"Report {report_id} not found")
+        state, approver_id, content_hash = report
+        if state not in ("approved", "released") or not content_hash:
+            raise ValueError(f"Report is in '{state}' state: the patient summary is sealed after approval.")
+        if approver_id != session.user_id:
+            raise AuthorizationError("Only the Approver who signed the report can seal its patient summary.")
+        if self._read_retraction_row(session, report_id) is not None:
+            raise ValueError("A retracted report's patient summary cannot be sealed.")
+        if self._query_one(
+            "SELECT 1 FROM patient_report_summaries WHERE org_id = %s AND report_id = %s", (session.org_id, report_id)
+        ) is not None:
+            raise ValueError("The patient summary of this report is already sealed.")
+        body = self._build_patient_summary_body(session, report_id)
+        digest = _patient_summary.body_digest(body)
+        self._execute(
+            "INSERT INTO patient_report_summaries (org_id, report_id, template_version, report_content_hash, body, body_sha256, sealed_by, sealed_at) "
+            "VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s)",
+            (session.org_id, report_id, body["template_version"], content_hash, json.dumps(body), digest, session.user_id, self._clock.now()),
+        )
+        return {"sealed": True, "template_version": body["template_version"], "body": body, "body_sha256": digest}
+
+    @auditable(
+        action="portal_report_summary_read",
+        resource_type="report",
+        requires_session=False,
+        resource_id_param="report_id",
+        details_builder=_portal_read_details("summary"),
+        denied_on=(NotFoundError,),
+        denied_details=True,
+    )
+    @transactional
+    def get_my_report_summary(
+        self, patient_session: "PatientSession", report_id: uuid.UUID, correlation_id: Optional[str] = None
+    ) -> dict[str, Any]:
+        """
+        The sealed plain-language summary of ONE of the authenticated patient's own RELEASED, NOT-WITHDRAWN reports. Every miss is the same
+        NotFoundError as `get_my_released_report`: the switch is off, the report is not the caller's, unreleased, withdrawn or retracted, no summary
+        was sealed, the sealed hash no longer matches the report's approved hash, or the stored row is not exactly what the template could have built.
+        """
+        self._require_patient_session(patient_session)
+        if not patient_summary_enabled():
+            raise NotFoundError(REPORT_NOT_FOUND)
+        row = self._query_one(
+            self._MY_RELEASED_REPORTS_SQL + " AND rep.id = %s",
+            (patient_session.patient_id, patient_session.org_id, report_id),
+        )
+        if row is None or row[8] is not None or row[4]:
+            raise NotFoundError(REPORT_NOT_FOUND)
+        # Bound to the session's patient and organisation AGAIN (the chain from `patients`), not only through the id the first statement proved.
+        sealed = self._query_one(
+            self._MY_REPORT_SUMMARY_SQL, (patient_session.patient_id, patient_session.org_id, report_id)
+        )
+        if sealed is None:
+            raise NotFoundError(REPORT_NOT_FOUND)
+        body = sealed[0] if isinstance(sealed[0], dict) else json.loads(sealed[0])
+        if sealed[2] != sealed[3] or not _patient_summary.is_well_formed(body) or _patient_summary.body_digest(body) != sealed[1]:
+            raise NotFoundError(REPORT_NOT_FOUND)
+        return {"report_id": row[0], "released_at": row[2], "summary": body}
 
     def _audit_portal_withdrawn_reads(self, patient_session: "PatientSession", report_ids: list[Any], surface: str) -> None:
         """
@@ -8412,6 +9697,104 @@ class DataAccess:
             }
             for r in rows
         ]
+
+    # ── Migration 0026: the clinician's read of analysis-layer result documents ──────────────────────────────────────────────
+    #
+    # The same trust model as `list_patient_genome_analyses`: role gate first (GENOME_READ_ROLES), then the patient must be THIS
+    # organisation's (every miss is one NotFoundError), then consent (Policy C): if any layer's order fails it, the whole read is
+    # refused with GenomeConsentWithheldError, never filtered. AUDITED as `genome_read` on the patient, no details. Only LIVE rows
+    # (nothing supersedes them) are returned. Every entry carries its validation state and `research_use_only`.
+
+    def _patient_genomic_result_rows(
+        self, session: Session, patient_id: uuid.UUID, analysis_type: Optional[str], with_document: bool
+    ) -> list[tuple]:
+        self._require_any_role(session, self.GENOME_READ_ROLES)
+        exists = self._query_one(
+            "SELECT 1 FROM patients WHERE patient_id = %s AND org_id = %s", (patient_id, session.org_id)
+        )
+        if exists is None:
+            raise NotFoundError(PATIENT_NOT_FOUND)
+        if analysis_type is not None and analysis_type not in _genomic_results.ANALYSIS_TYPES:
+            raise NotFoundError("Not found.")
+        rows = self._query(
+            "SELECT g.id, g.sequencing_run_id, g.analysis_type, g.section_state, g.validation_state, g.digest_sha256, "
+            "       g.created_at, g.supersedes_id, g.schema_version, "
+            + ("g.document, " if with_document else "NULL, ")
+            + self._CALLSET_CONSENT_OK_SQL
+            + " "
+            + self._PATIENT_RUN_CHAIN
+            + "JOIN genomic_result_documents g ON g.org_id = r.org_id AND g.sequencing_run_id = r.id "
+            "WHERE p.patient_id = %s AND p.org_id = %s "
+            "  AND (%s::text IS NULL OR g.analysis_type = %s::text) "
+            "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n "
+            "                   WHERE n.org_id = g.org_id AND n.supersedes_id = g.id) "
+            "ORDER BY g.created_at, g.id",
+            (patient_id, session.org_id, analysis_type, analysis_type),
+        )
+        if any(not r[10] for r in rows):
+            raise GenomeConsentWithheldError(self.GENOME_CONSENT_WITHHELD)
+        return rows
+
+    @staticmethod
+    def _genomic_result_entry(r: tuple) -> dict[str, Any]:
+        return {
+            "id": r[0],
+            "sequencing_run_id": r[1],
+            "analysis_type": r[2],
+            "section_state": r[3],
+            "validation_state": r[4],
+            "research_use_only": _genomic_results.research_use_only(r[2], r[4]),
+            "digest_sha256": r[5].strip() if isinstance(r[5], str) else r[5],
+            "created_at": r[6],
+            "supersedes_id": r[7],
+            "schema_version": r[8],
+        }
+
+    @auditable(
+        action="genome_read",
+        resource_type="patient",
+        resource_id_param="patient_id",
+        resource_id_transform=str,
+    )
+    @transactional
+    def list_patient_genomic_results(self, session: Session, patient_id: uuid.UUID) -> list[dict[str, Any]]:
+        """
+        Staff read: the LIVE analysis-layer result of every sequencing run of a patient IN THE CALLER'S ORGANISATION -- layer,
+        section state, validation state, `research_use_only`, digest, creation time -- WITHOUT the documents. See the block comment
+        above for the gate, the consent rule and the audit.
+        """
+        return [self._genomic_result_entry(r) for r in self._patient_genomic_result_rows(session, patient_id, None, False)]
+
+    @auditable(
+        action="genome_read",
+        resource_type="patient",
+        resource_id_param="patient_id",
+        resource_id_transform=str,
+    )
+    @transactional
+    def get_patient_genomic_results(
+        self, session: Session, patient_id: uuid.UUID, analysis_type: str
+    ) -> list[dict[str, Any]]:
+        """
+        Staff read: the LIVE document of ONE analysis layer for each of the patient's sequencing runs that has one (most runs have
+        at most one; several runs give several entries, never merged). An unknown layer name is NotFoundError, after the role gate.
+
+        INTEGRITY ON READ: the stored document is re-checked with clinical/genomic_results.validate_document and its digest compared
+        with the row's. An entry that fails (`integrity_verified` False) carries NO document: a damaged record is withheld, not
+        shown, and the reason codes say why.
+        """
+        out = []
+        for r in self._patient_genomic_result_rows(session, patient_id, analysis_type, True):
+            entry = self._genomic_result_entry(r)
+            document = json.loads(r[9]) if isinstance(r[9], str) else r[9]
+            problems = _genomic_results.validate_document(document)
+            if not problems and document.get("digest_sha256") != entry["digest_sha256"]:
+                problems = ["digest_differs_from_stored_column"]
+            entry["integrity_verified"] = not problems
+            entry["integrity_problems"] = problems
+            entry["document"] = document if not problems else None
+            out.append(entry)
+        return out
 
     # ═════════════════════════════════════════════════════════════════════════
     # CNV / STRUCTURAL-VARIANT CALL SETS (migration 0010)
@@ -9077,6 +10460,9 @@ class DataAccess:
         if tuple(parsed.samples) != (sample_name,):
             raise CallSetInputError("The file must contain exactly one sample column, named as the sample of this run.")
         document = parsed.to_document()
+        caller_in_header = parsed.caller_in_header
+        # BE-012: release the decoded text and the parsed records now; only the document is needed from here (peak memory is set by the record cap)
+        del parsed, text
         payload = json.dumps(document)
         if len(payload) > self.CALLSET_DB_MAX_DOCUMENT_BYTES:
             # The derived document is ~5-11x the source (measured), so a file inside the byte and record limits can
@@ -9179,7 +10565,7 @@ class DataAccess:
                 declared,
                 name,
                 version,
-                parsed.caller_in_header,
+                caller_in_header,
                 sample_name,
                 filename,
                 source_bytes,
@@ -9963,12 +11349,22 @@ class DataAccess:
         "  AND rep.state = 'released'"
     )
 
+    # The sealed summary of ONE of the session's own reports: anchored on `patients` (patient and organisation bound from the session) and walked down
+    # the same chain as every portal read; `prs` is the summary row (the chain already uses `s` for samples).
+    _MY_REPORT_SUMMARY_SQL = (
+        "SELECT prs.body, prs.body_sha256, prs.report_content_hash, rep.content_hash, p.patient_id AS anchor_patient_id "
+        + _PATIENT_INTERPRETATION_CHAIN
+        + "JOIN reports rep ON rep.org_id = i.org_id AND rep.interpretation_id = i.id "
+        "JOIN patient_report_summaries prs ON prs.org_id = rep.org_id AND prs.report_id = rep.id "
+        "WHERE p.patient_id = %s AND p.org_id = %s AND rep.id = %s"
+    )
+
     @auditable(
         action="portal_report_trend_read",
         resource_type="report",
         requires_session=False,
-        auditable=False,
-        reason="see get_my_patient_record -- the same open ruling covers this method",
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("trend"),
     )
     @transactional
     def list_my_report_trend(self, patient_session: "PatientSession") -> list[dict[str, Any]]:
@@ -10254,6 +11650,377 @@ class DataAccess:
         )
 
     @auditable(
+        action="patient_login_phone_read",
+        resource_type="patient_login",
+        requires_session=False,
+        auditable=False,
+        reason="the sign-in step reads the patient's own verified number on the authenticator connection, before any session exists; "
+        "the sign-in itself is audited by patient_login_resolving, and setting or removing the number is audited by set_own_patient_phone",
+    )
+    def patient_login_phone(self, patient_login_id: uuid.UUID, org_id: uuid.UUID) -> Optional[str]:
+        """The VERIFIED mobile number of this patient login, or None. Authenticator connection only."""
+        self._require_authenticator("patient_login_phone")
+        row = self._query_one(
+            "SELECT phone FROM patient_logins WHERE patient_login_id = %s AND org_id = %s AND phone_verified_at IS NOT NULL "
+            "AND NOT disabled",
+            (patient_login_id, org_id),
+        )
+        return row[0] if row else None
+
+    @auditable(
+        action="patient_phone_set",
+        resource_type="patient_login",
+        resource_id_from_result=True,
+        requires_session=False,
+        # The number itself is not copied into the audit trail: only that one was set or removed.
+        details_builder=lambda params, result: {
+            "self_service": True,
+            "removed": params.get("phone") is None,
+            "org_id": str(getattr(params.get("patient_session"), "org_id", None)),
+        },
+    )
+    @transactional
+    def set_own_patient_phone(self, patient_session: "PatientSession", phone: Optional[str]) -> uuid.UUID:
+        """
+        Saves (or, with None, removes) the number of the patient the session belongs to. The caller has ALREADY confirmed the
+        number with a code sent to it (`clinical/phone_verify.py`); this method trusts that and checks only the format.
+        """
+        self._require_authenticator("set_own_patient_phone")
+        self._require_patient_session(patient_session)
+        if phone is not None and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+            raise ValueError("The phone number must be international, like +919876543210.")
+        now = self._clock.now()
+        self._execute(
+            "UPDATE patient_logins SET phone = %s, phone_verified_at = %s, updated_at = %s "
+            "WHERE patient_login_id = %s AND org_id = %s",
+            (phone, now if phone else None, now, patient_session.patient_login_id, patient_session.org_id),
+        )
+        return patient_session.patient_login_id
+
+    @auditable(
+        action="portal_account_read",
+        resource_type="patient_login",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("account"),
+    )
+    @transactional
+    def get_my_account(self, patient_session: "PatientSession") -> dict[str, Any]:
+        """The patient's own sign-in address and the organisation's published contact details."""
+        self._require_patient_session(patient_session)
+        row = self._query_one(
+            "SELECT l.email, l.password_changed_at, o.name, o.phone, o.general_email "
+            "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
+            "WHERE l.patient_login_id = %s AND l.patient_id = %s AND l.org_id = %s",
+            (patient_session.patient_login_id, patient_session.patient_id, patient_session.org_id),
+        )
+        if row is None:
+            raise NotFoundError(PATIENT_NOT_FOUND)
+        return {
+            "email": row[0],
+            "password_changed_at": row[1],
+            "organisation_name": row[2],
+            "organisation_phone": row[3],
+            "organisation_email": row[4],
+        }
+
+    @auditable(
+        action="portal_order_details_read",
+        resource_type="order",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("test_details"),
+    )
+    @transactional
+    def list_my_test_details(self, patient_session: "PatientSession") -> list[dict[str, Any]]:
+        """
+        The test name of each of the patient's orders and the dates of events the `stages` already report. A date is given only
+        when the corresponding stage has happened; `quality_checked_at` only once no sample of the order is still pending.
+        """
+        self._require_patient_session(patient_session)
+        rows = self._query(
+            "SELECT o.order_id, t.name, sm.received_at, "
+            "       CASE WHEN sm.total > 0 AND sm.pending = 0 THEN sm.checked_at END, an.analysed_at "
+            "FROM orders o "
+            "JOIN patients p ON p.patient_id = o.patient_id AND p.org_id = o.org_id "
+            "JOIN tests t ON t.test_id = o.test_id AND t.org_id = o.org_id "
+            "LEFT JOIN LATERAL ("
+            "    SELECT count(*) AS total, count(*) FILTER (WHERE s.qc_status = 'pending') AS pending, "
+            "           min(s.received_at) AS received_at, max(s.qc_recorded_at) AS checked_at "
+            "      FROM samples s WHERE s.org_id = o.org_id AND s.order_id = o.order_id"
+            ") sm ON TRUE "
+            "LEFT JOIN LATERAL ("
+            "    SELECT min(i.created_at) AS analysed_at "
+            "      FROM samples s2 "
+            "      JOIN sequencing_runs r ON r.org_id = s2.org_id AND r.sample_id = s2.sample_id "
+            "      JOIN vcfs v            ON v.org_id = r.org_id  AND v.sequencing_run_id = r.id "
+            "      JOIN interpretations i ON i.org_id = v.org_id  AND i.vcf_id = v.id "
+            "     WHERE s2.org_id = o.org_id AND s2.order_id = o.order_id"
+            ") an ON TRUE "
+            "WHERE p.patient_id = %s AND p.org_id = %s "
+            "ORDER BY o.created_at",
+            (patient_session.patient_id, patient_session.org_id),
+        )
+        return [
+            {
+                "order_id": r[0],
+                "test_name": r[1],
+                "sample_received_at": r[2],
+                "quality_checked_at": r[3],
+                "analysis_completed_at": r[4],
+            }
+            for r in rows
+        ]
+
+    @auditable(
+        action="portal_consents_read",
+        resource_type="consent",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("consents"),
+    )
+    @transactional
+    def list_my_consents(self, patient_session: "PatientSession") -> list[dict[str, Any]]:
+        """The patient's own consent records. Who recorded or withdrew them is not selected. Read only: no patient writer exists."""
+        self._require_patient_session(patient_session)
+        rows = self._query(
+            "SELECT c.scope, c.recorded_at, c.withdrawn_at, c.superseded_by IS NOT NULL "
+            "FROM consents c "
+            "JOIN patients p ON p.patient_id = c.patient_id AND p.org_id = c.org_id "
+            "WHERE p.patient_id = %s AND p.org_id = %s "
+            "ORDER BY c.recorded_at DESC, c.consent_id DESC",
+            (patient_session.patient_id, patient_session.org_id),
+        )
+        return [
+            {
+                "scope": r[0],
+                "recorded_at": r[1],
+                "withdrawn_at": r[2],
+                "status": "withdrawn" if r[2] is not None else "replaced" if r[3] else "active",
+            }
+            for r in rows
+        ]
+
+    def _open_patient_session(
+        self,
+        patient_login_id: uuid.UUID,
+        patient_id: uuid.UUID,
+        org_id: uuid.UUID,
+        ip_address: Optional[str],
+        user_agent: Optional[str],
+        now: _datetime.datetime,
+    ) -> "PatientSession":
+        """Opens the session of a patient who has JUST proved who they are. Its only callers are the two patient sign-ins."""
+        self._execute(
+            "UPDATE patient_logins SET failed_login_attempts = 0, locked_until = NULL, updated_at = %s "
+            "WHERE patient_login_id = %s AND org_id = %s",
+            (now, patient_login_id, org_id),
+        )
+
+        if self._tenant_mode != "legacy":
+            self._execute(
+                "UPDATE patient_logins SET auth_verified_at = now() WHERE patient_login_id = %s AND org_id = %s",
+                (patient_login_id, org_id),
+            )
+            _raw, token_text, minted = self._mint_token_session(
+                "SELECT public.mint_patient_session(%s, %s, %s, %s, %s, %s::inet, %s)",
+                (patient_login_id, org_id),
+                ip_address,
+                user_agent,
+            )
+            return PatientSession(
+                session_id=minted,
+                patient_login_id=patient_login_id,
+                patient_id=patient_id,
+                org_id=org_id,
+                token=token_text,
+            )
+
+        session_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO patient_sessions (session_id, patient_login_id, patient_id, org_id, created_at, "
+            "                              expires_at, last_activity_at, idle_timeout_minutes, ip_address, "
+            "                              user_agent) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                session_id,
+                patient_login_id,
+                patient_id,
+                org_id,
+                now,
+                now + _datetime.timedelta(hours=SESSION_ABSOLUTE_HOURS),
+                now,
+                SESSION_IDLE_MINUTES,
+                ip_address,
+                user_agent,
+            ),
+        )
+        return PatientSession(
+            session_id=session_id,
+            patient_login_id=patient_login_id,
+            patient_id=patient_id,
+            org_id=org_id,
+        )
+
+    @auditable(
+        action={
+            "success": "patient_login_succeeded",
+            "error": "patient_login_failed",
+            "denied": "patient_login_failed",
+        },
+        resource_type="patient_session",
+        resource_id_from_result=lambda result: result.session_id if result else None,
+        resource_id_transform=session_audit_ref,
+        requires_session=False,
+        details_builder=lambda params, result: {
+            "session_ref": session_audit_ref(result.session_id) if result else None,
+            "patient_login_id": str(result.patient_login_id) if result else None,
+            "verified_by": params.get("provider"),
+        },
+        # DBP-01: NOT atomic, for the same reason as login(): the refusal's audit row must survive the refusal.
+        atomic=False,
+    )
+    @transactional
+    def patient_login_verified_email(
+        self,
+        email: str,
+        provider: str,
+        ip_address: Optional[str] = None,
+        user_agent: Optional[str] = None,
+    ) -> "PatientSession":
+        """
+        Sign in a patient whose address an identity provider has verified (Google or Microsoft).
+
+        THE CALLER MUST HAVE PROVED THE ADDRESS (`clinical.federated_login.verified_email`): no password is checked here.
+        Nothing is created. The session opens only if exactly ONE credential with that address is usable: its own switch
+        and its hospital's are on and it is not locked. None, or accounts in two hospitals, is the generic refusal;
+        nobody is chosen for the person, who can still sign in with their password.
+        """
+        now = self._clock.now()
+        address = email.strip() if isinstance(email, str) else ""
+        if not (0 < len(address) <= 320) or "\x00" in address:
+            raise AuthenticationError()
+        candidates = self._query(
+            "SELECT l.patient_login_id, l.patient_id, l.org_id, l.locked_until, l.disabled, o.status, o.disabled "
+            "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
+            "WHERE lower(btrim(l.email)) = lower(%s) ORDER BY l.org_id, l.patient_login_id LIMIT %s",
+            (address, LOGIN_RESOLUTION_BUDGET + 1),
+        )
+        usable = [
+            c
+            for c in candidates
+            if not c[4] and c[5] == "active" and not c[6] and not (c[3] is not None and c[3] > now)
+        ]
+        if len(usable) != 1 or len(candidates) > LOGIN_RESOLUTION_BUDGET:
+            reason = "ambiguous_identity" if len(usable) > 1 else "no_usable_patient_login"
+            self.log_failed_login(address, None, ip_address, reason=reason)
+            raise AuthenticationError()
+        patient_login_id, patient_id, org_id = usable[0][:3]
+        return self._open_patient_session(patient_login_id, patient_id, org_id, ip_address, user_agent, now)
+
+    @auditable(
+        action="patient_login_succeeded",
+        resource_type="patient_session",
+        requires_session=False,
+        auditable=False,
+        audit_denials_only=True,
+        reason="the success row is written by `patient_login`, which this method always ends in; every failure row is written by `log_failed_login`",
+    )
+    @transactional
+    def patient_login_resolving(
+        self,
+        email: Any,
+        password: Any,
+        org_id: Optional[uuid.UUID] = None,
+        ip_address: Optional[str] = None,
+        user_agent: Optional[str] = None,
+    ) -> "PatientSession":
+        """
+        PATIENT LOGIN WITHOUT KNOWING THE ORGANISATION: the patient mirror of `login_resolving`. The address is matched
+        case-insensitively with surrounding space ignored. Both paths end in `patient_login` with the STORED spelling, so the
+        session is bound to exactly one credential row, its patient and its organisation.
+
+          * with `org_id` (the answer to a choice offered below) the organisation narrows the lookup and `patient_login` decides;
+          * without it the candidates are the credentials with that address, at most `LOGIN_RESOLUTION_BUDGET`, and EXACTLY that many
+            bcrypt verifications are spent whatever the candidates are, so their number is not visible in latency;
+          * every refusal before the password is proven is the one generic `AuthenticationError`;
+          * if the SAME password opens credentials in several active organisations nothing is chosen for the person:
+            `OrganisationChoiceRequiredError` names those organisations. Identities are never merged;
+          * a failed attempt is counted only when no candidate matched, against the candidates whose real hash was compared.
+        """
+        address = email.strip() if isinstance(email, str) else ""
+        if not (0 < len(address) <= 320) or "\x00" in address:
+            address = ""
+        pw = password if isinstance(password, str) else ""
+
+        if org_id is not None:
+            spellings = self._query(
+                "SELECT email FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(%s) LIMIT 2",
+                (org_id, address),
+            )
+            stored = spellings[0][0] if len(spellings) == 1 else address
+            return self.patient_login(stored, org_id, pw, ip_address, user_agent)
+
+        now = self._clock.now()
+        candidates: List[tuple] = []
+        if address:
+            candidates = self._query(
+                "SELECT l.patient_login_id, l.org_id, l.password_hash, l.failed_login_attempts, l.locked_until, l.disabled, "
+                "       l.email, o.name, o.status, o.disabled "
+                "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
+                "WHERE lower(btrim(l.email)) = lower(%s) ORDER BY l.org_id, l.patient_login_id LIMIT %s",
+                (address, LOGIN_RESOLUTION_BUDGET + 1),
+            )
+        if len(candidates) > LOGIN_RESOLUTION_BUDGET:
+            for _slot in range(LOGIN_RESOLUTION_BUDGET):
+                self._equalise_password_work(pw)
+            self.log_failed_login(address, None, ip_address, reason="organisation_required")
+            raise AuthenticationError()
+
+        verdicts: List[Optional[bool]] = []
+        for slot in range(LOGIN_RESOLUTION_BUDGET):
+            c = candidates[slot] if slot < len(candidates) else None
+            if c is None or (c[4] is not None and c[4] > now) or c[8] != "active" or c[9]:
+                self._equalise_password_work(pw)
+                verdicts.append(None)
+            else:
+                verdicts.append(bool(self._hasher.verify(pw, c[2])))
+
+        matched = [c for c, v in zip(candidates, verdicts) if v]
+        if not matched:
+            if not candidates:
+                self.log_failed_login(address, None, ip_address, reason="unknown_patient_login")
+            for c, verdict in zip(candidates, verdicts):
+                if verdict is None:
+                    locked = c[4] is not None and c[4] > now
+                    self.log_failed_login(address, c[1], ip_address, reason="locked_out" if locked else "organisation_disabled")
+                else:
+                    self._register_failed_patient_attempt(c[0], c[1], c[3], now)
+                    self.log_failed_login(address, c[1], ip_address, reason="invalid_password")
+            raise AuthenticationError()
+
+        eligible = []
+        for c in matched:
+            if c[5]:  # `disabled` is only consulted after the password was proven
+                self.log_failed_login(address, c[1], ip_address, reason="patient_login_disabled")
+            else:
+                eligible.append(c)
+        if not eligible:
+            raise AuthenticationError()
+        if len(eligible) > 1:
+            same_organisation = len({c[1] for c in eligible}) != len(eligible)
+            self.log_failed_login(
+                address, None, ip_address, reason="ambiguous_identity" if same_organisation else "organisation_choice_required"
+            )
+            self.__connection.commit()  # the row above must survive the refusal
+            if same_organisation:
+                # two credentials of ONE organisation (spellings differing only in case, same password): no choice the person
+                # could make would separate them, so nobody is signed in and staff must correct the records
+                raise AuthenticationError()
+            raise OrganisationChoiceRequiredError([{"org_id": c[1], "name": c[7]} for c in eligible])
+        return self.patient_login(eligible[0][6], eligible[0][1], pw, ip_address, user_agent)
+
+    @auditable(
         action="patient_session_validated",
         resource_type="patient_session",
         requires_session=False,
@@ -10496,7 +12263,7 @@ class DataAccess:
             )
 
         if self._query_one(
-            "SELECT 1 FROM patient_logins WHERE org_id = %s AND email = %s",
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(btrim(%s))",
             (session.org_id, email),
         ):
             # AUTH-10: checked here, inside the same transaction as the insert, so the common case is a clean refusal and the
@@ -10506,6 +12273,8 @@ class DataAccess:
 
         patient_login_id = uuid.uuid4()
         now = self._clock.now()
+        # INDIA-READINESS / DPDP s.9: a portal credential for a MINOR sits under a guardian's authority (any scope); see `_guardian_gate`
+        self._guardian_gate(session.org_id, patient_id, None, now)
         self._execute(
             "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, password_hash, "
             "                            password_changed_at, enrolled_by, created_at, updated_at) "
@@ -11829,6 +13598,21 @@ class DataAccess:
 
     # ── D0 (2026-09-12): a pipeline run becomes clinical records ──────────────
 
+    def _refuse_recording_unless_consent_holds(self, session: Session, sample_id: uuid.UUID) -> None:
+        """Reading R-a of `record_pipeline_result` (see WITHDRAWAL_RECORDING_POLICIES): raise ConsentNoLongerValidError when the
+        sample's order is cancelled or its consent fails Policy C. Read-only; called before the first write."""
+        consent_row = self._query_one(
+            "SELECT (o.state = 'cancelled' OR o.cancelled_at IS NOT NULL), "
+            + self._CALLSET_CONSENT_OK_SQL
+            + " FROM samples s JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "WHERE s.org_id = %s AND s.sample_id = %s",
+            (session.org_id, sample_id),
+        )
+        if consent_row is None or consent_row[0]:
+            raise ConsentNoLongerValidError("order_cancelled", sample_id)
+        if not consent_row[1]:
+            raise ConsentNoLongerValidError("consent_withdrawn", sample_id)
+
     @auditable(
         action="pipeline_result_recorded",
         resource_type="interpretation",
@@ -11903,6 +13687,17 @@ class DataAccess:
         )
         if chain is None:
             raise NotFoundError(f"Sample {sample_id} not found")
+
+        # INDIA-READINESS / DPDP s.6(6) (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, gap G-1). Recording a run IS
+        # processing: it creates the interpretation and the draft report. A consent withdrawn after the pre-run check (or
+        # between two polls of the worker's cancellation watch) is recorded as a blocked draft under the founder's
+        # decision 14 / reading R-b (the default). Under `refuse` (reading R-a, pending a Legal/Privacy ruling) the same
+        # Policy C predicate the staff genome read and the worker's watch use is applied here, before the first write.
+        # RESIDUAL WINDOW, stated rather than hidden: a withdrawal that commits after this read and before this transaction
+        # commits is not seen; that recording precedes the withdrawal (DPDP s.6(5)) and is still blocked from approval and
+        # release (RPT-03) and from the staff genome read (Policy C).
+        if withdrawal_recording_policy() == "refuse":
+            self._refuse_recording_unless_consent_holds(session, sample_id)
 
         try:
             content_hash = _sha256_file(vcf_path)
@@ -12045,6 +13840,175 @@ class DataAccess:
             "report_id": report[0] if report else None,
             "vcf_id": vcf_id,
         }
+
+    # ── Migration 0026: analysis-layer result documents (`geper-genomic-result/1`) ──────────────────────────────────────────
+    #
+    # ONE IMMUTABLE ROW PER (organisation, sequencing run, analysis layer); a re-analysis inserts a row that SUPERSEDES the
+    # live one. Written by the pipeline worker's System principal only, right after record_pipeline_result created the run;
+    # read by clinicians (GENOME_READ_ROLES), never by a patient. See docs/engines/CLINICAL_GENOMIC_RESULT_STORAGE.md.
+
+    GENOMIC_RESULT_MAX_DOCUMENTS = len(_genomic_results.ANALYSIS_TYPES)
+
+    @auditable(
+        action="genomic_results_recorded",
+        resource_type="sequencing_run",
+        resource_id_param="sequencing_run_id",
+        resource_id_transform=str,
+        details_builder=lambda params, result: {
+            "analysis_types": [r["analysis_type"] for r in result["documents"]] if result else None,
+            "document_ids": [str(r["id"]) for r in result["documents"]] if result else None,
+            "superseded_ids": [str(r["supersedes_id"]) for r in result["documents"] if r["supersedes_id"]]
+            if result
+            else None,
+            "sample_binding": result["sample_binding"] if result else None,
+        },
+    )
+    @transactional
+    def record_genomic_result_documents(
+        self, session: Session, sequencing_run_id: uuid.UUID, documents: Sequence[Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        """
+        Store a batch of analysis-layer result documents for ONE sequencing run of this organisation -- ALL OR NOTHING.
+
+        Gate: the System role only (the pipeline worker's principal), like record_pipeline_result.
+
+        Every document must pass clinical/genomic_results.validate_document (envelope, vocabularies, and the digest recomputed
+        over the canonical JSON). Then the BINDING to the clinical run:
+          * the run exists in THIS organisation (a foreign or unknown run is the same NotFoundError);
+          * every document of the batch names the same pipeline `sample_id` and the same pipeline `run_id` (one run, one sample);
+          * the documents' `sample_id` must be the run's platform sample UUID (D-02: the VCF's sample column IS that UUID;
+            "platform_sample_id" binding) or one of the VCF sample names the run's interpretation(s) recorded
+            (`run_document.vcf_samples`, written by the engine; "vcf_header" binding). Anything else is refused. The audit row
+            says which binding held;
+          * documents already stored for the run must name the same pipeline sample (a run never changes sample);
+          * each layer appears at most once in the batch.
+        For each layer, the document becomes the run's live document; if one is live already it is SUPERSEDED by the new row,
+        unless the two have the same digest, which is refused as a duplicate (DuplicateGenomicResultError). Any refusal stores
+        nothing of the batch (GenomicResultDocumentError; the transaction rolls back) and the attempt is audited as an error.
+
+        Returns {"documents": [{"id", "analysis_type", "supersedes_id", "digest_sha256"}, ...], "sample_binding": ...}.
+        """
+        self._require_role(session, "System")
+        if isinstance(documents, Mapping) or not isinstance(documents, Sequence) or isinstance(documents, (str, bytes)):
+            raise GenomicResultDocumentError("documents must be a list of documents", ["documents_not_a_list"])
+        docs = list(documents)
+        if not docs:
+            raise GenomicResultDocumentError("no documents to store", ["no_documents"])
+        if len(docs) > self.GENOMIC_RESULT_MAX_DOCUMENTS:
+            raise GenomicResultDocumentError("more documents than analysis layers", ["too_many_documents"])
+
+        reasons: list[str] = []
+        for index, doc in enumerate(docs):
+            reasons.extend(f"documents[{index}]:{r}" for r in _genomic_results.validate_document(doc))
+        if reasons:
+            raise GenomicResultDocumentError("a genomic result document failed validation; nothing was stored", reasons)
+        layers = [d["analysis_type"] for d in docs]
+        if len(set(layers)) != len(layers):
+            reasons.append("analysis_type_repeated_in_batch")
+        if len({d["sample_id"] for d in docs}) != 1:
+            reasons.append("documents_disagree_on_sample_id")
+        if len({d["run_id"] for d in docs}) != 1:
+            reasons.append("documents_disagree_on_run_id")
+        if reasons:
+            raise GenomicResultDocumentError("the documents do not describe one run of one sample; nothing was stored", reasons)
+        pipeline_sample_id = docs[0]["sample_id"]
+
+        run = self._query_one(
+            "SELECT id, sample_id FROM sequencing_runs WHERE org_id = %s AND id = %s", (session.org_id, sequencing_run_id)
+        )
+        if run is None:
+            raise NotFoundError(f"Sequencing run {sequencing_run_id} not found")
+        # One writer per run at a time: the live-document reads below and the inserts are serialised with any concurrent batch.
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"genomic_results:{session.org_id}:{sequencing_run_id}",)
+        )
+
+        vcf_samples: set[str] = set()
+        for (listed,) in self._query(
+            "SELECT i.run_document->'vcf_samples' FROM vcfs v "
+            "JOIN interpretations i ON i.org_id = v.org_id AND i.vcf_id = v.id "
+            "WHERE v.org_id = %s AND v.sequencing_run_id = %s",
+            (session.org_id, sequencing_run_id),
+        ):
+            listed = json.loads(listed) if isinstance(listed, str) else listed
+            if isinstance(listed, list):
+                vcf_samples.update(s for s in listed if isinstance(s, str))
+        if pipeline_sample_id == str(run[1]):
+            sample_binding = "platform_sample_id"
+        elif pipeline_sample_id in vcf_samples:
+            sample_binding = "vcf_header"
+        else:
+            raise GenomicResultDocumentError(
+                "the documents' sample is neither this run's sample nor a sample of this run's VCF; nothing was stored",
+                ["sample_id_not_bound_to_run"],
+            )
+
+        live = {
+            row[1]: row
+            for row in self._query(
+                "SELECT g.id, g.analysis_type, g.digest_sha256, g.pipeline_sample_id FROM genomic_result_documents g "
+                "WHERE g.org_id = %s AND g.sequencing_run_id = %s AND NOT EXISTS ("
+                "  SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id)",
+                (session.org_id, sequencing_run_id),
+            )
+        }
+        if any(row[3] != pipeline_sample_id for row in live.values()):
+            raise GenomicResultDocumentError(
+                "documents already stored for this run name another sample; nothing was stored",
+                ["sample_id_differs_from_stored_documents"],
+            )
+        duplicates = [d["analysis_type"] for d in docs if d["analysis_type"] in live and live[d["analysis_type"]][2] == d["digest_sha256"]]
+        if duplicates:
+            raise DuplicateGenomicResultError(
+                "a document is already the live document of its layer for this run; nothing was stored",
+                [f"duplicate_of_stored_document:{t}" for t in sorted(duplicates)],
+            )
+
+        now = self._clock.now()
+        stored: list[dict[str, Any]] = []
+        for doc in docs:
+            columns = _genomic_results.envelope(doc)
+            row_id = uuid.uuid4()
+            supersedes_id = live[doc["analysis_type"]][0] if doc["analysis_type"] in live else None
+            try:
+                self._execute(
+                    "INSERT INTO genomic_result_documents (org_id, id, sequencing_run_id, analysis_type, schema_version, "
+                    "pipeline_sample_id, pipeline_run_id, section_state, validation_state, digest_sha256, document, "
+                    "supersedes_id, created_at, created_by) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (
+                        session.org_id,
+                        row_id,
+                        sequencing_run_id,
+                        columns["analysis_type"],
+                        columns["schema_version"],
+                        columns["pipeline_sample_id"],
+                        columns["pipeline_run_id"],
+                        columns["section_state"],
+                        columns["validation_state"],
+                        columns["digest_sha256"],
+                        json.dumps(doc),
+                        supersedes_id,
+                        now,
+                        session.user_id,
+                    ),
+                )
+            except Exception as e:
+                if getattr(e, "sqlstate", None) in ("23505", "23514", "23503"):
+                    raise GenomicResultDocumentError(
+                        "the database refused a genomic result document; nothing was stored",
+                        [f"database_refused:{e.sqlstate}:{doc['analysis_type']}"],  # type: ignore[attr-defined]
+                    ) from e
+                raise
+            stored.append(
+                {
+                    "id": row_id,
+                    "analysis_type": doc["analysis_type"],
+                    "supersedes_id": supersedes_id,
+                    "digest_sha256": doc["digest_sha256"],
+                }
+            )
+        return {"documents": stored, "sample_binding": sample_binding}
 
     @auditable(
         action="retention_policy_set",
@@ -12385,6 +14349,459 @@ class DataAccess:
         None for an unknown or cross-organisation id. Raises AuthorizationError without a reading role."""
         self._require_any_role(session, REPORT_READ_ROLES)
         return self.get_report(session, report_id)
+
+    # ── Report lists for the staff screens (GET /review/reports, GET /clinic/orders/{id}/reports) ──────
+    #
+    # READS ONLY. Each is ONE statement over the caller's organisation (every joined table is bound to
+    # `session.org_id`, not only `reports`), audited like the other staff lists, and never carries report
+    # content, claim text, variants or a hash. A report whose report, interpretation or VCF row is tombstoned
+    # (removed under retention) is not listed. A RETRACTED report IS listed, with `is_retracted` true: the
+    # fact is shown, the record is not hidden (human ruling E7, the same as `get_report`).
+    #
+    # NOT A DELIVERY GATE. Nothing here decides whether a report may be released or shown to anyone; the
+    # `state` filter is a caller's choice of what to look at, and every state is returned when it is absent.
+
+    _STAFF_REPORT_FROM = (
+        "FROM reports r "
+        "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id "
+        "JOIN vcfs v ON v.org_id = r.org_id AND v.id = i.vcf_id "
+        "JOIN sequencing_runs q ON q.org_id = r.org_id AND q.id = v.sequencing_run_id "
+        "JOIN samples s ON s.org_id = r.org_id AND s.sample_id = q.sample_id "
+        "JOIN orders o ON o.org_id = r.org_id AND o.order_id = s.order_id "
+    )
+    _STAFF_REPORT_LIVE = "r.tombstoned_at IS NULL AND i.tombstoned_at IS NULL AND v.tombstoned_at IS NULL"
+
+    @auditable(action="staff_report_list", resource_type="report", requires_session=True)
+    @transactional
+    def list_reports(
+        self,
+        session: Session,
+        state: Any = None,
+        order_id: Any = None,
+        sample_id: Any = None,
+        patient_id: Any = None,
+        created_from: Any = None,
+        created_to: Any = None,
+        retracted: Any = None,
+        awaiting_my_approval: Any = None,
+        limit: Any = None,
+        offset: Any = None,
+    ) -> dict[str, Any]:
+        """A page of the caller's organisation's reports, newest first (`created_at DESC, id DESC`).
+
+        `patient_id` is shown only to the roles that act on the clinical record (Interpreter, Approver); to an
+        Auditor the key is present and None, so the shape does not vary by role. The `patient_id` FILTER is
+        likewise honoured only for those roles: for an Auditor it matches nothing rather than letting a
+        caller who cannot see the column probe it.
+
+        `awaiting_my_approval=true` narrows to reports under review that the caller may approve: the caller
+        holds Approver, did not create the report and recorded no claim on it (the two-person rule's
+        preparer test, `_require_approver_is_not_the_preparer`). It is a convenience for the screen, not the
+        gate: approval itself still runs every check."""
+        self._require_any_role(session, STAFF_REPORT_LIST_ROLES)
+        retracted_sql = (
+            "EXISTS (SELECT 1 FROM report_retractions x WHERE x.org_id = r.org_id AND x.report_id = r.id "
+            "AND x.tombstoned_at IS NULL)"
+        )
+        lim, off = self._staff_page(limit, offset)
+        want_state = self._staff_text_filter(state)
+        want_order = self._staff_id_filter(order_id)
+        want_sample = self._staff_id_filter(sample_id)
+        want_patient = self._staff_id_filter(patient_id)
+        since = self._staff_timestamp(created_from, "created_from", upper=False)
+        until = self._staff_timestamp(created_to, "created_to", upper=True)
+        want_retracted = self._staff_bool_filter(retracted, "retracted")
+        mine = self._staff_bool_filter(awaiting_my_approval, "awaiting_my_approval")
+        held = {a.role for a in self._user_roles_rows(session)}
+        clinical = bool(held.intersection(STAFF_REPORT_CLINICAL_ROLES))
+
+        conditions, params = ["r.org_id = %s", self._STAFF_REPORT_LIVE], [session.org_id]
+        for column, value in (("r.state", want_state), ("o.order_id", want_order), ("s.sample_id", want_sample)):
+            if value is not None:
+                conditions.append(column + " = %s")
+                params.append(value)
+        if want_patient is not None:
+            conditions.append("o.patient_id = %s" if clinical else "FALSE")
+            if clinical:
+                params.append(want_patient)
+        if since is not None:
+            conditions.append("r.created_at >= %s")
+            params.append(since)
+        if until is not None:
+            conditions.append("r.created_at < %s" if len(str(created_to).strip()) == 10 else "r.created_at <= %s")
+            params.append(until)
+        if want_retracted is not None:
+            conditions.append(retracted_sql if want_retracted else "NOT " + retracted_sql)
+        if mine:
+            if "Approver" in held:
+                conditions.append(
+                    "r.state = 'under_review' AND r.created_by <> %s AND NOT EXISTS (SELECT 1 FROM reviewer_claims c "
+                    "WHERE c.org_id = r.org_id AND c.report_id = r.id AND c.actor_id = %s)"
+                )
+                params.extend([session.user_id, session.user_id])
+            else:
+                conditions.append("FALSE")
+        where = "WHERE " + " AND ".join(conditions)
+        total = self._query("SELECT count(*) " + self._STAFF_REPORT_FROM + where, params)[0][0]
+        rows = self._query(
+            "SELECT r.id, r.state, " + retracted_sql + ", r.created_at, r.approved_at, o.order_id, "
+            "s.sample_id, o.test_id, o.priority, o.patient_id, "
+            "EXISTS (" + self._OPEN_DISAGREEMENTS_EXISTS_SQL + ") "
+            + self._STAFF_REPORT_FROM + where + " ORDER BY r.created_at DESC, r.id DESC LIMIT %s OFFSET %s",
+            [*params, lim, off],
+        )
+        items = [
+            {
+                "report_id": r[0],
+                "state": r[1],
+                "is_retracted": bool(r[2]),
+                "created_at": r[3],
+                "approved_at": r[4],
+                "order_id": r[5],
+                "sample_id": r[6],
+                "test_id": r[7],
+                "priority": r[8],
+                "patient_id": r[9] if clinical else None,
+                "has_open_disagreement": bool(r[10]),
+            }
+            for r in rows
+        ]
+        return {"items": items, "total": int(total), "limit": lim, "offset": off}
+
+    @auditable(
+        action="staff_order_reports_read",
+        resource_type="order",
+        requires_session=True,
+        resource_id_param="order_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def list_order_reports(self, session: Session, order_id: uuid.UUID) -> Optional[list[dict[str, Any]]]:
+        """Every live report reached from one order of the caller's organisation, oldest first, or None when the
+        order is unknown or another organisation's (the same answer). An order with no report yet is an empty list.
+
+        `kind`: `amendment` when the report is an amendment's report, `reanalysis` when its interpretation has a
+        parent interpretation, otherwise `original`. `superseded_by`: the report of the LATEST approved or released,
+        live amendment of this report, or None (R3: a draft amendment supersedes nothing). `released_at`: the
+        earliest live release event, or None. Unpaged: one order has a handful of reports."""
+        self._require_any_role(session, STAFF_ORDER_READ_ROLES)
+        if self._query_one("SELECT 1 FROM orders WHERE org_id = %s AND order_id = %s", (session.org_id, order_id)) is None:
+            return None
+        retracted_sql = (
+            "EXISTS (SELECT 1 FROM report_retractions x WHERE x.org_id = r.org_id AND x.report_id = r.id "
+            "AND x.tombstoned_at IS NULL)"
+        )
+        rows = self._query(
+            "SELECT r.id, r.state, " + retracted_sql + ", r.created_at, r.approved_at, "
+            "(SELECT min(e.released_at) FROM release_events e WHERE e.org_id = r.org_id AND e.report_id = r.id "
+            " AND e.tombstoned_at IS NULL), "
+            "EXISTS (SELECT 1 FROM amendments am WHERE am.org_id = r.org_id AND am.amendment_report_id = r.id), "
+            "(i.parent_interpretation_id IS NOT NULL), "
+            "(SELECT am.amendment_report_id FROM amendments am JOIN reports ar ON ar.org_id = am.org_id "
+            " AND ar.id = am.amendment_report_id WHERE am.org_id = r.org_id AND am.original_report_id = r.id "
+            " AND am.tombstoned_at IS NULL AND ar.tombstoned_at IS NULL AND ar.state IN ('approved', 'released') "
+            " ORDER BY am.created_at DESC, am.id DESC LIMIT 1) "
+            + self._STAFF_REPORT_FROM
+            + "WHERE r.org_id = %s AND o.order_id = %s AND "
+            + self._STAFF_REPORT_LIVE
+            + " ORDER BY r.created_at, r.id",
+            (session.org_id, order_id),
+        )
+        return [
+            {
+                "report_id": r[0],
+                "state": r[1],
+                "is_retracted": bool(r[2]),
+                "created_at": r[3],
+                "approved_at": r[4],
+                "released_at": r[5],
+                "kind": "amendment" if r[6] else ("reanalysis" if r[7] else "original"),
+                "superseded_by": r[8],
+            }
+            for r in rows
+        ]
+
+    # ─── staff UI route 4: analysis requests (migration 0046) ────────────────────────────────────────────────────────────────────
+    #
+    # A Lab technician or Interpreter asks for a QC-passed sample's VCF to be analysed; geper/api/analysis_request_sender.py (a
+    # background worker, system principal) hands it to the Bij AI service and records what the service says. Recording a request
+    # sends nothing by itself. NOT FOR REAL PATIENT DATA YET: where the Bij AI service runs, and who operates it, is an open DPDP
+    # processor / transfer decision; until it is recorded, synthetic data only.
+
+    _ANALYSIS_REQUEST_COLUMNS = (
+        "a.request_id, a.sample_id, a.order_id, a.vcf_path, a.assembly, a.sample_ref, a.status, a.attempts, a.next_attempt_at, "
+        "a.submission_id, a.interpretation_id, a.last_error_code, a.requested_by, a.requested_at, a.updated_at"
+    )
+
+    @staticmethod
+    def _analysis_request_row(r) -> dict[str, Any]:
+        keys = (
+            "request_id", "sample_id", "order_id", "vcf_path", "assembly", "sample_ref", "status", "attempts", "next_attempt_at",
+            "submission_id", "interpretation_id", "last_error_code", "requested_by", "requested_at", "updated_at",
+        )  # fmt: skip
+        return dict(zip(keys, r))
+
+    @staticmethod
+    def _analysis_request_vcf_path_ok(vcf_path: Any) -> bool:
+        """The SHAPE only (the same rule as the table's CHECK): absolute, bounded, no `..` segment, no control character. Whether the
+        file lies inside the organisation's approved directory is the Bij AI service's check, made when it reads the file."""
+        return (
+            isinstance(vcf_path, str)
+            and vcf_path.startswith("/")
+            and len(vcf_path) <= ANALYSIS_REQUEST_VCF_PATH_MAX
+            and "/../" not in vcf_path + "/"
+            and not any(ord(ch) < 32 or ord(ch) == 127 for ch in vcf_path)
+        )
+
+    @auditable(
+        action="analysis_requested",
+        resource_type="sample",
+        requires_session=True,
+        resource_id_param="sample_id",
+        details_builder=lambda params, result: {"request_id": str(result["request_id"])} if result else {},
+    )
+    @transactional
+    def create_analysis_request(
+        self, session: Session, sample_id: uuid.UUID, vcf_path: Any, assembly: Any, sample_ref: Any
+    ) -> dict[str, Any]:
+        """Ask for this sample's VCF to be analysed. Lab technician or Interpreter. The sample is LOCKED, so two requests for one sample
+        cannot both pass the "none already active" check; the partial unique index `analysis_requests_one_active` holds it too.
+
+        Refusals (AnalysisRequestRefusedError, its `code`): the VCF path, assembly or sample name has the wrong shape; the sample's QC
+        has not passed; the order is cancelled or closed; the order's consent is not active (Policy C: the order's own consent is not
+        withdrawn AND the patient's latest consent for that scope is not withdrawn); a request for the sample is already queued or
+        dispatched. An unknown or another organisation's sample is NotFoundError."""
+        self._require_any_role(session, ANALYSIS_REQUEST_ROLES)
+        if not self._analysis_request_vcf_path_ok(vcf_path):
+            raise AnalysisRequestRefusedError(
+                "vcf_path_refused", "The VCF path must be absolute, at most 1024 characters, and contain no '..' segment."
+            )
+        if assembly not in ANALYSIS_REQUEST_ASSEMBLIES:
+            raise AnalysisRequestRefusedError("assembly_refused", "The assembly must be GRCh37 or GRCh38.")
+        if not isinstance(sample_ref, str) or not sample_ref.strip() or len(sample_ref) > ANALYSIS_REQUEST_SAMPLE_REF_MAX:
+            raise AnalysisRequestRefusedError(
+                "sample_ref_refused", "The sample name in the VCF must be given, in at most 256 characters."
+            )
+        # Existence first, unlocked: every refusal of the three kinds `transactional` commits on comes before the row lock below
+        # (tests/test_dbp31_transaction_guard.py reads a locking clause as a write).
+        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+            raise NotFoundError(f"Sample {sample_id} not found")
+        row = self._query_one(
+            "SELECT s.qc_status, s.order_id, o.state, " + self._CALLSET_CONSENT_OK_SQL + " "
+            "FROM samples s JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "WHERE s.org_id = %s AND s.sample_id = %s FOR UPDATE OF s",
+            (session.org_id, sample_id),
+        )
+        if row is None:  # samples are never deleted; a sample seen a moment ago cannot vanish
+            raise RuntimeError("sample disappeared while it was being locked")
+        qc_status, order_id, order_state, consent_ok = row
+        if qc_status != "passed":
+            raise AnalysisRequestRefusedError("sample_not_qc_passed", "Only a sample whose QC has passed can be sent for analysis.")
+        if order_state in ("cancelled", "closed"):
+            raise AnalysisRequestRefusedError("order_not_active", "The sample's order is cancelled or closed.")
+        if not consent_ok:
+            raise AnalysisRequestRefusedError("consent_not_active", "The patient's consent for this order is not active.")
+        if self._query_one(
+            "SELECT 1 FROM analysis_requests WHERE org_id = %s AND sample_id = %s AND status IN ('queued', 'dispatched')",
+            (session.org_id, sample_id),
+        ):
+            raise AnalysisRequestRefusedError(
+                "analysis_already_active", "An analysis request for this sample is already queued or sent."
+            )
+        now = self._clock.now()
+        created = self._query_one(
+            "INSERT INTO analysis_requests AS a (org_id, sample_id, order_id, vcf_path, assembly, sample_ref, next_attempt_at, "
+            "requested_by, requested_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING "
+            + self._ANALYSIS_REQUEST_COLUMNS,
+            (session.org_id, sample_id, order_id, vcf_path, assembly, sample_ref, now, session.user_id, now, now),
+        )
+        return self._analysis_request_row(created)
+
+    @auditable(
+        action="analysis_request_read",
+        resource_type="analysis_request",
+        requires_session=True,
+        resource_id_param="request_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def read_analysis_request(self, session: Session, request_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """One analysis request of the caller's organisation, or None (unknown and another organisation's are the same answer)."""
+        self._require_any_role(session, ANALYSIS_REQUEST_READ_ROLES)
+        row = self._query_one(
+            "SELECT " + self._ANALYSIS_REQUEST_COLUMNS + " FROM analysis_requests a WHERE a.org_id = %s AND a.request_id = %s",
+            (session.org_id, request_id),
+        )
+        return None if row is None else self._analysis_request_row(row)
+
+    @auditable(
+        action="sample_analysis_requests_read",
+        resource_type="sample",
+        requires_session=True,
+        resource_id_param="sample_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def list_sample_analysis_requests(self, session: Session, sample_id: uuid.UUID) -> Optional[list[dict[str, Any]]]:
+        """Every analysis request for one sample of the caller's organisation, newest first, or None for an unknown sample."""
+        self._require_any_role(session, ANALYSIS_REQUEST_READ_ROLES)
+        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+            return None
+        rows = self._query(
+            "SELECT " + self._ANALYSIS_REQUEST_COLUMNS + " FROM analysis_requests a WHERE a.org_id = %s AND a.sample_id = %s "
+            "ORDER BY a.requested_at DESC, a.request_id",
+            (session.org_id, sample_id),
+        )
+        return [self._analysis_request_row(r) for r in rows]
+
+    @auditable(
+        action="analysis_requests_claimed",
+        resource_type="analysis_request",
+        requires_session=True,
+        auditable=True,
+        reason="the analysis-request sender takes the requests that are due, re-checking each order and consent before anything is sent",
+    )
+    @transactional
+    def claim_due_analysis_requests(self, session: Session, limit: int = 10) -> list[dict[str, Any]]:
+        """WORKER ONLY (system principal). The queued requests whose next attempt is due, at most `limit`, oldest first: a request whose
+        order has since been cancelled or closed, or whose consent is no longer active (Policy C), is CANCELLED (`order_cancelled` /
+        `consent_withdrawn`) and not returned; one out of attempts is FAILED (`attempts_exhausted`). Every request returned has its attempt
+        counted and its next attempt pushed back, so a sender that dies mid-send leaves it to be tried again later (the service's
+        `submission_key` makes a resend a replay, not a second run).
+
+        NO LOCKING CLAUSE. Each step is one conditional UPDATE whose WHERE repeats "queued and due": the UPDATE's own row lock serialises
+        two senders, and the second re-reads the row, finds it no longer due, and leaves it. (A `SELECT ... FOR UPDATE` would name a table
+        the request role may not update, which tests/test_verify_data11_bound_role_functional.py refuses.)"""
+        self._require_role(session, "System")
+        lim = max(1, min(int(limit), 100))
+        now = self._clock.now()
+        due_sql = "a.status = 'queued' AND (a.next_attempt_at IS NULL OR a.next_attempt_at <= %s)"
+        inactive_sql = "(o.state IN ('cancelled', 'closed') OR NOT " + self._CALLSET_CONSENT_OK_SQL + ")"
+        self._execute(
+            "UPDATE analysis_requests a SET status = 'failed', last_error_code = 'attempts_exhausted', next_attempt_at = NULL, "
+            "updated_at = %s WHERE a.org_id = %s AND " + due_sql + " AND a.attempts >= %s",
+            (now, session.org_id, now, ANALYSIS_REQUEST_MAX_ATTEMPTS),
+        )
+        self._execute(
+            "UPDATE analysis_requests a SET status = 'cancelled', next_attempt_at = NULL, updated_at = %s, last_error_code = "
+            "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END "
+            "FROM orders o WHERE a.org_id = %s AND o.org_id = a.org_id AND o.order_id = a.order_id AND " + due_sql + " AND " + inactive_sql,
+            (now, session.org_id, now),
+        )
+        backoff = list(ANALYSIS_REQUEST_BACKOFF_SECONDS)
+        rows = self._query(
+            "UPDATE analysis_requests a SET attempts = a.attempts + 1, updated_at = %s, "
+            "next_attempt_at = %s + make_interval(secs => (%s::int[])[LEAST(a.attempts, %s) + 1]) "
+            "FROM orders o WHERE a.org_id = %s AND o.org_id = a.org_id AND o.order_id = a.order_id AND " + due_sql + " AND NOT " + inactive_sql + " "
+            "AND a.attempts < %s AND a.request_id IN (SELECT q.request_id FROM analysis_requests q WHERE q.org_id = %s "
+            "AND q.status = 'queued' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= %s) ORDER BY q.requested_at, q.request_id LIMIT %s) "
+            "RETURNING a.request_id, a.sample_id, a.order_id, a.vcf_path, a.assembly, a.sample_ref, a.attempts, o.consent_id, a.requested_at",
+            (now, now, backoff, len(backoff) - 1, session.org_id, now, ANALYSIS_REQUEST_MAX_ATTEMPTS, session.org_id, now, lim),
+        )
+        keys = ("request_id", "sample_id", "order_id", "vcf_path", "assembly", "sample_ref", "attempt", "consent_id")
+        return [dict(zip(keys, r[:8])) for r in sorted(rows, key=lambda r: (r[8], str(r[0])))]
+
+    @auditable(
+        action="analysis_requests_dispatched_read",
+        resource_type="analysis_request",
+        requires_session=True,
+        auditable=False,
+        reason="the sender's own poll list (ids and the service's submission ids only); each outcome it then records is audited",
+    )
+    @transactional
+    def list_dispatched_analysis_requests(
+        self, session: Session, limit: int = 50, stale_after_seconds: Optional[int] = None
+    ) -> list[dict[str, Any]]:
+        """WORKER ONLY (system principal). The requests the service has accepted and not yet finished, oldest first.
+
+        `last_error_code` is what the service last said went wrong while the request stays dispatched (`bij_ai_run_failed`: the
+        service's run failed, and the service may still retry it). `stale` is true when nothing about the request has changed for
+        `stale_after_seconds` (never, when that is None): the sender then stops waiting and records it as failed."""
+        self._require_role(session, "System")
+        lim = max(1, min(int(limit), 500))
+        stale_after = None if stale_after_seconds is None else max(1, int(stale_after_seconds))
+        rows = self._query(
+            "SELECT request_id, submission_id, order_id, last_error_code, "
+            "(%s::int IS NOT NULL AND updated_at <= %s - make_interval(secs => %s::int)) "
+            "FROM analysis_requests WHERE org_id = %s AND status = 'dispatched' "
+            "ORDER BY updated_at, request_id LIMIT %s",
+            (stale_after, self._clock.now(), stale_after, session.org_id, lim),
+        )
+        return [
+            {"request_id": r[0], "submission_id": r[1], "order_id": r[2], "last_error_code": r[3], "stale": bool(r[4])}
+            for r in rows
+        ]
+
+    _ANALYSIS_OUTCOMES = {
+        # outcome: (the statuses it may follow, the status it writes)
+        "dispatched": (("queued",), "dispatched"),
+        "completed": (("dispatched",), "completed"),
+        "failed": (("queued", "dispatched"), "failed"),
+        "retry": (("queued",), "queued"),
+        # the service's run failed but the service may retry the same submission: the request STAYS dispatched (and keeps blocking a
+        # second request for the sample) so that a later completion is still linked; `error_code` notes the failure for the screen
+        "service_failed": (("dispatched",), "dispatched"),
+    }
+
+    @auditable(
+        action="analysis_request_outcome",
+        resource_type="analysis_request",
+        requires_session=True,
+        resource_id_param="request_id",
+        details_builder=lambda params, result: {"outcome": params.get("outcome"), "error_code": params.get("error_code")},
+    )
+    @transactional
+    def record_analysis_request_outcome(
+        self,
+        session: Session,
+        request_id: uuid.UUID,
+        outcome: str,
+        *,
+        submission_id: Optional[str] = None,
+        interpretation_id: Optional[uuid.UUID] = None,
+        error_code: Optional[str] = None,
+    ) -> bool:
+        """WORKER ONLY (system principal). What the service said about one request:
+        `dispatched` (it accepted it: `submission_id`), `completed` (`interpretation_id`), `failed` (refused or the run failed:
+        `error_code`), `retry` (a transient error; the request stays queued for its next attempt, `error_code` notes why),
+        `service_failed` (the service's run failed and it may retry it; the request stays dispatched, `error_code` notes why).
+        Returns False, changing nothing, when the request is no longer in a status the outcome may follow (another sender got there
+        first, or the request was cancelled)."""
+        self._require_role(session, "System")
+        if outcome not in self._ANALYSIS_OUTCOMES:
+            raise ValueError("unknown analysis-request outcome")
+        if error_code is not None and not re.fullmatch(r"[a-z0-9_]{1,64}", error_code):
+            raise ValueError("an analysis-request error code is lower-case letters, digits and underscores")
+        if outcome == "dispatched" and not (isinstance(submission_id, str) and 0 < len(submission_id) <= 128):
+            raise ValueError("a dispatched request needs the service's submission id")
+        if outcome == "completed" and interpretation_id is None:
+            raise ValueError("a completed request needs the interpretation id")
+        if outcome in ("failed", "retry", "service_failed") and error_code is None:
+            raise ValueError("a failed or retried request needs an error code")
+        allowed, new_status = self._ANALYSIS_OUTCOMES[outcome]
+        # One fixed statement for every outcome: a dispatch records the submission id, clears the error and the next attempt; a
+        # completion records the interpretation and clears the error (a run the service retried after a failure); a failure records its
+        # code and clears the next attempt; a retry or a service failure records its code.
+        changed = self._query_one(
+            "UPDATE analysis_requests SET status = %s, updated_at = %s, "
+            "submission_id = COALESCE(%s, submission_id), interpretation_id = COALESCE(%s, interpretation_id), "
+            "last_error_code = CASE WHEN %s THEN %s ELSE last_error_code END, "
+            "next_attempt_at = CASE WHEN %s THEN NULL ELSE next_attempt_at END "
+            "WHERE org_id = %s AND request_id = %s AND status = ANY(%s) RETURNING request_id",
+            (
+                new_status,
+                self._clock.now(),
+                submission_id if outcome == "dispatched" else None,
+                interpretation_id if outcome == "completed" else None,
+                True,
+                None if outcome in ("dispatched", "completed") else error_code,
+                outcome in ("dispatched", "failed"),
+                session.org_id,
+                request_id,
+                list(allowed),
+            ),
+        )
+        return changed is not None
 
     @auditable(
         action="report_revision_read",
@@ -13628,9 +16045,10 @@ class DataAccess:
         one location". Both halves were wrong. The test read only data_access.py and
         matched only `self._create_system_session(`, of which there are none, so it
         asserted 0 <= 1 and had never examined a call site. And the real number is not
-        one: there are FOUR, all spelled `self.data_access._create_system_session`,
+        one: there are FIVE, all spelled `self.data_access._create_system_session`,
         all outside this file --
 
+            geper/api/analysis_request_sender.py AnalysisRequestSender._session (staff UI route 4)
             geper/api/exception_retry_worker.py  ExceptionRetryWorker._process_all_orgs
             geper/api/submission_worker.py       InterpretationWorker._create_submission_failure_exception
             geper/api/submission_worker.py       InterpretationWorker._clinical_preflight
@@ -13638,7 +16056,7 @@ class DataAccess:
 
         THE RULE IS ABOUT WHERE, NOT HOW MANY. Every call site must sit inside a
         background worker class in geper/api/ that runs as its own process, has no
-        human actor, and is not reachable from any served route -- counted: neither
+        human actor, and is not reachable from any served route -- counted: no
         worker class is referenced by geper/api/main.py, clinical/app.py or
         clinical/endpoints.py, and each is instantiated only by its own module's
         main(). The four sites are pinned BY NAME in
@@ -13789,6 +16207,7 @@ class DataAccess:
         resource_type="exception",
         requires_session=True,
         auditable=True,
+        resource_id_param="order_id",
         reason="read order exceptions; orders are org-scoped",
     )
     def get_exceptions_for_order(self, session: Session, order_id: uuid.UUID) -> list[ExceptionDTO]:
@@ -14958,6 +17377,8 @@ class DataAccess:
         document_sha256: Optional[str] = None,
         *,
         require_document_sha256: bool = False,
+        claims_digest: Optional[str] = None,
+        require_claims_digest: bool = False,
     ) -> None:
         """
         PUBLIC wrapper over _approve_report, recording the SESSION'S OWN USER
@@ -14986,6 +17407,8 @@ class DataAccess:
             actor_id=session.user_id,
             expected_document_sha256=document_sha256,
             require_document_sha256=require_document_sha256,
+            expected_claims_digest=claims_digest,
+            require_claims_digest=require_claims_digest,
         )
 
     @auditable(
@@ -15398,7 +17821,7 @@ class DataAccess:
             (session.org_id, report_id),
         )
 
-    def _compute_report_content_hash(self, session: Session, report_id: uuid.UUID) -> str:
+    def _compute_report_content_hash(self, session: Session, report_id: uuid.UUID, cutoff: Any = None) -> str:
         """
         Deterministic SHA-256 over exactly what an Approver reviewed: the
         interpretation's run_document AND the full set of reviewer_claims
@@ -15512,7 +17935,47 @@ class DataAccess:
         id) is a genuine total order: id alone can never tie.
         """
         run_document, claim_rows = self._load_report_hash_inputs(session, report_id)
+        layers = self._load_report_genomic_layers(session, report_id, cutoff)
+        if layers:
+            return self._report_hash_digest(run_document, claim_rows, _claim_timestamp_utc, genomic_layers=layers)
         return self._report_hash_digest(run_document, claim_rows, _claim_timestamp_utc)
+
+    # The analysis-layer documents (migration 0027) that were LIVE for the report's sequencing run at `cutoff`: created by then and
+    # not superseded by a document created by then. Reached through report -> interpretation -> vcf -> sequencing run, the same
+    # chain the patient surfaces use. Shared with clinical/maintenance.py so both recompute the seal from the same rows.
+    REPORT_GENOMIC_LAYERS_SQL = (
+        "SELECT g.analysis_type, g.document FROM reports r "
+        "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id "
+        "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+        "JOIN genomic_result_documents g ON g.org_id = v.org_id AND g.sequencing_run_id = v.sequencing_run_id "
+        "WHERE r.org_id = %s AND r.id = %s AND g.created_at <= %s "
+        "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n "
+        "                   WHERE n.org_id = g.org_id AND n.supersedes_id = g.id AND n.created_at <= %s) "
+        "ORDER BY g.analysis_type, g.id"
+    )
+
+    @staticmethod
+    def _genomic_layer_entries(rows: Iterable[Any]) -> list[dict[str, str]]:
+        """The hashed form of the live layer documents: the layer and the digest RECOMPUTED from the stored document (never the
+        `digest_sha256` column, so an altered row cannot vouch for itself). Empty when the run has no layer documents."""
+        entries = []
+        for analysis_type, document in rows:
+            if isinstance(document, (str, bytes)):
+                document = json.loads(document)
+            entries.append({"analysis_type": analysis_type, "digest_sha256": _genomic_results.document_digest(document)})
+        return sorted(entries, key=lambda e: e["analysis_type"])
+
+    def _load_report_genomic_layers(self, session: Session, report_id: uuid.UUID, cutoff: Any) -> list[dict[str, str]]:
+        if cutoff is None:
+            return []
+        # The legacy `clinical_app` role holds nothing on this table (migration 0027): it cannot see layer documents, and a
+        # permission error would abort the approval transaction. The bound roles that store and display layers (clinical_web,
+        # clinical_worker) can read it; a deployment that approves as the legacy role never has layer documents stored.
+        readable = self._query_one("SELECT has_table_privilege(current_user, 'public.genomic_result_documents', 'SELECT')", ())
+        if not readable or not readable[0]:
+            return []
+        rows = self._query(self.REPORT_GENOMIC_LAYERS_SQL, (session.org_id, report_id, cutoff, cutoff))
+        return self._genomic_layer_entries((r[0], r[1]) for r in rows)
 
     def _load_report_hash_inputs(self, session: Session, report_id: uuid.UUID) -> tuple[Any, list]:
         """The CURRENT run_document and CURRENT reviewer_claims rows that the approval hash covers (read-only)."""
@@ -15536,7 +17999,12 @@ class DataAccess:
         return run_document, claim_rows
 
     @staticmethod
-    def _report_hash_digest(run_document: Any, claim_rows: Iterable[Any], render_timestamp: Any) -> str:
+    def _report_hash_digest(
+        run_document: Any,
+        claim_rows: Iterable[Any],
+        render_timestamp: Any,
+        genomic_layers: Optional[Sequence[Mapping[str, str]]] = None,
+    ) -> str:
         """
         SHA-256 over the canonical JSON of the run document and the claims. `render_timestamp` turns a claim's
         `timestamptz` into the text that enters the hash. The CANONICAL renderer is `_claim_timestamp_utc`; the
@@ -15560,7 +18028,11 @@ class DataAccess:
                 }
             )
 
-        payload = {"run_document": run_document, "reviewer_claims": claims}
+        payload: dict[str, Any] = {"run_document": run_document, "reviewer_claims": claims}
+        if genomic_layers:
+            # Only when the run HAS layer documents, so every hash made before layer documents existed (and every report whose run
+            # has none) is byte-for-byte what it always was.
+            payload["genomic_layers"] = [dict(entry) for entry in genomic_layers]
         serialized = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(serialized).hexdigest()
 
@@ -15582,7 +18054,7 @@ class DataAccess:
         Raises NotFoundError / ValueError exactly as `verify_report_integrity` always has.
         """
         report = self._query_one(
-            "SELECT content_hash FROM reports WHERE id = %s AND org_id = %s",
+            "SELECT content_hash, approved_at FROM reports WHERE id = %s AND org_id = %s",
             (report_id, session.org_id),
         )
         if report is None:
@@ -15593,14 +18065,21 @@ class DataAccess:
             raise ValueError(f"Report {report_id} has not been approved and has no content_hash to verify against.")
 
         run_document, claim_rows = self._load_report_hash_inputs(session, report_id)
-        if self._report_hash_digest(run_document, claim_rows, _claim_timestamp_utc) == stored_hash:
+        layers = self._load_report_genomic_layers(session, report_id, report[1])
+        if layers:
+            digest = self._report_hash_digest(run_document, claim_rows, _claim_timestamp_utc, genomic_layers=layers)
+        else:
+            digest = self._report_hash_digest(run_document, claim_rows, _claim_timestamp_utc)
+        if digest == stored_hash:
             return "match", None
-        zone = self._legacy_zone_reproducing(run_document, claim_rows, stored_hash)
+        zone = self._legacy_zone_reproducing(run_document, claim_rows, stored_hash, layers)
         if zone is not None:
             return "match_legacy_zone", zone
         return "no_match", None
 
-    def _legacy_zone_reproducing(self, run_document: Any, claim_rows: list, stored_hash: str) -> Optional[str]:
+    def _legacy_zone_reproducing(
+        self, run_document: Any, claim_rows: list, stored_hash: str, genomic_layers: Optional[Sequence[Mapping[str, str]]] = None
+    ) -> Optional[str]:
         """The first IANA zone (alphabetical, so deterministic) in which the PREVIOUS algorithm reproduces `stored_hash`,
         or None. Zones that render every claim timestamp identically are tried once."""
         try:
@@ -15621,7 +18100,7 @@ class DataAccess:
             tried.add(rendering)
             if (
                 self._report_hash_digest(
-                    run_document, claim_rows, lambda ts, zone=zone: ts.astimezone(zone).isoformat()
+                    run_document, claim_rows, lambda ts, zone=zone: ts.astimezone(zone).isoformat(), genomic_layers=genomic_layers
                 )
                 == stored_hash
             ):
@@ -15644,6 +18123,8 @@ class DataAccess:
         actor_id: uuid.UUID,
         expected_document_sha256: Optional[str] = None,
         require_document_sha256: bool = False,
+        expected_claims_digest: Optional[str] = None,
+        require_claims_digest: bool = False,
     ) -> None:
         """
         Approve a report: draft -> under_review -> approved is the one path a
@@ -15660,7 +18141,7 @@ class DataAccess:
         in this file that takes a session plus a separate actor_id (the
         reviewer-claim recorders above, create_or_reopen_exception) lets the
         two diverge with no per-actor check, because nothing downstream reads
-        actor_id as an authority claim. Here it is one: ISO 15189 7.4.1.5 c)
+        actor_id as an authority claim. Here it is one: NABL 112A 6(j)(i) (ISO 15189:2022 Cl. 7.4.1)
         requires the identity of the person who approved be retrievable, and
         a session gate alone would let any Approver's session record an
         unqualified colleague's user_id as having approved -- retrievable,
@@ -15725,11 +18206,32 @@ class DataAccess:
                 "supplied, so the server cannot confirm that the document the signer saw is the document it stores."
             )
 
+        # Staff UI route 3 (PENDING SIGN-OFF REVIEW before real use): when the signer's client returns the `claims_digest` it was
+        # shown by `read_report_document`, the claims on the report must still be exactly those. Read under the FOR UPDATE above,
+        # which holds the claim recorders off (they take FOR SHARE on this row), so no claim can arrive between this check and the
+        # seal. REQUIRED on the HTTP route (`require_claims_digest`); a direct in-process caller that sends none is approved as before.
+        if expected_claims_digest is None and require_claims_digest:
+            raise ClaimsDigestRequiredError(
+                "A sign-off must present the claims_digest returned with the report document (GET /review/reports/{id}/document); "
+                "none was supplied, so the server cannot confirm that the claims the signer read are still the claims on the report."
+            )
+        if expected_claims_digest is not None:
+            import hmac
+
+            from clinical.report_binding import claims_digest as _claims_digest
+
+            current = _claims_digest(self._report_claims_for_review(session, report_id))
+            if not isinstance(expected_claims_digest, str) or not hmac.compare_digest(expected_claims_digest.lower(), current):
+                raise ReviewChangedError(
+                    "The review of this report has changed since it was read (a claim was added or superseded). Nothing was "
+                    "approved; read the report again before signing."
+                )
+
         self._require_report_consent_and_order_active(session, report_id)  # RPT-03
 
-        content_hash = self._compute_report_content_hash(session, report_id)
-
         now = self._clock.now()
+        content_hash = self._compute_report_content_hash(session, report_id, now)
+
         self._execute(
             "UPDATE reports SET state = %s, approver_id = %s, approved_at = %s, content_hash = %s "
             "WHERE id = %s AND org_id = %s",
@@ -16082,9 +18584,13 @@ class DataAccess:
             retract_report (the refusal of a second retraction),
             finalise_report (RPT-01: no final signed report is generated for
             a report retracted in the meantime), get_final_report_artifact
-            (RPT-13: a retracted report's artefact is never served again) and
+            (RPT-13: a retracted report's artefact is never served again),
             get_retracted_final_report_for_audit (RPT-13: the audit-only
-            reader serves ONLY a retracted report's original bytes).
+            reader serves ONLY a retracted report's original bytes) and
+            get_report_render_gate (India readiness: the gate that decides
+            whether a report may be shown to a patient or a clinician) and
+            seal_patient_summary (option B1: no patient summary is sealed for
+            a report that has been retracted).
           - `_read_retracted`, which runs its own SELECT on purpose: it must see
             MORE THAN ONE row in order to refuse a report carrying two
             retractions, and `_query_one` here would hide the second.
@@ -16093,6 +18599,10 @@ class DataAccess:
             read.
           - `list_patient_genome_analyses`, which filters retracted reports out
             of the patient portal with a NOT EXISTS in the same query.
+          - `list_reports` and `list_order_reports`, the staff report lists,
+            which show the retraction as an `is_retracted` flag (and filter
+            on it when asked) from an EXISTS in the same statement. Lists for
+            the staff screens, not delivery gates.
           - clinical/retention.py's _cascade_tombstone_report_dependents, which
             selects the un-tombstoned rows to stamp. Another module, another
             database role, another set of grants.
@@ -16201,8 +18711,8 @@ class DataAccess:
         not an omission. A report approved on 1 March and retracted on 5
         April WAS approved: `state`, `approver_id`, `approved_at` and
         `content_hash` still say exactly what they said,
-        `signing_identity_for_report` still retrieves the approver (ISO 15189
-        7.4.1.5 c)) after retraction as well as before, and
+        `signing_identity_for_report` still retrieves the approver (NABL 112A
+        6(j)(i), ISO 15189:2022 Cl. 7.4.1) after retraction as well as before, and
         `verify_report_integrity` still returns True -- because retraction
         says "do not act on this", not "this is not what was approved". A
         sixth `reports.state` value would have made the record deny an
@@ -16574,6 +19084,15 @@ class DataAccess:
     # report_presented_artifacts), which a hospital DBA applies after hospital approval. Every table is append-only for
     # `clinical_app`; no existing row, report or claim is ever rewritten.
 
+    # The same OPEN test as _OPEN_DISAGREEMENTS_SQL, as a correlated sub-select on a report aliased `r` (the staff report list).
+    _OPEN_DISAGREEMENTS_EXISTS_SQL = (
+        "SELECT 1 FROM reviewer_claims c WHERE c.org_id = r.org_id AND c.report_id = r.id AND c.claim_type = 'disagree' "
+        "AND c.tombstoned_at IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM reviewer_claims s2 WHERE s2.org_id = c.org_id AND s2.supersedes = c.id) "
+        "AND NOT EXISTS (SELECT 1 FROM claim_resolutions cr WHERE cr.org_id = c.org_id AND cr.claim_id = c.id "
+        "                AND cr.action = 'resolved' AND cr.tombstoned_at IS NULL)"
+    )
+
     _OPEN_DISAGREEMENTS_SQL = (
         'SELECT c.id, c.variant_key, c.classification, c.actor_id, c."timestamp", '
         "EXISTS (SELECT 1 FROM claim_resolutions a WHERE a.org_id = c.org_id AND a.claim_id = c.id "
@@ -16868,8 +19387,7 @@ class DataAccess:
         action="retraction_notifications_listed",
         resource_type="retraction_notification",
         requires_session=True,
-        auditable=False,
-        reason="read is not a resource action: listing the notification worklist writes nothing",
+        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     def list_retraction_notifications(
         self, session: Session, *, state: str = "open", limit: Any = None, offset: Any = None
@@ -17128,8 +19646,7 @@ class DataAccess:
         action="retraction_reviews_listed",
         resource_type="retraction",
         requires_session=True,
-        auditable=False,
-        reason="read is not a resource action: listing the post-retraction review worklist writes nothing",
+        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     @transactional
     def list_retraction_reviews(
@@ -17181,8 +19698,6 @@ class DataAccess:
         resource_type="retraction",
         resource_id_param="retraction_id",
         requires_session=True,
-        auditable=False,
-        reason="read is not a resource action: reading the review history of a retraction writes nothing",
     )
     @transactional
     def get_retraction_review_history(self, session: Session, retraction_id: uuid.UUID) -> dict[str, Any]:
@@ -17455,6 +19970,12 @@ class DataAccess:
         }
         if identity:
             payload["identity"] = identity
+        # The analysis-layer documents the approval seal covers (live at approved_at): printed in the full PDF, so the PDF and the
+        # seal describe the same set. The stored report seal was verified above, which includes these documents.
+        layer_rows = self._query(self.REPORT_GENOMIC_LAYERS_SQL, (session.org_id, report_id, approved_at, approved_at))
+        layer_documents = [json.loads(r[1]) if isinstance(r[1], (str, bytes)) else r[1] for r in layer_rows]
+        if layer_documents:
+            payload["genomic_layers"] = layer_documents
         rendered = final_report.render_final_report(payload)
 
         # D-07: OBJECT FIRST, ROW SECOND. Each file is written to the immutable store with a lock and then READ BACK BY VERSION ID
@@ -17866,8 +20387,7 @@ class DataAccess:
         action="legal_hold_read",
         resource_type="legal_hold",
         requires_session=True,
-        auditable=False,
-        reason="read is not a resource action: listing legal holds writes nothing",
+        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     def list_legal_holds(self, session: Session, report_id: Optional[uuid.UUID] = None, in_force_only: bool = False) -> list[dict[str, Any]]:
         """Every hold (optionally one report's, optionally only those still in force) with its derived status and full event history."""
@@ -17895,6 +20415,1602 @@ class DataAccess:
             )
         out.sort(key=lambda h: h["events"][0]["recorded_at"])
         return out
+
+    # ── INDIA-READINESS / unified report integration (docs/india_readiness/07_UNIFIED_REPORT_INTEGRATION_VERIFICATION.md, U-1..U-4) ──
+
+    REPORT_RENDER_GATE_ROLES = ("Orderer", "Interpreter", "Approver", "Administrator", "Auditor")
+
+    @auditable(
+        action="report_render_gate_read",
+        resource_type="report",
+        requires_session=True,
+        resource_id_param="report_id",
+    )
+    def get_report_render_gate(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
+        """
+        THE ONE ANSWER A REPORT RENDERER MUST ASK FOR before it renders anything (the unified doctor/patient report, a PDF, a
+        portal page). Every input it decides on is READ FROM THE DATABASE here, never taken from the caller (U-1):
+
+          * `state`: `reports.state` (draft, under_review, approved, released, returned);
+          * `withdrawn`: the SAME predicate the patient portal uses (`_PORTAL_REPORT_WITHDRAWN_SQL`: a retraction, a tombstone on
+            the report, its interpretation or its VCF, or no live portal release) (U-2);
+          * `consent_holds`: the SAME Policy C predicate submission and review use (`_CALLSET_CONSENT_OK_SQL`) (U-3);
+          * `superseded_by`: a RELEASED, live amendment of this report, if any (U-4).
+
+        Decisions:
+          * `patient_view_allowed`: released, not withdrawn, consent holds, not superseded. The ONLY case a patient-facing section
+            may render.
+          * `clinician_view`: `final` under the same conditions; `draft` for a report not yet released and not withdrawn or
+            tombstoned (render it ONLY marked "DRAFT, NOT FOR CLINICAL USE"); `blocked` otherwise.
+          * `reasons`: every condition that failed, in words, for the renderer to show.
+
+        It does not render, release or write a release event. A patient view must still go through the portal, which writes the
+        release event and the audit row (U-5, U-6).
+        """
+        self._require_any_role(session, self.REPORT_RENDER_GATE_ROLES)
+        row = self._query_one(
+            "SELECT rep.id, rep.state, rep.approved_at, rep.tombstoned_at IS NOT NULL, "
+            " EXISTS (SELECT 1 FROM release_events rl WHERE rl.org_id = rep.org_id AND rl.report_id = rep.id "
+            "         AND rl.consumer = 'patient_portal' AND rl.tombstoned_at IS NULL), "
+            " " + _PORTAL_REPORT_WITHDRAWN_SQL + ", "
+            " " + self._CALLSET_CONSENT_OK_SQL + ", "
+            " (SELECT amd.amendment_report_id FROM amendments amd "
+            "   JOIN reports nr ON nr.org_id = amd.org_id AND nr.id = amd.amendment_report_id "
+            "   WHERE amd.org_id = rep.org_id AND amd.original_report_id = rep.id AND nr.state = 'released' "
+            "   AND nr.tombstoned_at IS NULL ORDER BY amd.created_at DESC, amd.id DESC LIMIT 1), "
+            " o.order_id, o.patient_id, (i.tombstoned_at IS NOT NULL OR v.tombstoned_at IS NOT NULL) "
+            "FROM reports rep "
+            "JOIN interpretations i ON i.org_id = rep.org_id AND i.id = rep.interpretation_id "
+            "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+            "JOIN sequencing_runs r ON r.org_id = v.org_id AND r.id = v.sequencing_run_id "
+            "JOIN samples s ON s.org_id = r.org_id AND s.sample_id = r.sample_id "
+            "JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "WHERE rep.org_id = %s AND rep.id = %s",
+            (session.org_id, report_id),
+        )
+        if row is None:
+            raise NotFoundError(f"Report {report_id} not found")
+        (rid, state, approved_at, report_tombstoned, released_to_portal, withdrawn_if_released, consent_holds,
+         superseded_by, order_id, patient_id, lineage_tombstoned) = row
+        # Retraction is composed through the one-row reader every delivery-state gate uses (see `_read_retraction_row`), not read here.
+        retracted = self._read_retraction_row(session, report_id) is not None
+        released = state == "released"
+        withdrawn = bool(withdrawn_if_released) if released else bool(retracted or report_tombstoned or lineage_tombstoned)
+        reasons: list[str] = []
+        if not released:
+            reasons.append(f"The report is not released (state: {state}).")
+        if retracted:
+            reasons.append("The report was retracted.")
+        if report_tombstoned or lineage_tombstoned:
+            reasons.append("The report, its interpretation or its variant file was removed under the retention policy.")
+        if released and not released_to_portal:
+            reasons.append("The report has no live release to the patient portal.")
+        if not consent_holds:
+            reasons.append("The consent behind the order was withdrawn or does not cover it.")
+        if superseded_by is not None:
+            reasons.append("A released amendment supersedes this report.")
+        final_ok = released and not withdrawn and bool(consent_holds) and superseded_by is None
+        if final_ok:
+            clinician_view = "final"
+        elif not released and not withdrawn and state != "returned":
+            clinician_view = "draft"
+        else:
+            clinician_view = "blocked"
+        return {
+            "report_id": rid,
+            "order_id": order_id,
+            "patient_id": patient_id,
+            "state": state,
+            "approved_at": approved_at,
+            "released_to_patient_portal": bool(released_to_portal),
+            "withdrawn": withdrawn,
+            "consent_holds": bool(consent_holds),
+            "superseded_by": superseded_by,
+            "patient_view_allowed": final_ok,
+            "clinician_view": clinician_view,
+            "draft_marking_required": clinician_view == "draft",
+            "reasons": reasons,
+        }
+    # ── INDIA-READINESS / DPDP: Data Principal requests, staff side (migration 0027) ──
+
+    DPR_HANDLER_ROLE = "Legal and Privacy"
+
+    def _request_periods(self, org_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+        """The response period in force for every kind of request: the organisation's latest version, else the engineering default."""
+        out: dict[str, dict[str, Any]] = {
+            kind: {
+                "kind": kind,
+                "due_days": DATA_PRINCIPAL_REQUEST_DEFAULT_DAYS[kind],
+                "source": "default",
+                "statutory_ceiling_days": DATA_PRINCIPAL_STATUTORY_CAP_DAYS.get(kind),
+                "basis_note": None,
+                "set_at": None,
+            }
+            for kind in DATA_PRINCIPAL_REQUEST_KINDS
+        }
+        for kind, days, note, set_at in self._query(
+            "SELECT DISTINCT ON (kind) kind, due_days, basis_note, set_at FROM data_principal_request_period_versions "
+            "WHERE org_id = %s ORDER BY kind, set_at DESC, period_id DESC",
+            (org_id,),
+        ):
+            out[kind].update(due_days=int(days), source="organisation", basis_note=note, set_at=set_at)
+        return out
+
+    @auditable(
+        action="data_principal_request_periods_read",
+        resource_type="data_principal_request",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,
+    )
+    def get_data_principal_request_periods(self, session: Session) -> list[dict[str, Any]]:
+        """The response period in force for each kind of request, and where it comes from (organisation or default)."""
+        self._require_any_role(session, (self.DPR_HANDLER_ROLE, "Administrator", "Auditor"))
+        periods = self._request_periods(session.org_id)
+        return [periods[k] for k in DATA_PRINCIPAL_REQUEST_KINDS]
+
+    @auditable(
+        action="data_principal_request_period_set",
+        resource_type="data_principal_request",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["period_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {"kind": params.get("kind"), "due_days": params.get("due_days")},
+    )
+    @transactional
+    def set_data_principal_request_period(self, session: Session, kind: str, due_days: int, basis_note: str) -> dict[str, Any]:
+        """Legal and Privacy or Administrator. Sets the period the organisation promises for one kind of request, as a NEW version (nothing is
+        overwritten, and requests already recorded keep the due date they were given). A grievance period cannot exceed the Rule 14(3) ceiling
+        of 90 days; other kinds are bounded by a 365-day sanity limit only. The note records who decided and on what basis."""
+        self._require_any_role(session, (self.DPR_HANDLER_ROLE, "Administrator"))
+        if kind not in DATA_PRINCIPAL_REQUEST_KINDS:
+            raise DataPrincipalRequestError(f"kind must be one of {', '.join(DATA_PRINCIPAL_REQUEST_KINDS)}")
+        ceiling = DATA_PRINCIPAL_STATUTORY_CAP_DAYS.get(kind, DATA_PRINCIPAL_REQUEST_MAX_NON_STATUTORY_DAYS)
+        if isinstance(due_days, bool) or not isinstance(due_days, int) or not 1 <= due_days <= ceiling:
+            raise DataPrincipalRequestError(f"due_days for {kind} must be a whole number from 1 to {ceiling}")
+        _bound_text(basis_note, "basis_note", 2000)
+        if not isinstance(basis_note, str) or not basis_note.strip():
+            raise DataPrincipalRequestError("basis_note is required: record who decided this period and on what advice")
+        period_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO data_principal_request_period_versions (org_id, period_id, kind, due_days, basis_note, set_by, set_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (session.org_id, period_id, kind, due_days, basis_note.strip(), session.user_id, self._clock.now()),
+        )
+        return {"period_id": period_id, **self._request_periods(session.org_id)[kind]}
+
+    @auditable(
+        action="portal_request_timelines_read",
+        resource_type="patient",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("timelines"),
+    )
+    @transactional
+    def get_my_request_timelines(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> list[dict[str, Any]]:
+        """What the patient is told about HOW LONG each kind of request takes at their hospital (DPDP Rule 14: the period is published).
+        Takes no patient identifier. Never shows the legal basis note (an internal record), only the period and, for a grievance, that the law
+        allows at most 90 days."""
+        self._require_patient_session(patient_session)
+        # The periods belong to the organisation, not to the patient; the read is still bound to the session's own patient (a login whose
+        # patient record is gone is told nothing), which is the shape every portal read has.
+        if not self._query_one(
+            "SELECT 1 FROM patients WHERE org_id = %s AND patient_id = %s",
+            (patient_session.org_id, patient_session.patient_id),
+        ):
+            raise NotFoundError("no patient record for this session")
+        periods = self._request_periods(patient_session.org_id)
+        return [
+            {
+                "kind": kind,
+                "respond_within_days": periods[kind]["due_days"],
+                "legal_maximum_days": periods[kind]["statutory_ceiling_days"],
+            }
+            for kind in DATA_PRINCIPAL_REQUEST_KINDS
+        ]
+
+    # ── INDIA-READINESS / breach operations: incident ledger and report workflow (migration 0031) ──
+    # Nothing here transmits anything. A person prepares a report, a DIFFERENT person approves it, and a person RECORDS that it was submitted
+    # elsewhere and, later, acknowledged. The clocks are those of scripts/compliance/breach_clock.py (a test pins the two together).
+
+    BREACH_ROLES = ("Legal and Privacy", "Administrator")
+
+    def _breach_incident(self, org_id: uuid.UUID, incident_id: uuid.UUID) -> dict[str, Any]:
+        row = self._query_one(
+            "SELECT incident_id, title, summary, incident_type, occurred_at, aware_at, declared_by, declared_at, "
+            "incident_category, affected_systems, detected_at, reporter_user_id FROM breach_incidents WHERE org_id = %s AND incident_id = %s",
+            (org_id, incident_id),
+        )
+        if row is None:
+            raise NotFoundError(BREACH_INCIDENT_NOT_FOUND)
+        keys = (
+            "incident_id", "title", "summary", "incident_type", "occurred_at", "aware_at", "declared_by", "declared_at",
+            "incident_category", "affected_systems", "detected_at", "reporter_user_id",
+        )
+        out = dict(zip(keys, row))
+        out["affected_systems"] = list(out["affected_systems"]) if out["affected_systems"] is not None else None
+        return out
+
+    def _breach_report(self, org_id: uuid.UUID, report_id: uuid.UUID) -> dict[str, Any]:
+        row = self._query_one(
+            "SELECT report_id, incident_id, regime, content, content_sha256, due_at, due_basis, in_force, prepared_by, prepared_at "
+            "FROM breach_reports WHERE org_id = %s AND report_id = %s",
+            (org_id, report_id),
+        )
+        if row is None:
+            raise NotFoundError(BREACH_REPORT_NOT_FOUND)
+        keys = ("report_id", "incident_id", "regime", "content", "content_sha256", "due_at", "due_basis", "in_force", "prepared_by", "prepared_at")
+        out = dict(zip(keys, row))
+        if isinstance(out["content"], str):
+            out["content"] = json.loads(out["content"])
+        return out
+
+    def _breach_report_events(self, org_id: uuid.UUID, report_id: uuid.UUID) -> dict[str, dict[str, Any]]:
+        rows = self._query(
+            "SELECT event, actor_id, recorded_at, happened_at, reference, note FROM breach_report_events WHERE org_id = %s AND report_id = %s "
+            "ORDER BY recorded_at, event_id",
+            (org_id, report_id),
+        )
+        return {r[0]: {"event": r[0], "actor_id": r[1], "recorded_at": r[2], "happened_at": r[3], "reference": r[4], "note": r[5]} for r in rows}
+
+    @staticmethod
+    def _breach_due(regime: str, aware_at: Any) -> tuple[Optional[Any], str, bool]:
+        """(due_at or None for 'without delay', the basis, in force at the moment of awareness)."""
+        rule7 = aware_at.date() >= BREACH_DPDP_RULE_7_IN_FORCE_FROM
+        if regime == "cert_in":
+            return (
+                aware_at + _datetime.timedelta(hours=BREACH_CERT_IN_REPORT_HOURS),
+                "CERT-In Directions of 28 April 2022, direction (ii): 6 hours from noticing the incident",
+                True,
+            )
+        if regime == "dpdp_board_detailed":
+            return (
+                aware_at + _datetime.timedelta(hours=BREACH_BOARD_DETAILED_HOURS),
+                "DPDP Rules 2025, Rule 7(2)(b): 72 hours, or longer if the Board allows on a written request"
+                + ("" if rule7 else " (Rule 7 is not in force until 13 May 2027)"),
+                rule7,
+            )
+        label = "Rule 7(2)(a)" if regime == "dpdp_board_initial" else "Rule 7(1)"
+        return (None, f"DPDP Rules 2025, {label}: without delay" + ("" if rule7 else " (Rule 7 is not in force until 13 May 2027)"), rule7)
+
+    def _breach_report_state(self, report: dict[str, Any], events: dict[str, dict[str, Any]], now: Any) -> dict[str, Any]:
+        state = (
+            "acknowledged" if "acknowledged" in events else "submitted" if "submitted" in events else "rejected" if "rejected" in events
+            else "approved" if "approved" in events else "prepared"
+        )
+        due = report["due_at"]
+        submitted = events.get("submitted")
+        overdue = bool(due is not None and submitted is None and "rejected" not in events and now > due)
+        late = bool(due is not None and submitted is not None and submitted["happened_at"] > due)
+        return {
+            "report_id": report["report_id"],
+            "regime": report["regime"],
+            "state": state,
+            "in_force": report["in_force"],
+            "due_at": due,
+            "due_basis": report["due_basis"],
+            "overdue": overdue,
+            "submitted_late": late,
+            "seconds_until_due": None if due is None or submitted is not None else (due - now).total_seconds(),
+            "content_sha256": report["content_sha256"],
+            "prepared_by": report["prepared_by"],
+            "prepared_at": report["prepared_at"],
+            "events": list(events.values()),
+        }
+
+    @auditable(
+        action="breach_incident_declared",
+        resource_type="breach_incident",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["incident_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {"incident_type": params.get("incident_type")},
+    )
+    @transactional
+    def declare_breach_incident(
+        self,
+        session: Session,
+        title: str,
+        summary: str,
+        incident_type: str,
+        aware_at: Any,
+        occurred_at: Optional[Any] = None,
+        incident_category: Optional[str] = None,
+        affected_systems: Optional[list[str]] = None,
+        detected_at: Optional[Any] = None,
+        reporter_user_id: Optional[uuid.UUID] = None,
+    ) -> dict[str, Any]:
+        """Legal and Privacy or Administrator. Records that the organisation became aware of an incident, AT `aware_at` (timezone-aware, not in the
+        future): that moment starts the reporting clocks. This records a declaration; it does not decide that the event is a reportable incident
+        or a personal-data breach. Returns the incident and what is due, and when."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        for label, value, limit in (("title", title, 200), ("summary", summary, 4000), ("incident_type", incident_type, 200)):
+            _bound_text(value, label, limit)
+            if not isinstance(value, str) or not value.strip():
+                raise BreachWorkflowError(f"{label} is required")
+        now = self._clock.now()
+        if incident_category is not None and incident_category not in BREACH_INCIDENT_CATEGORIES_UNCONFIRMED:
+            raise BreachWorkflowError("incident_category is not one of the listed categories (the list is a placeholder pending counsel)")
+        if affected_systems is not None:
+            if not isinstance(affected_systems, list) or len(affected_systems) > BREACH_AFFECTED_SYSTEMS_MAX:
+                raise BreachWorkflowError(f"affected_systems is a list of at most {BREACH_AFFECTED_SYSTEMS_MAX} system names")
+            for name in affected_systems:
+                _bound_text(name, "affected_systems entry", 200)
+                if not isinstance(name, str) or not name.strip():
+                    raise BreachWorkflowError("each affected system needs a name")
+            affected_systems = [s.strip() for s in affected_systems]
+        if reporter_user_id is not None:
+            if self._query_one("SELECT 1 FROM users WHERE org_id = %s AND user_id = %s", (session.org_id, reporter_user_id)) is None:
+                raise BreachWorkflowError("reporter_user_id is not a user of this organisation")
+        for label, value in (("aware_at", aware_at), ("occurred_at", occurred_at), ("detected_at", detected_at)):
+            if value is None and label != "aware_at":
+                continue
+            if not isinstance(value, _datetime.datetime) or value.tzinfo is None:
+                raise BreachWorkflowError(f"{label} must be a timezone-aware date and time")
+            if value > now:
+                raise BreachWorkflowError(f"{label} cannot be in the future")
+        incident_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO breach_incidents (org_id, incident_id, title, summary, incident_type, occurred_at, aware_at, declared_by, declared_at, "
+            "incident_category, affected_systems, detected_at, reporter_user_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                session.org_id, incident_id, title.strip(), summary.strip(), incident_type.strip(), occurred_at, aware_at, session.user_id, now,
+                incident_category, affected_systems, detected_at, reporter_user_id,
+            ),
+        )
+        deadlines = []
+        for regime in BREACH_REGIMES:
+            due, basis, in_force = self._breach_due(regime, aware_at)
+            deadlines.append({"regime": regime, "due_at": due, "due_basis": basis, "in_force": in_force})
+        return {"incident_id": incident_id, "aware_at": aware_at, "declared_at": now, "deadlines": deadlines}
+
+    @auditable(
+        action="breach_evidence_recorded",
+        resource_type="breach_incident",
+        requires_session=True,
+        auditable=True,
+        resource_id_param="incident_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def add_breach_evidence(self, session: Session, incident_id: uuid.UUID, description: str, sha256: str, location_ref: str) -> dict[str, Any]:
+        """Attach a piece of evidence BY HASH: the SHA-256 of a file the organisation holds, where it is kept, and what it is. The file itself is
+        never stored here, so this table cannot become a second copy of the incident's data."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        self._breach_incident(session.org_id, incident_id)
+        for label, value, limit in (("description", description, 1000), ("location_ref", location_ref, 500)):
+            _bound_text(value, label, limit)
+            if not isinstance(value, str) or not value.strip():
+                raise BreachWorkflowError(f"{label} is required")
+        if not isinstance(sha256, str) or not _SHA256_HEX.match(sha256):
+            raise BreachWorkflowError("sha256 is 64 lower-case hexadecimal characters")
+        evidence_id, now = uuid.uuid4(), self._clock.now()
+        self._execute(
+            "INSERT INTO breach_evidence (org_id, evidence_id, incident_id, description, sha256, location_ref, recorded_by, recorded_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (session.org_id, evidence_id, incident_id, description.strip(), sha256, location_ref.strip(), session.user_id, now),
+        )
+        return {"evidence_id": evidence_id, "incident_id": incident_id, "recorded_at": now}
+
+    @auditable(
+        action="breach_affected_recorded",
+        resource_type="breach_incident",
+        requires_session=True,
+        auditable=True,
+        resource_id_param="incident_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"count": result.get("added") if isinstance(result, dict) else None},
+    )
+    @transactional
+    def record_breach_affected(self, session: Session, incident_id: uuid.UUID, patients: list[dict[str, Any]]) -> dict[str, Any]:
+        """Record which patients are affected, each as `confirmed` or `possible` (the two groups `scripts.compliance.breach_impact` produces). A
+        patient of another organisation is refused as a whole (nothing is recorded). Re-recording a patient changes nothing."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        self._breach_incident(session.org_id, incident_id)
+        if not isinstance(patients, list) or not patients or len(patients) > BREACH_AFFECTED_MAX:
+            raise BreachWorkflowError(f"patients is a list of 1 to {BREACH_AFFECTED_MAX} entries")
+        entries: dict[uuid.UUID, str] = {}
+        for p in patients:
+            if not isinstance(p, dict) or p.get("basis") not in ("confirmed", "possible"):
+                raise BreachWorkflowError("each entry needs a patient_id and a basis of confirmed or possible")
+            try:
+                pid = p["patient_id"] if isinstance(p["patient_id"], uuid.UUID) else uuid.UUID(str(p["patient_id"]))
+            except (KeyError, ValueError):
+                raise BreachWorkflowError("each entry needs a valid patient_id") from None
+            if entries.get(pid) != "confirmed":
+                entries[pid] = p["basis"]
+        ids = list(entries)
+        found = {r[0] for r in self._query("SELECT patient_id FROM patients WHERE org_id = %s AND patient_id = ANY(%s)", (session.org_id, ids))}
+        if found != set(ids):
+            raise NotFoundError("One or more patients were not found in this organisation")
+        now, added = self._clock.now(), 0
+        for pid, basis in entries.items():
+            before = self._query_one(
+                "SELECT 1 FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s AND patient_id = %s", (session.org_id, incident_id, pid)
+            )
+            if before is None:
+                self._execute(
+                    "INSERT INTO breach_affected_persons (org_id, incident_id, patient_id, basis, recorded_by, recorded_at) VALUES (%s,%s,%s,%s,%s,%s)",
+                    (session.org_id, incident_id, pid, basis, session.user_id, now),
+                )
+                added += 1
+        return {"incident_id": incident_id, "added": added, "already_recorded": len(entries) - added}
+
+    @auditable(
+        action="breach_report_prepared",
+        resource_type="breach_report",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["report_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {"incident_id": str(params.get("incident_id")), "regime": params.get("regime")},
+    )
+    @transactional
+    def prepare_breach_report(self, session: Session, incident_id: uuid.UUID, regime: str, content: dict[str, str]) -> dict[str, Any]:
+        """Prepare a report of one regime for approval. Every field the Rule names is required (the DPDP regimes take exactly those fields); the
+        CERT-In report needs the minimal set below and may carry further text fields, because the official form, not this table, governs it. The
+        content is frozen with its SHA-256. Do not put patient identifiers in a report: the affected people are recorded separately."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        incident = self._breach_incident(session.org_id, incident_id)
+        if regime not in BREACH_REGIMES:
+            raise BreachWorkflowError(f"regime must be one of {', '.join(BREACH_REGIMES)}")
+        if not isinstance(content, dict) or len(content) > 40:
+            raise BreachWorkflowError("content is a mapping of at most 40 text fields")
+        for key, value in content.items():
+            if not isinstance(key, str) or not _BREACH_FIELD.match(key):
+                raise BreachWorkflowError("field names are short lower-case codes")
+            _bound_text(value, key, 4000)
+            if not isinstance(value, str):
+                raise BreachWorkflowError(f"{key} must be text")
+        required = BREACH_REQUIRED_FIELDS[regime]
+        missing = [f for f in required if not str(content.get(f, "")).strip()]
+        if missing:
+            raise BreachWorkflowError(f"missing {', '.join(missing)}")
+        if regime != "cert_in" and set(content) != set(required):
+            raise BreachWorkflowError(f"this regime takes exactly: {', '.join(required)}")
+        due, basis, in_force = self._breach_due(regime, incident["aware_at"])
+        canonical = json.dumps(content, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        report_id, now = uuid.uuid4(), self._clock.now()
+        self._execute(
+            "INSERT INTO breach_reports (org_id, report_id, incident_id, regime, content, content_sha256, due_at, due_basis, in_force, "
+            "  prepared_by, prepared_at) VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)",
+            (session.org_id, report_id, incident_id, regime, canonical, digest, due, basis, in_force, session.user_id, now),
+        )
+        return {"report_id": report_id, "incident_id": incident_id, "regime": regime, "state": "prepared", "content_sha256": digest,
+                "due_at": due, "due_basis": basis, "in_force": in_force}
+
+    @auditable(
+        action="breach_report_decided",
+        resource_type="breach_report",
+        requires_session=True,
+        auditable=True,
+        resource_id_param="report_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"decision": params.get("decision")},
+    )
+    @transactional
+    def decide_breach_report(self, session: Session, report_id: uuid.UUID, decision: str, note: str) -> dict[str, Any]:
+        """Approve or reject a prepared report. The person who prepared it cannot decide it, and it is decided once. Approving is permission to
+        submit it ELSEWHERE; the system submits nothing."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        report = self._breach_report(session.org_id, report_id)
+        if decision not in ("approved", "rejected"):
+            raise BreachWorkflowError("decision is approved or rejected")
+        if report["prepared_by"] == session.user_id:
+            raise BreachWorkflowError("a report is decided by someone other than the person who prepared it")
+        events = self._breach_report_events(session.org_id, report_id)
+        if "approved" in events or "rejected" in events:
+            raise BreachWorkflowError("this report has already been decided")
+        return self._record_breach_event(session, report_id, decision, None, None, note)
+
+    def _record_breach_event(
+        self, session: Session, report_id: uuid.UUID, event: str, happened_at: Optional[Any], reference: Optional[str], note: str
+    ) -> dict[str, Any]:
+        _bound_text(note, "note", 2000)
+        _bound_text(reference, "reference", 200)
+        if not isinstance(note, str) or not note.strip():
+            raise BreachWorkflowError("note is required")
+        if reference is not None and not reference.strip():
+            raise BreachWorkflowError("reference cannot be blank")
+        now = self._clock.now()
+        happened = happened_at if happened_at is not None else now
+        if not isinstance(happened, _datetime.datetime) or happened.tzinfo is None:
+            raise BreachWorkflowError("the time must be timezone-aware")
+        if happened > now:
+            raise BreachWorkflowError("the time cannot be in the future")
+        event_id = uuid.uuid4()
+        try:
+            self._execute(
+                "INSERT INTO breach_report_events (org_id, event_id, report_id, event, actor_id, recorded_at, happened_at, reference, note) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (session.org_id, event_id, report_id, event, session.user_id, now, happened, reference.strip() if reference else None, note.strip()),
+            )
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) != "23505":
+                raise
+            # lost a race with another request that recorded the same once-only event first (the partial UNIQUE index let exactly one through)
+            raise BreachWorkflowError("this event has already been recorded for this report") from exc
+        return {"report_id": report_id, "event": event, "recorded_at": now, "happened_at": happened, "reference": reference}
+
+    @auditable(
+        action="breach_report_submission_recorded",
+        resource_type="breach_report",
+        requires_session=True,
+        auditable=True,
+        resource_id_param="report_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"submitted_late": result.get("submitted_late") if isinstance(result, dict) else None},
+    )
+    @transactional
+    def record_breach_report_submission(
+        self, session: Session, report_id: uuid.UUID, happened_at: Any, note: str, reference: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Record that an APPROVED report was submitted, by a person, outside this system, at `happened_at`, with whatever reference they hold.
+        This system does not submit; the entry is a record of what a person did and says. Whether it was late is worked out against the due time."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        report = self._breach_report(session.org_id, report_id)
+        events = self._breach_report_events(session.org_id, report_id)
+        if "approved" not in events:
+            raise BreachWorkflowError("only an approved report can be recorded as submitted")
+        if "submitted" in events:
+            raise BreachWorkflowError("this report has already been recorded as submitted")
+        out = self._record_breach_event(session, report_id, "submitted", happened_at, reference, note)
+        out["submitted_late"] = bool(report["due_at"] is not None and out["happened_at"] > report["due_at"])
+        return out
+
+    @auditable(
+        action="breach_report_acknowledgement_recorded",
+        resource_type="breach_report",
+        requires_session=True,
+        auditable=True,
+        resource_id_param="report_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def record_breach_report_acknowledgement(
+        self, session: Session, report_id: uuid.UUID, happened_at: Any, reference: str, note: str
+    ) -> dict[str, Any]:
+        """Record the receiving body's acknowledgement, with ITS reference (required), after a submission was recorded."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        self._breach_report(session.org_id, report_id)
+        events = self._breach_report_events(session.org_id, report_id)
+        if "submitted" not in events:
+            raise BreachWorkflowError("an acknowledgement follows a recorded submission")
+        if "acknowledged" in events:
+            raise BreachWorkflowError("this report has already been recorded as acknowledged")
+        if not isinstance(reference, str) or not reference.strip():
+            raise BreachWorkflowError("the acknowledgement reference is required")
+        if isinstance(happened_at, _datetime.datetime) and happened_at < events["submitted"]["happened_at"]:
+            raise BreachWorkflowError("an acknowledgement cannot precede the submission")
+        return self._record_breach_event(session, report_id, "acknowledged", happened_at, reference, note)
+
+    @auditable(
+        action="breach_notice_delivery_recorded",
+        resource_type="breach_incident",
+        requires_session=True,
+        auditable=True,
+        resource_id_param="incident_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"outcome": params.get("outcome"), "channel": params.get("channel")},
+    )
+    @transactional
+    def record_breach_notice_delivery(
+        self, session: Session, incident_id: uuid.UUID, patient_id: uuid.UUID, outcome: str, channel: str, note: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Record that the APPROVED notice reached (or could not reach) one affected patient, through `channel`. Needs an approved
+        principal-notice report for the incident and the patient to be recorded as affected. The system delivers nothing."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        self._breach_incident(session.org_id, incident_id)
+        if outcome not in ("delivered", "could_not_deliver"):
+            raise BreachWorkflowError("outcome is delivered or could_not_deliver")
+        _bound_text(channel, "channel", 100)
+        _bound_text(note, "note", 1000)
+        if not isinstance(channel, str) or not channel.strip():
+            raise BreachWorkflowError("channel is required")
+        notice = self._query_one(
+            "SELECT r.report_id FROM breach_reports r JOIN breach_report_events e ON e.org_id = r.org_id AND e.report_id = r.report_id "
+            "AND e.event = 'approved' WHERE r.org_id = %s AND r.incident_id = %s AND r.regime = 'dpdp_principal_notice' "
+            "ORDER BY r.prepared_at DESC LIMIT 1",
+            (session.org_id, incident_id),
+        )
+        if notice is None:
+            raise BreachWorkflowError("the notice to affected people must be prepared and approved first")
+        if self._query_one(
+            "SELECT 1 FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s AND patient_id = %s", (session.org_id, incident_id, patient_id)
+        ) is None:
+            raise NotFoundError("That patient is not recorded as affected by this incident")
+        if outcome == "delivered" and self._query_one(
+            "SELECT 1 FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND patient_id = %s AND outcome = 'delivered'",
+            (session.org_id, incident_id, patient_id),
+        ):
+            raise BreachWorkflowError("this patient is already recorded as notified")
+        delivery_id, now = uuid.uuid4(), self._clock.now()
+        try:
+            self._execute(
+                "INSERT INTO breach_notice_deliveries (org_id, delivery_id, incident_id, patient_id, report_id, outcome, channel, recorded_by, recorded_at, note) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (session.org_id, delivery_id, incident_id, patient_id, notice[0], outcome, channel.strip(), session.user_id, now, note),
+            )
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) != "23505":
+                raise
+            raise BreachWorkflowError("this patient is already recorded as notified") from exc
+        return {"delivery_id": delivery_id, "incident_id": incident_id, "outcome": outcome, "recorded_at": now}
+
+    @auditable(
+        action="breach_incident_read",
+        resource_type="breach_incident",
+        requires_session=True,
+        resource_id_param="incident_id",
+        denied_on=(NotFoundError,),
+    )
+    def get_breach_incident(self, session: Session, incident_id: uuid.UUID) -> dict[str, Any]:
+        """The incident and where each obligation stands: for each regime, whether a report is prepared, approved, submitted or acknowledged, when it
+        is due, and whether it is overdue or was late. Counts of affected and notified people; never a name."""
+        self._require_any_role(session, self.BREACH_ROLES + ("Auditor",))
+        incident = self._breach_incident(session.org_id, incident_id)
+        now = self._clock.now()
+        reports = []
+        by_regime: dict[str, dict[str, Any]] = {}
+        for r in self._query(
+            "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id", (session.org_id, incident_id)
+        ):
+            rep = self._breach_report(session.org_id, r[0])
+            st = self._breach_report_state(rep, self._breach_report_events(session.org_id, r[0]), now)
+            reports.append(st)
+            by_regime[rep["regime"]] = st
+        obligations = []
+        for regime in BREACH_REGIMES:
+            due, basis, in_force = self._breach_due(regime, incident["aware_at"])
+            current = by_regime.get(regime)
+            obligations.append(
+                {
+                    "regime": regime,
+                    "in_force": in_force,
+                    "due_at": due,
+                    "due_basis": basis,
+                    "state": current["state"] if current else "not_prepared",
+                    "overdue": current["overdue"] if current else bool(due is not None and now > due),
+                    "submitted_late": bool(current and current["submitted_late"]),
+                }
+            )
+        counts = {
+            b: n
+            for b, n in self._query(
+                "SELECT basis, count(*) FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s GROUP BY basis", (session.org_id, incident_id)
+            )
+        }
+        delivered = self._query_one(
+            "SELECT count(*) FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'", (session.org_id, incident_id)
+        )[0]
+        evidence = self._query(
+            "SELECT evidence_id, description, sha256, location_ref, recorded_by, recorded_at FROM breach_evidence WHERE org_id = %s AND incident_id = %s "
+            "ORDER BY recorded_at, evidence_id",
+            (session.org_id, incident_id),
+        )
+        return {
+            **incident,
+            "obligations": obligations,
+            "reports": reports,
+            "evidence": [
+                {"evidence_id": e[0], "description": e[1], "sha256": e[2], "location_ref": e[3], "recorded_by": e[4], "recorded_at": e[5]} for e in evidence
+            ],
+            "affected": {"confirmed": int(counts.get("confirmed", 0)), "possible": int(counts.get("possible", 0)), "notified": int(delivered)},
+        }
+
+    @auditable(
+        action="breach_incidents_read",
+        resource_type="breach_incident",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,
+    )
+    def list_breach_incidents(self, session: Session) -> list[dict[str, Any]]:
+        """Every incident of the organisation, newest awareness first."""
+        self._require_any_role(session, self.BREACH_ROLES + ("Auditor",))
+        rows = self._query(
+            "SELECT incident_id, title, incident_type, aware_at, declared_at, incident_category FROM breach_incidents WHERE org_id = %s ORDER BY aware_at DESC, incident_id",
+            (session.org_id,),
+        )
+        return [{"incident_id": r[0], "title": r[1], "incident_type": r[2], "aware_at": r[3], "declared_at": r[4], "incident_category": r[5]} for r in rows]
+
+    @staticmethod
+    def _idempotency_seconds(env: str, default: int) -> int:
+        raw = os.environ.get(env, "").strip()
+        try:
+            value = int(raw) if raw else default
+        except ValueError:
+            raise ValueError(f"{env} is not a whole number of seconds") from None
+        if not 1 <= value <= 30 * 86400:
+            raise ValueError(f"{env} is between 1 second and 30 days")
+        return value
+
+    @auditable(
+        action="idempotency_begin",
+        resource_type="idempotency_key",
+        requires_session=True,
+        auditable=False,
+        reason="BE-019 bookkeeping: the claim belongs to a write that is audited by its own route",
+    )
+    @transactional
+    def idempotency_begin(self, session: Session, route: str, key_hash: str, request_sha256: str) -> dict[str, Any]:
+        """BE-019. Claim an idempotency key for this organisation, user and route. Returns {"outcome": ...}:
+        `new` (go ahead: this call now owns the key), `replay` (with `status_code` and `response` of the FIRST call), `mismatch` (the key was used
+        for a different request), or `in_progress` (the first call has not finished). An unfinished claim older than the stale period is taken over."""
+        now = self._clock.now()
+        ttl = _datetime.timedelta(seconds=self._idempotency_seconds(IDEMPOTENCY_TTL_ENV, IDEMPOTENCY_TTL_DEFAULT))
+        stale = _datetime.timedelta(seconds=self._idempotency_seconds(IDEMPOTENCY_STALE_ENV, IDEMPOTENCY_STALE_DEFAULT))
+        self._execute("DELETE FROM idempotency_keys WHERE org_id = %s AND created_at < %s", (session.org_id, now - ttl))
+        scope = (session.org_id, session.user_id, route, key_hash)
+        for _ in range(2):
+            if self._execute_rowcount(
+                "INSERT INTO idempotency_keys (org_id, user_id, route, key_hash, request_sha256, state, created_at) VALUES (%s,%s,%s,%s,%s,'in_progress',%s) "
+                "ON CONFLICT DO NOTHING",
+                (*scope, request_sha256, now),
+            ):
+                return {"outcome": "new"}
+            row = self._query_one(
+                "SELECT request_sha256, state, status_code, response, created_at FROM idempotency_keys "
+                "WHERE org_id = %s AND user_id = %s AND route = %s AND key_hash = %s",
+                scope,
+            )
+            if row is None:  # removed between the two statements: claim again
+                continue
+            if row[0] != request_sha256:
+                return {"outcome": "mismatch"}
+            if row[1] == "done":
+                response = json.loads(row[3]) if isinstance(row[3], str) else row[3]
+                return {"outcome": "replay", "status_code": row[2], "response": response}
+            if row[4] < now - stale and self._execute_rowcount(
+                "UPDATE idempotency_keys SET created_at = %s WHERE org_id = %s AND user_id = %s AND route = %s AND key_hash = %s "
+                "AND state = 'in_progress' AND created_at = %s",
+                (now, *scope, row[4]),
+            ):
+                return {"outcome": "new"}
+            return {"outcome": "in_progress"}
+        return {"outcome": "in_progress"}
+
+    @auditable(
+        action="idempotency_finish",
+        resource_type="idempotency_key",
+        requires_session=True,
+        auditable=False,
+        reason="BE-019 bookkeeping: the claim belongs to a write that is audited by its own route",
+    )
+    @transactional
+    def idempotency_finish(self, session: Session, route: str, key_hash: str, status_code: int, response: Any) -> None:
+        """BE-019. Record the result of the call that owns the key, so a repeat gets it back."""
+        self._execute(
+            "UPDATE idempotency_keys SET state = 'done', status_code = %s, response = %s::jsonb, completed_at = %s "
+            "WHERE org_id = %s AND user_id = %s AND route = %s AND key_hash = %s AND state = 'in_progress'",
+            (status_code, json.dumps(response, default=str), self._clock.now(), session.org_id, session.user_id, route, key_hash),
+        )
+
+    @auditable(
+        action="idempotency_release",
+        resource_type="idempotency_key",
+        requires_session=True,
+        auditable=False,
+        reason="BE-019 bookkeeping: the claim belongs to a write that is audited by its own route",
+    )
+    @transactional
+    def idempotency_release(self, session: Session, route: str, key_hash: str) -> None:
+        """BE-019. The call that owned the key did not succeed: forget the claim so the client can retry (a refused request did nothing)."""
+        self._execute(
+            "DELETE FROM idempotency_keys WHERE org_id = %s AND user_id = %s AND route = %s AND key_hash = %s AND state = 'in_progress'",
+            (session.org_id, session.user_id, route, key_hash),
+        )
+
+    @staticmethod
+    def _breach_warn_hours(within_hours: Optional[float]) -> float:
+        if within_hours is None:
+            raw = os.environ.get(BREACH_WARN_HOURS_ENV, "").strip()
+            try:
+                within_hours = float(raw) if raw else float(BREACH_WARN_HOURS_DEFAULT)
+            except ValueError:
+                raise BreachWorkflowError(f"{BREACH_WARN_HOURS_ENV} is not a number") from None
+        if isinstance(within_hours, bool) or not isinstance(within_hours, (int, float)) or not 0 < within_hours <= BREACH_WARN_HOURS_MAX:
+            raise BreachWorkflowError(f"within_hours is more than 0 and at most {BREACH_WARN_HOURS_MAX}")
+        return float(within_hours)
+
+    @auditable(
+        action="breach_due_soon_read",
+        resource_type="breach_incident",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,
+    )
+    def list_breach_due_soon(self, session: Session, within_hours: Optional[float] = None) -> dict[str, Any]:
+        """BE-011. The obligations that are OVERDUE, or fall due within `within_hours` (default `CLINICAL_BREACH_WARN_HOURS`, else 2 hours), across
+        the organisation's incidents. An obligation counts as open until its report is recorded as submitted. A READ: it sends and transmits nothing;
+        something has to ask for it (a person, or a scheduler an operator sets up). Obligations with no fixed time ("without delay") or not yet in
+        force are not listed. Never a name or a free-text field."""
+        self._require_any_role(session, self.BREACH_ROLES + ("Auditor",))
+        window = self._breach_warn_hours(within_hours)
+        now = self._clock.now()
+        limit = now + _datetime.timedelta(hours=window)
+        items: list[dict[str, Any]] = []
+        for (incident_id,) in self._query(
+            "SELECT incident_id FROM breach_incidents WHERE org_id = %s ORDER BY aware_at DESC, incident_id LIMIT 500", (session.org_id,)
+        ):
+            incident = self._breach_incident(session.org_id, incident_id)
+            by_regime: dict[str, dict[str, Any]] = {}
+            for r in self._query(
+                "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id", (session.org_id, incident_id)
+            ):
+                rep = self._breach_report(session.org_id, r[0])
+                by_regime[rep["regime"]] = self._breach_report_state(rep, self._breach_report_events(session.org_id, r[0]), now)
+            for regime in BREACH_REGIMES:
+                due, basis, in_force = self._breach_due(regime, incident["aware_at"])
+                if due is None or not in_force:
+                    continue
+                state = by_regime[regime]["state"] if regime in by_regime else "not_prepared"
+                if state in ("submitted", "acknowledged") or due > limit:
+                    continue
+                items.append(
+                    {
+                        "incident_id": incident_id,
+                        "regime": regime,
+                        "state": state,
+                        "due_at": due,
+                        "due_basis": basis,
+                        "level": "overdue" if now > due else "due_soon",
+                        "seconds_until_due": (due - now).total_seconds(),
+                    }
+                )
+        items.sort(key=lambda i: (i["due_at"], str(i["incident_id"]), i["regime"]))
+        return {"as_of": now, "within_hours": window, "items": items}
+
+    @auditable(
+        action="breach_bundle_exported",
+        resource_type="breach_incident",
+        requires_session=True,
+        resource_id_param="incident_id",
+        denied_on=(NotFoundError,),
+    )
+    def export_breach_evidence_bundle(self, session: Session, incident_id: uuid.UUID, *, signer: Any = None) -> dict[str, Any]:
+        """BE-011. Everything recorded about one incident, in one document a person can hand to counsel or a regulator: the incident and its
+        structured fields, each obligation and where it stands, each report with its content and its events, the evidence (hashes and locations),
+        and the COUNTS of affected and notified people (never a name). `sha256` is the SHA-256 of the canonical JSON of `bundle`, so a copy can be
+        checked against it. The bundle is NOT SIGNED: no signing key is configured here, so the digest shows a copy is unchanged, not who made it."""
+        self._require_any_role(session, self.BREACH_ROLES + ("Auditor",))
+        incident = self._breach_incident(session.org_id, incident_id)
+        now = self._clock.now()
+        reports = []
+        for r in self._query(
+            "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id", (session.org_id, incident_id)
+        ):
+            rep = self._breach_report(session.org_id, r[0])
+            events = self._breach_report_events(session.org_id, r[0])
+            reports.append({**rep, "state": self._breach_report_state(rep, events, now), "events": sorted(events.values(), key=lambda e: e["recorded_at"])})
+        obligations = []
+        for regime in BREACH_REGIMES:
+            due, basis, in_force = self._breach_due(regime, incident["aware_at"])
+            mine = [r for r in reports if r["regime"] == regime]
+            obligations.append(
+                {
+                    "regime": regime, "in_force": in_force, "due_at": due, "due_basis": basis,
+                    "state": mine[-1]["state"]["state"] if mine else "not_prepared",
+                }
+            )
+        evidence = self._query(
+            "SELECT evidence_id, description, sha256, location_ref, recorded_by, recorded_at FROM breach_evidence WHERE org_id = %s AND incident_id = %s "
+            "ORDER BY recorded_at, evidence_id",
+            (session.org_id, incident_id),
+        )
+        counts = {b: n for b, n in self._query(
+            "SELECT basis, count(*) FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s GROUP BY basis", (session.org_id, incident_id)
+        )}
+        delivered = self._query_one(
+            "SELECT count(*) FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'", (session.org_id, incident_id)
+        )[0]
+        bundle = {
+            "bundle_version": BREACH_BUNDLE_VERSION,
+            "generated_at": now,
+            "generated_by": session.user_id,
+            "incident": incident,
+            "category_list_status": "placeholder: not confirmed by counsel, not the CERT-In list",
+            "obligations": obligations,
+            "reports": reports,
+            "evidence": [
+                {"evidence_id": e[0], "description": e[1], "sha256": e[2], "location_ref": e[3], "recorded_by": e[4], "recorded_at": e[5]} for e in evidence
+            ],
+            "affected": {"confirmed": int(counts.get("confirmed", 0)), "possible": int(counts.get("possible", 0)), "notified": int(delivered)},
+        }
+        canonical = json.dumps(bundle, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
+        from clinical import bundle_signing  # the interface only: no signer is ever constructed here, so the route's bundle stays unsigned
+
+        return bundle_signing.apply(
+            {
+                "bundle": bundle,
+                "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+                "digest_of": "canonical JSON of `bundle` (sorted keys, no spaces, UTF-8; datetimes and ids as their string form)",
+            },
+            signer,
+        )
+
+    @auditable(
+        action="breach_notice_worklist_read",
+        resource_type="breach_incident",
+        requires_session=True,
+        resource_id_param="incident_id",
+        denied_on=(NotFoundError,),
+    )
+    def list_breach_notice_worklist(self, session: Session, incident_id: uuid.UUID) -> list[dict[str, Any]]:
+        """Affected patients not yet recorded as notified: identifiers and basis only, no name and no contact detail."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        self._breach_incident(session.org_id, incident_id)
+        rows = self._query(
+            "SELECT a.patient_id, a.basis FROM breach_affected_persons a WHERE a.org_id = %s AND a.incident_id = %s AND NOT EXISTS ("
+            "  SELECT 1 FROM breach_notice_deliveries d WHERE d.org_id = a.org_id AND d.incident_id = a.incident_id AND d.patient_id = a.patient_id "
+            "  AND d.outcome = 'delivered') ORDER BY a.basis, a.patient_id",
+            (session.org_id, incident_id),
+        )
+        return [{"patient_id": r[0], "basis": r[1]} for r in rows]
+
+    def _insert_dpr(
+        self,
+        org_id: uuid.UUID,
+        patient_id: uuid.UUID,
+        kind: str,
+        details: str,
+        channel: str,
+        user_id: Optional[uuid.UUID],
+        order_id: Optional[uuid.UUID] = None,
+    ) -> dict[str, Any]:
+        found = self._query_one("SELECT 1 FROM patients WHERE org_id = %s AND patient_id = %s", (org_id, patient_id))
+        if found is None:
+            raise NotFoundError(PATIENT_NOT_FOUND)
+        request_id = uuid.uuid4()
+        now = self._clock.now()
+        due_by = now + _datetime.timedelta(days=self._request_periods(org_id)[kind]["due_days"])
+        self._execute(
+            "INSERT INTO data_principal_requests (org_id, request_id, patient_id, kind, channel, details, submitted_at, "
+            "submitted_by_user, due_by, order_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (org_id, request_id, patient_id, kind, channel, details, now, user_id, due_by, order_id),
+        )
+        return {"request_id": request_id, "patient_id": patient_id, "kind": kind, "channel": channel, "submitted_at": now,
+                "due_by": due_by, "status": "submitted", "order_id": order_id}
+
+    def _dpr_rows(
+        self, org_id: uuid.UUID, patient_id: Optional[uuid.UUID], request_id: Optional[uuid.UUID]
+    ) -> list[dict[str, Any]]:
+        rows = self._query(
+            "SELECT request_id, patient_id, kind, channel, details, submitted_at, submitted_by_user, due_by, order_id "
+            "FROM data_principal_requests WHERE org_id = %s AND (%s::uuid IS NULL OR patient_id = %s) "
+            "AND (%s::uuid IS NULL OR request_id = %s) ORDER BY submitted_at, request_id",
+            (org_id, patient_id, patient_id, request_id, request_id),
+        )
+        if not rows:
+            return []
+        events = self._query(
+            "SELECT e.request_id, e.event, e.actor_id, e.recorded_at, e.note FROM data_principal_request_events e "
+            "JOIN data_principal_requests q ON q.org_id = e.org_id AND q.request_id = e.request_id "
+            "WHERE e.org_id = %s AND (%s::uuid IS NULL OR q.patient_id = %s) AND (%s::uuid IS NULL OR q.request_id = %s) "
+            "ORDER BY e.recorded_at, CASE e.event WHEN 'acknowledged' THEN 1 ELSE 2 END, e.event_id",
+            (org_id, patient_id, patient_id, request_id, request_id),
+        )
+        return self._dpr_assemble(rows, events)
+
+    def _dpr_assemble(self, rows: list, events: list) -> list[dict[str, Any]]:
+        """Join request rows to their event rows and derive status and overdue. Issues no SQL."""
+        by_request: dict[Any, list[dict[str, Any]]] = {}
+        for e in events:
+            by_request.setdefault(e[0], []).append({"event": e[1], "actor_id": e[2], "recorded_at": e[3], "note": e[4]})
+        now = self._clock.now()
+        out = []
+        for r in rows:
+            evs = by_request.get(r[0], [])
+            status = _dpr_status(evs)
+            out.append(
+                {
+                    "request_id": r[0],
+                    "patient_id": r[1],
+                    "kind": r[2],
+                    "channel": r[3],
+                    "details": r[4],
+                    "submitted_at": r[5],
+                    "submitted_by_user": r[6],
+                    "due_by": r[7],
+                    "order_id": r[8],
+                    "status": status,
+                    "overdue": status in ("submitted", "acknowledged") and now > r[7],
+                    "events": evs,
+                }
+            )
+        return out
+
+    # ── INDIA-READINESS / DPDP s.9, Rules 10-12: guardian authorisation for a child (migration 0029) ──
+    # The legal questions this raises (which verification methods are sufficient; whether the Fourth Schedule exemption applies) are NOT
+    # answered here: they are the organisation's policy, recorded as data (`guardian_consent_policy_versions`), failing closed by default.
+
+    GUARDIAN_VERIFIER_ROLES = ("Administrator", "Legal and Privacy")
+    GUARDIAN_READ_ROLES = ("Orderer", "Interpreter", "Approver", "Administrator", "Auditor", "Legal and Privacy")
+
+    def _guardian_policy(self, org_id: uuid.UUID) -> dict[str, Any]:
+        row = self._query_one(
+            "SELECT policy_id, mode, age_of_majority, verification_required, accepted_methods, require_separate_verifier, "
+            "       authorisation_valid_days, legal_basis_note, set_at "
+            "FROM guardian_consent_policy_versions WHERE org_id = %s ORDER BY set_at DESC, policy_id DESC LIMIT 1",
+            (org_id,),
+        )
+        if row is None:
+            policy = dict(GUARDIAN_DEFAULT_POLICY)
+            policy.update(accepted_methods=[], policy_id=None, set_at=None, is_default=True)
+            return policy
+        return {
+            "policy_id": row[0],
+            "mode": row[1],
+            "age_of_majority": int(row[2]),
+            "verification_required": bool(row[3]),
+            "accepted_methods": list(row[4] or []),
+            "require_separate_verifier": bool(row[5]),
+            "authorisation_valid_days": row[6],
+            "legal_basis_note": row[7],
+            "set_at": row[8],
+            "is_default": False,
+        }
+
+    @staticmethod
+    def _completed_years(dob: Any, on: Any) -> int:
+        on_date = on.date() if isinstance(on, _datetime.datetime) else on
+        return on_date.year - dob.year - ((on_date.month, on_date.day) < (dob.month, dob.day))
+
+    def _patient_is_minor(self, org_id: uuid.UUID, patient_id: uuid.UUID, on: Any, majority: int) -> bool:
+        row = self._query_one("SELECT dob FROM patients WHERE patient_id = %s AND org_id = %s", (patient_id, org_id))
+        if row is None:
+            raise NotFoundError(f"Patient {patient_id} not found")
+        return self._completed_years(row[0], on) < majority
+
+    @staticmethod
+    def _guardian_status(judged: Optional[str], withdrawn: bool, valid_until: Any, now: Any) -> str:
+        if withdrawn:
+            return "withdrawn"
+        if judged == "rejected":
+            return "rejected"
+        if valid_until is not None and valid_until <= now:
+            return "expired"
+        return "verified" if judged == "verified" else "pending"
+
+    def _authorisation_rows(self, org_id: uuid.UUID, patient_id: uuid.UUID, scope: Optional[str]) -> list[tuple]:
+        sql = (
+            "SELECT a.authorisation_id, a.guardian_id, a.scope, a.method, a.valid_until, a.recorded_by, a.recorded_at, "
+            "  (SELECT e.event FROM guardian_authorisation_events e WHERE e.org_id = a.org_id AND e.authorisation_id = a.authorisation_id "
+            "     AND e.event IN ('verified', 'rejected')) AS judged, "
+            "  EXISTS (SELECT 1 FROM guardian_authorisation_events e WHERE e.org_id = a.org_id AND e.authorisation_id = a.authorisation_id "
+            "     AND e.event = 'withdrawn') AS withdrawn "
+            "FROM guardian_authorisations a WHERE a.org_id = %s AND a.patient_id = %s"
+        )
+        params: list[Any] = [org_id, patient_id]
+        if scope is not None:
+            sql += " AND a.scope = %s"
+            params.append(scope)
+        return self._query(sql + " ORDER BY a.recorded_at DESC, a.authorisation_id", tuple(params))
+
+    def _valid_authorisation(
+        self, org_id: uuid.UUID, patient_id: uuid.UUID, scope: Optional[str], policy: dict[str, Any], now: Any
+    ) -> Optional[uuid.UUID]:
+        for row in self._authorisation_rows(org_id, patient_id, scope):
+            status_ = self._guardian_status(row[7], bool(row[8]), row[4], now)
+            if policy["verification_required"]:
+                if status_ == "verified" and row[3] in policy["accepted_methods"]:
+                    return row[0]
+            elif status_ in ("pending", "verified"):
+                return row[0]
+        return None
+
+    def _guardian_gate(self, org_id: uuid.UUID, patient_id: uuid.UUID, scope: Optional[str], now: Any) -> Optional[uuid.UUID]:
+        """The authorisation backing a minor's act, or None for an adult / a policy that does not require one. Raises
+        `GuardianConsentRequired` in `enforce` mode when a minor has no valid authorisation for `scope` (None = any scope)."""
+        policy = self._guardian_policy(org_id)
+        if policy["mode"] == "off" or not self._patient_is_minor(org_id, patient_id, now, policy["age_of_majority"]):
+            return None
+        valid = self._valid_authorisation(org_id, patient_id, scope, policy, now)
+        if valid is None and policy["mode"] == "enforce":
+            raise GuardianConsentRequired(
+                "This patient is under the age of majority. A guardian authorisation that is verified under this organisation's "
+                "policy, not withdrawn, not expired and covering this scope is required first."
+            )
+        return valid
+
+    @auditable(
+        action="guardian_policy_read",
+        resource_type="guardian_policy",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["policy_id"]) if isinstance(result, dict) and result.get("policy_id") else None,
+    )
+    def get_guardian_consent_policy(self, session: Session) -> dict[str, Any]:
+        """The organisation's CURRENT guardian-consent policy (the defaults, flagged `is_default`, until one is set)."""
+        self._require_any_role(session, self.GUARDIAN_READ_ROLES)
+        return self._guardian_policy(session.org_id)
+
+    @auditable(
+        action="guardian_policy_set",
+        resource_type="guardian_policy",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["policy_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {
+            "mode": params.get("mode"),
+            "age_of_majority": params.get("age_of_majority"),
+            "verification_required": params.get("verification_required"),
+            "accepted_methods": list(params.get("accepted_methods") or []),
+            "require_separate_verifier": params.get("require_separate_verifier"),
+            "authorisation_valid_days": params.get("authorisation_valid_days"),
+        },
+    )
+    @transactional
+    def set_guardian_consent_policy(
+        self,
+        session: Session,
+        mode: str,
+        age_of_majority: int,
+        verification_required: bool,
+        accepted_methods: Sequence[str],
+        require_separate_verifier: bool,
+        authorisation_valid_days: Optional[int],
+        legal_basis_note: str,
+    ) -> dict[str, Any]:
+        """Administrator only. Appends a new policy version (nothing is overwritten). Relaxing the default (any mode but `enforce`, no
+        verification, or the same person recording and verifying) REQUIRES a `legal_basis_note` saying on whose advice, so the reason is on the
+        record. This method decides nothing about what the law requires: it records what the organisation has decided."""
+        self._require_role(session, "Administrator")
+        if mode not in GUARDIAN_POLICY_MODES:
+            raise GuardianConsentError(f"mode must be one of {', '.join(GUARDIAN_POLICY_MODES)}")
+        if isinstance(age_of_majority, bool) or not isinstance(age_of_majority, int) or not 1 <= age_of_majority <= 25:
+            raise GuardianConsentError("age_of_majority must be a whole number from 1 to 25")
+        if not isinstance(verification_required, bool) or not isinstance(require_separate_verifier, bool):
+            raise GuardianConsentError("verification_required and require_separate_verifier must be true or false")
+        methods = list(accepted_methods)
+        if len(methods) > GUARDIAN_MAX_METHODS or len(set(methods)) != len(methods):
+            raise GuardianConsentError(f"accepted_methods must be at most {GUARDIAN_MAX_METHODS} distinct codes")
+        for code in methods:
+            if not isinstance(code, str) or not GUARDIAN_METHOD_PATTERN.match(code):
+                raise GuardianConsentError("each accepted method is a short lower-case code (letters, digits, underscore)")
+        if authorisation_valid_days is not None and (
+            isinstance(authorisation_valid_days, bool) or not isinstance(authorisation_valid_days, int) or not 1 <= authorisation_valid_days <= 3650
+        ):
+            raise GuardianConsentError("authorisation_valid_days must be empty or a whole number from 1 to 3650")
+        note = legal_basis_note if isinstance(legal_basis_note, str) else ""
+        _bound_text(note, "legal_basis_note", 2000)
+        relaxed = mode != "enforce" or not verification_required or not require_separate_verifier
+        if relaxed and not note.strip():
+            raise GuardianConsentError("Relaxing the default policy needs a legal_basis_note recording whose advice it follows.")
+        policy_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO guardian_consent_policy_versions (org_id, policy_id, mode, age_of_majority, verification_required, accepted_methods, "
+            "  require_separate_verifier, authorisation_valid_days, legal_basis_note, set_by, set_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (session.org_id, policy_id, mode, age_of_majority, verification_required, methods, require_separate_verifier,
+             authorisation_valid_days, note, session.user_id, self._clock.now()),
+        )  # fmt: skip
+        return self._guardian_policy(session.org_id)
+
+    @auditable(
+        action="guardian_recorded",
+        resource_type="guardian",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["guardian_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "relationship": params.get("relationship")},
+    )
+    @transactional
+    def record_guardian(
+        self,
+        session: Session,
+        patient_id: uuid.UUID,
+        full_name: str,
+        relationship: str,
+        contact: Optional[str] = None,
+        identity_evidence_ref: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Orderer. Who the guardian is and how they relate to the patient. `identity_evidence_ref` is a REFERENCE to evidence the organisation
+        holds (a register number); never an identity number or a document. The audit row carries the relationship, never the name."""
+        self._require_role(session, "Orderer")
+        _bound_text(full_name, "full_name", 200)
+        if not isinstance(full_name, str) or not full_name.strip():
+            raise GuardianConsentError("the guardian's name is required")
+        if relationship not in GUARDIAN_RELATIONSHIPS:
+            raise GuardianConsentError(f"relationship must be one of {', '.join(GUARDIAN_RELATIONSHIPS)}")
+        for label, value in (("contact", contact), ("identity_evidence_ref", identity_evidence_ref)):
+            if value is not None:
+                _bound_text(value, label, 200)
+        if self._query_one("SELECT 1 FROM patients WHERE patient_id = %s AND org_id = %s", (patient_id, session.org_id)) is None:
+            raise NotFoundError(f"Patient {patient_id} not found")
+        guardian_id, now = uuid.uuid4(), self._clock.now()
+        self._execute(
+            "INSERT INTO guardians (org_id, guardian_id, patient_id, full_name, relationship, contact, identity_evidence_ref, recorded_by, "
+            "  recorded_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (session.org_id, guardian_id, patient_id, full_name.strip(), relationship, contact, identity_evidence_ref, session.user_id, now),
+        )
+        return {"guardian_id": guardian_id, "patient_id": patient_id, "relationship": relationship, "recorded_at": now}
+
+    @auditable(
+        action="guardian_authorisation_recorded",
+        resource_type="guardian_authorisation",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["authorisation_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "scope": params.get("scope"), "method": params.get("method")},
+    )
+    @transactional
+    def record_guardian_authorisation(
+        self,
+        session: Session,
+        patient_id: uuid.UUID,
+        guardian_id: uuid.UUID,
+        scope: str,
+        method: str,
+        valid_until: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """Orderer. The guardian authorises consent for `scope`, put forward under verification `method`. It starts PENDING: nothing is
+        authorised until someone else verifies it (policy permitting). Under a policy that requires verification, `method` must be one of the
+        organisation's accepted methods. `valid_until` defaults to the policy's validity period, if it has one."""
+        self._require_role(session, "Orderer")
+        _bound_text(scope, "scope", SHORT_TEXT_MAX)
+        if not isinstance(scope, str) or not scope.strip():
+            raise GuardianConsentError("scope is required")
+        if not isinstance(method, str) or not GUARDIAN_METHOD_PATTERN.match(method):
+            raise GuardianConsentError("method is a short lower-case code (letters, digits, underscore)")
+        guardian = self._query_one(
+            "SELECT 1 FROM guardians WHERE guardian_id = %s AND patient_id = %s AND org_id = %s", (guardian_id, patient_id, session.org_id)
+        )
+        if guardian is None:
+            raise NotFoundError("Guardian not found for this patient")
+        policy = self._guardian_policy(session.org_id)
+        if policy["verification_required"] and method not in policy["accepted_methods"]:
+            raise GuardianConsentError(
+                "That method is not accepted by this organisation's guardian-consent policy (an Administrator lists the accepted methods)."
+            )
+        now = self._clock.now()
+        if valid_until is None and policy["authorisation_valid_days"]:
+            valid_until = now + _datetime.timedelta(days=int(policy["authorisation_valid_days"]))
+        if valid_until is not None and valid_until <= now:
+            raise GuardianConsentError("valid_until must be in the future")
+        authorisation_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO guardian_authorisations (org_id, authorisation_id, patient_id, guardian_id, scope, method, valid_until, recorded_by, "
+            "  recorded_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (session.org_id, authorisation_id, patient_id, guardian_id, scope, method, valid_until, session.user_id, now),
+        )
+        return {"authorisation_id": authorisation_id, "patient_id": patient_id, "status": "pending", "valid_until": valid_until}
+
+    def _authorisation_for_update(self, org_id: uuid.UUID, authorisation_id: uuid.UUID) -> tuple:
+        # No row lock: the request role holds no UPDATE on these append-only tables (a locking read would be refused), and the partial UNIQUE
+        # indexes on guardian_authorisation_events already make a second judgement or withdrawal of one authorisation impossible.
+        row = self._query_one(
+            "SELECT a.authorisation_id, a.patient_id, a.method, a.valid_until, a.recorded_by, "
+            "  (SELECT e.event FROM guardian_authorisation_events e WHERE e.org_id = a.org_id AND e.authorisation_id = a.authorisation_id "
+            "     AND e.event IN ('verified', 'rejected')), "
+            "  EXISTS (SELECT 1 FROM guardian_authorisation_events e WHERE e.org_id = a.org_id AND e.authorisation_id = a.authorisation_id "
+            "     AND e.event = 'withdrawn') "
+            "FROM guardian_authorisations a WHERE a.authorisation_id = %s AND a.org_id = %s",
+            (authorisation_id, org_id),
+        )
+        if row is None:
+            raise NotFoundError("Guardian authorisation not found")
+        return row
+
+    @auditable(
+        action="guardian_authorisation_judged",
+        resource_type="guardian_authorisation",
+        resource_id_param="authorisation_id",
+        requires_session=True,
+        auditable=True,
+        details_builder=lambda params, result: {"outcome": params.get("outcome")},
+    )
+    @transactional
+    def verify_guardian_authorisation(
+        self, session: Session, authorisation_id: uuid.UUID, outcome: str, verification_ref: Optional[str], note: str
+    ) -> dict[str, Any]:
+        """Administrator or Legal and Privacy. Record that the authorisation was `verified` (with a reference to the evidence the organisation
+        holds) or `rejected`, once. Under a policy that requires a separate verifier the recorder cannot verify their own authorisation. This
+        method does not say how verification is done; it records that a named person says it was done, and when."""
+        self._require_any_role(session, self.GUARDIAN_VERIFIER_ROLES)
+        if outcome not in ("verified", "rejected"):
+            raise GuardianConsentError("outcome must be verified or rejected")
+        _bound_text(note, "note", 2000)
+        if not isinstance(note, str) or not note.strip():
+            raise GuardianConsentError("a note is required")
+        if outcome == "verified":
+            _bound_text(verification_ref, "verification_ref", 200)
+            if not isinstance(verification_ref, str) or not verification_ref.strip():
+                raise GuardianConsentError("verification_ref (a reference to the evidence held) is required to verify")
+        elif verification_ref is not None:
+            raise GuardianConsentError("verification_ref applies to a verification only")
+        row = self._authorisation_for_update(session.org_id, authorisation_id)
+        policy = self._guardian_policy(session.org_id)
+        now = self._clock.now()
+        if row[5] is not None or row[6]:
+            raise GuardianConsentError("This authorisation has already been judged or withdrawn.")
+        if policy["require_separate_verifier"] and row[4] == session.user_id:
+            raise GuardianConsentError("An authorisation must be verified by a different person than the one who recorded it.")
+        if outcome == "verified" and policy["verification_required"] and row[2] not in policy["accepted_methods"]:
+            raise GuardianConsentError("The method this authorisation was put forward under is not accepted by the organisation's policy.")
+        try:
+            self._execute(
+                "INSERT INTO guardian_authorisation_events (org_id, authorisation_id, event, actor_id, recorded_at, verification_ref, note) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                (session.org_id, authorisation_id, outcome, session.user_id, now, verification_ref, note),
+            )
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) != "23505":
+                raise
+            # lost a race with another request that judged it first (the partial UNIQUE index let exactly one through)
+            raise GuardianConsentError("This authorisation has already been judged or withdrawn.") from exc
+        return {"authorisation_id": authorisation_id, "status": self._guardian_status(outcome, False, row[3], now)}
+
+    @auditable(
+        action="guardian_authorisation_withdrawn",
+        resource_type="guardian_authorisation",
+        resource_id_param="authorisation_id",
+        requires_session=True,
+        auditable=True,
+        details_builder=lambda params, result: {
+            "consents_withdrawn": result.get("consents_withdrawn") if isinstance(result, dict) else None
+        },
+    )
+    @transactional
+    def withdraw_guardian_authorisation(self, session: Session, authorisation_id: uuid.UUID, reason: str) -> dict[str, Any]:
+        """Orderer, Administrator or Legal and Privacy. The guardian withdraws, or the organisation ends, an authorisation. Every ACTIVE
+        consent that rests on it is withdrawn in the same transaction (the consents stay as history); work already done is not undone (what
+        withdrawal means for orders in flight is the open product ruling `withdraw_consent` documents)."""
+        self._require_any_role(session, ("Orderer", "Administrator", "Legal and Privacy"))
+        _bound_text(reason, "reason", 2000)
+        if not isinstance(reason, str) or not reason.strip():
+            raise GuardianConsentError("a reason is required")
+        row = self._authorisation_for_update(session.org_id, authorisation_id)
+        if row[6]:
+            raise GuardianConsentError("This authorisation has already been withdrawn.")
+        now = self._clock.now()
+        try:
+            self._execute(
+                "INSERT INTO guardian_authorisation_events (org_id, authorisation_id, event, actor_id, recorded_at, verification_ref, note) "
+                "VALUES (%s,%s,'withdrawn',%s,%s,NULL,%s)",
+                (session.org_id, authorisation_id, session.user_id, now, reason),
+            )
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) != "23505":
+                raise
+            raise GuardianConsentError("This authorisation has already been withdrawn.") from exc
+        withdrawn = self._query(
+            "UPDATE consents SET withdrawn_at = %s, withdrawn_by = %s WHERE org_id = %s AND authorised_by = %s AND withdrawn_at IS NULL "
+            "RETURNING consent_id",
+            (now, session.user_id, session.org_id, authorisation_id),
+        )
+        return {"authorisation_id": authorisation_id, "status": "withdrawn", "consents_withdrawn": len(withdrawn)}
+
+    @auditable(
+        action="guardian_authorisations_read",
+        resource_type="patient",
+        resource_id_param="patient_id",
+        requires_session=True,
+        auditable=True,
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def list_guardian_authorisations(self, session: Session, patient_id: uuid.UUID) -> dict[str, Any]:
+        """The patient's guardians, authorisations (with derived status), their full event history and the consents each backs: the consent
+        history for a child."""
+        self._require_any_role(session, self.GUARDIAN_READ_ROLES)
+        policy = self._guardian_policy(session.org_id)
+        now = self._clock.now()
+        minor = self._patient_is_minor(session.org_id, patient_id, now, policy["age_of_majority"])
+        guardians = [
+            {"guardian_id": r[0], "full_name": r[1], "relationship": r[2], "contact": r[3], "identity_evidence_ref": r[4], "recorded_at": r[5]}
+            for r in self._query(
+                "SELECT guardian_id, full_name, relationship, contact, identity_evidence_ref, recorded_at FROM guardians "
+                "WHERE org_id = %s AND patient_id = %s ORDER BY recorded_at, guardian_id",
+                (session.org_id, patient_id),
+            )
+        ]
+        authorisations = []
+        for r in self._authorisation_rows(session.org_id, patient_id, None):
+            events = [
+                {"event": e[0], "actor_id": e[1], "recorded_at": e[2], "verification_ref": e[3], "note": e[4]}
+                for e in self._query(
+                    "SELECT event, actor_id, recorded_at, verification_ref, note FROM guardian_authorisation_events "
+                    "WHERE org_id = %s AND authorisation_id = %s ORDER BY recorded_at, event_id",
+                    (session.org_id, r[0]),
+                )
+            ]
+            consents = [
+                {"consent_id": c[0], "scope": c[1], "recorded_at": c[2], "withdrawn_at": c[3]}
+                for c in self._query(
+                    "SELECT consent_id, scope, recorded_at, withdrawn_at FROM consents WHERE org_id = %s AND authorised_by = %s "
+                    "ORDER BY recorded_at, consent_id",
+                    (session.org_id, r[0]),
+                )
+            ]
+            authorisations.append(
+                {
+                    "authorisation_id": r[0],
+                    "guardian_id": r[1],
+                    "scope": r[2],
+                    "method": r[3],
+                    "valid_until": r[4],
+                    "recorded_by": r[5],
+                    "recorded_at": r[6],
+                    "status": self._guardian_status(r[7], bool(r[8]), r[4], now),
+                    "events": events,
+                    "consents": consents,
+                }
+            )
+        return {
+            "patient_is_minor": minor,
+            "policy_mode": policy["mode"],
+            "age_of_majority": policy["age_of_majority"],
+            "guardians": guardians,
+            "authorisations": authorisations,
+        }
+
+    @auditable(
+        action="guardian_reconsent_due_read",
+        resource_type="consent",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: None,
+    )
+    def list_consents_needing_reconsent(self, session: Session) -> list[dict[str, Any]]:
+        """Active consents given by a guardian for a patient who has since reached the age of majority: the patient's own consent is due."""
+        self._require_any_role(session, self.GUARDIAN_READ_ROLES)
+        policy = self._guardian_policy(session.org_id)
+        today = self._clock.now().date()
+        rows = self._query(
+            "SELECT c.consent_id, c.patient_id, c.scope, c.authorised_by FROM consents c JOIN patients p ON p.org_id = c.org_id AND "
+            "p.patient_id = c.patient_id WHERE c.org_id = %s AND c.authorised_by IS NOT NULL AND c.withdrawn_at IS NULL AND c.superseded_by IS NULL "
+            "AND p.dob + make_interval(years => %s) <= %s ORDER BY c.recorded_at, c.consent_id",
+            (session.org_id, policy["age_of_majority"], today),
+        )
+        return [{"consent_id": r[0], "patient_id": r[1], "scope": r[2], "authorised_by": r[3]} for r in rows]
+
+    @auditable(
+        action="data_principal_request_recorded",
+        resource_type="data_principal_request",
+        requires_session=True,
+        auditable=True,
+        reason="DPDP: a request a Data Principal made through staff (phone, desk, letter) is recorded with who recorded it",
+        resource_id_from_result=lambda result: str(result["request_id"]) if isinstance(result, dict) else None,
+        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "kind": params.get("kind")},
+    )
+    @transactional
+    def record_data_principal_request(
+        self, session: Session, patient_id: uuid.UUID, kind: str, details: str
+    ) -> dict[str, Any]:
+        """Record a request a patient made OFF the portal. Legal and Privacy or Administrator. The due date runs from the time it is
+        recorded here, so record it the day it is received."""
+        self._require_any_role(session, (self.DPR_HANDLER_ROLE, "Administrator"))
+        kind, details = _validate_dpr(kind, details)
+        return self._insert_dpr(session.org_id, patient_id, kind, details, "staff", session.user_id)
+
+    @auditable(
+        action="data_principal_requests_read",
+        resource_type="data_principal_request",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
+    )
+    def list_data_principal_requests(
+        self, session: Session, open_only: bool = False, overdue_only: bool = False, patient_id: Optional[uuid.UUID] = None
+    ) -> list[dict[str, Any]]:
+        """Every request in the organisation (optionally one patient's), with its derived status, overdue flag and history."""
+        self._require_any_role(session, (self.DPR_HANDLER_ROLE, "Administrator", "Auditor"))
+        out = self._dpr_rows(session.org_id, patient_id, None)
+        if open_only or overdue_only:
+            out = [r for r in out if r["status"] in ("submitted", "acknowledged")]
+        if overdue_only:
+            out = [r for r in out if r["overdue"]]
+        return out
+
+    #: A request due within this many days is flagged `due_soon` in the staff inbox. An engineering default for a display flag only; it
+    #: changes nothing about the published response period and is not a statutory figure.
+    DPR_INBOX_DUE_SOON_DAYS = 3
+
+    @auditable(
+        action="data_principal_request_inbox_read",
+        resource_type="data_principal_request",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,  # a list: no single resource
+    )
+    def get_data_principal_request_inbox(self, session: Session, kind: str = DATA_PRINCIPAL_ORDER_KIND) -> dict[str, Any]:
+        """The staff worklist that tells the people who handle requests that something is waiting: the open requests of one `kind`
+        (default: patient cancel requests), oldest-due first, each with the reasons it needs attention (`unacknowledged`, `overdue`,
+        `due_soon`, `order_already_cancelled`) and the counts. PULL-based: it sends nothing to anyone, and acts on nothing (the order is
+        cancelled and the request resolved through their own routes). Free-text details are NOT returned; open the request for those."""
+        self._require_any_role(session, (self.DPR_HANDLER_ROLE, "Administrator", "Auditor"))
+        if kind not in DATA_PRINCIPAL_REQUEST_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(DATA_PRINCIPAL_REQUEST_KINDS)}")
+        now = self._clock.now()
+        open_rows = [r for r in self._dpr_rows(session.org_id, None, None) if r["kind"] == kind and r["status"] in ("submitted", "acknowledged")]
+        order_ids = [r["order_id"] for r in open_rows if r["order_id"] is not None]
+        order_cancelled: dict[Any, bool] = {}
+        if order_ids:
+            for oid, state, cancelled_at in self._query(
+                "SELECT order_id, state, cancelled_at FROM orders WHERE org_id = %s AND order_id = ANY(%s)", (session.org_id, order_ids)
+            ):
+                order_cancelled[oid] = state == "cancelled" or cancelled_at is not None
+        soon = _datetime.timedelta(days=self.DPR_INBOX_DUE_SOON_DAYS)
+        items = []
+        for r in sorted(open_rows, key=lambda x: (x["due_by"], str(x["request_id"]))):
+            needs = []
+            if r["status"] == "submitted":
+                needs.append("unacknowledged")
+            if r["overdue"]:
+                needs.append("overdue")
+            elif r["due_by"] - now <= soon:
+                needs.append("due_soon")
+            already = bool(r["order_id"] is not None and order_cancelled.get(r["order_id"]))
+            if already:
+                needs.append("order_already_cancelled")
+            items.append(
+                {
+                    "request_id": r["request_id"],
+                    "patient_id": r["patient_id"],
+                    "kind": r["kind"],
+                    "order_id": r["order_id"],
+                    "status": r["status"],
+                    "submitted_at": r["submitted_at"],
+                    "due_by": r["due_by"],
+                    "overdue": r["overdue"],
+                    "order_already_cancelled": already,
+                    "needs": needs,
+                }
+            )
+        return {
+            "kind": kind,
+            "counts": {
+                "open": len(items),
+                "awaiting_acknowledgement": sum(1 for i in items if "unacknowledged" in i["needs"]),
+                "overdue": sum(1 for i in items if "overdue" in i["needs"]),
+                "due_soon": sum(1 for i in items if "due_soon" in i["needs"]),
+            },
+            "due_soon_days": self.DPR_INBOX_DUE_SOON_DAYS,
+            "items": items,
+        }
+
+    @auditable(
+        action="data_principal_request_event_recorded",
+        resource_type="data_principal_request",
+        resource_id_param="request_id",
+        requires_session=True,
+        auditable=True,
+        reason="DPDP: who acknowledged, resolved or rejected a Data Principal's request, when and why is the record",
+        details_builder=lambda params, result: {"request_id": str(params.get("request_id")), "event": params.get("event")},
+    )
+    @transactional
+    def record_data_principal_request_event(self, session: Session, request_id: uuid.UUID, event: str, note: str) -> dict[str, Any]:
+        """Acknowledge, resolve or reject a request. Legal and Privacy only. A request is acknowledged at most once and closed (resolved
+        or rejected) exactly once; the note is shown to the patient, so write it for them. Resolving a request does NOT perform the
+        act asked for (erasure, correction, withdrawal): do that through its own path first, then record the outcome here."""
+        self._require_role(session, self.DPR_HANDLER_ROLE)
+        if event not in DATA_PRINCIPAL_REQUEST_EVENTS:
+            raise ValueError(f"event must be one of {', '.join(DATA_PRINCIPAL_REQUEST_EVENTS)}")
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("A note is required: it is the reply the patient sees.")
+        if len(note.strip()) > DATA_PRINCIPAL_REQUEST_TEXT_MAX:
+            raise ValueError(f"The note is longer than {DATA_PRINCIPAL_REQUEST_TEXT_MAX} characters.")
+        # serialise acts on one request without UPDATE privilege on the immutable row
+        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"dpr:{session.org_id}:{request_id}",))
+        current = self._dpr_rows(session.org_id, None, request_id)
+        if not current:
+            raise NotFoundError(f"Data principal request {request_id} not found")
+        status = current[0]["status"]
+        if status in ("resolved", "rejected"):
+            raise DataPrincipalRequestError(f"The request is already closed ({status}).")
+        if event == "acknowledged" and status == "acknowledged":
+            raise DataPrincipalRequestError("The request has already been acknowledged.")
+        if event == "resolved" and current[0]["kind"] == DATA_PRINCIPAL_ORDER_KIND:
+            # Resolving says the patient's ask was carried out. For an order cancellation that is true only once the order IS cancelled
+            # (through the staff route); otherwise the patient would be told it was done while the order was still going ahead.
+            cancelled = self._query_one(
+                "SELECT cancelled_at FROM orders WHERE org_id = %s AND order_id = %s", (session.org_id, current[0]["order_id"])
+            )
+            if cancelled is None or cancelled[0] is None:
+                raise DataPrincipalRequestError(
+                    "The order has not been cancelled. Cancel the order first, or reject the request with a note giving the reason."
+                )
+        self._execute(
+            "INSERT INTO data_principal_request_events (org_id, event_id, request_id, event, actor_id, recorded_at, note) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (session.org_id, uuid.uuid4(), request_id, event, session.user_id, self._clock.now(), note.strip()),
+        )
+        return self._dpr_rows(session.org_id, None, request_id)[0]
 
     # ── D-07: reconciliation: detect missing or corrupted objects, orphans, and a store that disagrees with the record ──
 
@@ -17997,6 +22113,94 @@ class DataAccess:
         """RPT-01: the canonical hash of the document the server stores for this report (what a sign-off must present)."""
         self._require_any_role(session, ("Interpreter", "Approver", "Auditor", "Administrator"))
         return self._stored_document_sha256(session, report_id)
+
+    def _report_claims_for_review(self, session: Session, report_id: uuid.UUID) -> list[dict[str, Any]]:
+        """Every reviewer claim recorded on THIS report, oldest first (the same rows, in the same order, as the approval content
+        hash covers), as plain JSON values, each with its id and whether it has been tombstoned. Timestamps in UTC
+        (`_claim_timestamp_utc`), so the digest does not depend on the connection's zone."""
+        rows = self._query(
+            'SELECT id, claim_type, variant_key, classification, reason, actor_id, "timestamp", evidence_json, supersedes, '
+            "tombstoned_at IS NOT NULL FROM reviewer_claims WHERE org_id = %s AND report_id = %s "
+            'ORDER BY "timestamp", id',
+            (session.org_id, report_id),
+        )
+        claims = []
+        for r in rows:
+            evidence = json.loads(r[7]) if isinstance(r[7], str) else r[7]
+            claims.append(
+                {
+                    "claim_id": str(r[0]),
+                    "claim_type": r[1],
+                    "variant_key": r[2],
+                    "classification": r[3],
+                    "reason": r[4],
+                    "actor_id": str(r[5]),
+                    "timestamp": _claim_timestamp_utc(r[6]),
+                    "evidence_json": evidence,
+                    "supersedes": None if r[8] is None else str(r[8]),
+                    "tombstoned": bool(r[9]),
+                }
+            )
+        return claims
+
+    @auditable(
+        action="report_document_read",
+        resource_type="report",
+        requires_session=True,
+        resource_id_param="report_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def read_report_document(self, session: Session, report_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """
+        Staff UI route 3: what a reviewer reads before signing, and the two values that bind a sign-off to it.
+
+        PENDING SIGN-OFF REVIEW BEFORE REAL USE. This changes how a sign-off is evidenced (a browser can now hold the document
+        and return its hashes), so it is a prototype surface until the people who own sign-off have reviewed it.
+
+        Returns the report's state, the stored document in its canonical text (`document_canonical`, exactly the bytes
+        `document_sha256` hashes, the hash `approve_report` verifies), every claim on THE REPORT with `claims_canonical` and
+        `claims_digest` (what `approve_report(claims_digest=...)` checks), and `prepared_by_me` (the caller created the report
+        or recorded a claim on it, so the two-person rule will refuse their approval). None for an unknown or another
+        organisation's report.
+
+        Interpreter and Approver only (REPORT_DOCUMENT_READ_ROLES). POLICY C: the order's own consent and the patient's latest
+        consent for its scope must both stand, or the read is refused with GenomeConsentWithheldError (never an empty document).
+        """
+        from clinical.report_binding import binding_canonical, claims_canonical, claims_digest
+
+        self._require_any_role(session, REPORT_DOCUMENT_READ_ROLES)
+        row = self._query_one(
+            "SELECT r.id, r.state, r.interpretation_id, r.created_by, i.run_document, "
+            + self._CALLSET_CONSENT_OK_SQL
+            + " FROM reports r "
+            "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id "
+            "JOIN vcfs v ON v.org_id = r.org_id AND v.id = i.vcf_id "
+            "JOIN sequencing_runs q ON q.org_id = r.org_id AND q.id = v.sequencing_run_id "
+            "JOIN samples s ON s.org_id = r.org_id AND s.sample_id = q.sample_id "
+            "JOIN orders o ON o.org_id = r.org_id AND o.order_id = s.order_id "
+            "WHERE r.org_id = %s AND r.id = %s",
+            (session.org_id, report_id),
+        )
+        if row is None:
+            return None
+        if not row[5]:
+            raise GenomeConsentWithheldError(self.GENOME_CONSENT_WITHHELD)
+        document = json.loads(row[4]) if isinstance(row[4], (str, bytes)) else row[4]
+        canonical = binding_canonical(document)
+        claims = self._report_claims_for_review(session, report_id)
+        me = str(session.user_id)
+        return {
+            "report_id": row[0],
+            "state": row[1],
+            "interpretation_id": row[2],
+            "document_canonical": canonical,
+            "document_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "claims": claims,
+            "claims_canonical": claims_canonical(claims),
+            "claims_digest": claims_digest(claims),
+            "prepared_by_me": row[3] == session.user_id or any(c["actor_id"] == me for c in claims),
+        }
 
     def _require_document_binding(self, session: Session, report_id: uuid.UUID, presented: str) -> None:
         import hmac

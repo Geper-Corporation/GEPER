@@ -1,0 +1,7 @@
+{
+  "label": "SYNTHETIC positive case: m.3243A>G at 30% heteroplasmy, 1000x, no population snapshot; no patient data",
+  "depth": 1000,
+  "sites": [{"pos": 3243, "ref": "A", "alt": "G", "alt_reads": 300}],
+  "qc": true,
+  "population": false
+}

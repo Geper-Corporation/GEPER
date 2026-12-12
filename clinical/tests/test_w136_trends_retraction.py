@@ -593,6 +593,11 @@ class TestTheHeldTrendsWorkIsNotServedHere:
             # behavioural halves in `test_genome_map_endpoints.py`.
             "/clinic/patients/{patient_id}/genome/map",
             "/clinic/patients/{patient_id}/genome/map/{name}",
+            # Migration 0026: the two read-only analysis-layer result routes, on the same property (staff session, role gate
+            # first, organisation from Session.org_id, audited as genome_read); behavioural halves in
+            # `test_genomic_result_storage.py::TestClinicianRoutes`.
+            "/clinic/patients/{patient_id}/genome/results",
+            "/clinic/patients/{patient_id}/genome/results/{analysis_type}",
             # Milestone 1. THE SIXTH, on the SAME property and nothing else: `GET /clinic/patients/{patient_id}` is a
             # READ-ONLY STAFF route behind `clinical.endpoints._get_session` (the loop below PROVES it). `read_patient`
             # gates on role first (Orderer, Interpreter, Approver), binds `org_id` from `Session.org_id` and never from
@@ -607,6 +612,12 @@ class TestTheHeldTrendsWorkIsNotServedHere:
             # `test_stab_auth14_credential_lifecycle.py` (cross-tenant 404 on both).
             "/admin/patient-logins/{patient_login_id}/password",
             "/admin/patient-logins/{patient_login_id}/unlock",
+            # India readiness (migration 0029). Staff routes behind `_get_session` that record and read a patient's GUARDIAN and the
+            # guardian's authorisation for consent. They serve no report, trend or retraction; every DAO method gates on a role first,
+            # binds `org_id` from the session, is audited, and answers another organisation's patient as not found.
+            # Tests: `test_india_guardian_consent.py`, `test_india_audit_coverage.py`, `test_india_api_security.py`.
+            "/clinic/patients/{patient_id}/guardians",
+            "/clinic/patients/{patient_id}/guardian-authorisations",
         }
         served = {path for path, _ in leaves}
         assert exempt <= served, (

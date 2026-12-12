@@ -54,7 +54,7 @@ Three defects are pinned as `xfail(strict=True)` tests: green while the defect e
 ```bash
 # private disposable PostgreSQL — never point at a database that holds data
 eval "$(scripts/private_test_pg.sh start qa)"     # exports CLINICAL_TEST_DSN + DISPOSABLE/REQUIRE flags
-pip install -e .                                  # makes `shared` importable in subprocesses
+pip install -e .                                  # REQUIRED first: makes `shared` importable in subprocesses (QA-ENV-008)
 
 # new QA tests
 python -m pytest qa/clinical_api -rA
@@ -76,3 +76,16 @@ python -m pytest clinical/tests -rs               # ~35–60 min; shard across c
 1. Fix QA-BUG-001, QA-BUG-002, QA-FINDING-003; decide QA-BUG-005 and the QC thresholds (30× / 90 % at 20× / Q30 85 % are unapproved placeholders).
 2. Run a **real end-to-end drill on staging** (freebayes + weights + network + GPU), including kill/resume chaos and load.
 3. Hand results to qualified clinical reviewers for concordance and workflow approval.
+
+
+## QA suites in CI (added with the post-merge stabilisation)
+
+The QA pack used to run only by hand (the commands above). `.github/workflows/pytest.yml` now runs it:
+
+| QA suite | CI job |
+|---|---|
+| `qa/clinical_api` (143 probes, real PostgreSQL) | `qa/ pytest (clinical API, PostgreSQL)` |
+| `qa/pipeline/test_qa_fastq.py` (19) | an extra step of `kim_pipeline/ pytest` |
+| `qa/pipeline/test_qa_{interpretation,report,recovery}.py` (93) | its own job, `qa/ pytest (GEPER interpretation, report, recovery)` (not a step of `geper/ pytest`, whose single pytest command is pinned by `test_c3_ci_exclusion_guard.py`) |
+
+Open findings stay pinned `xfail(strict=True)` (QA-BUG-002 today), so fixing one turns the build red until the marker is removed. The `clinical/` suite is sharded over four parallel jobs (`scripts/ci_shard.py`; the `clinical/ shard plan is a complete partition` job fails unless the shards partition the full collection); the check name `clinical/ pytest (PostgreSQL)` is kept by an aggregate job that needs every shard. Run one database per test run: `clinical/tests/db_guard.py::claim_database` stops a second run on the same database with exit code 4.

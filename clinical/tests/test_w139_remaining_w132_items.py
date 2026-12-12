@@ -167,6 +167,13 @@ AUTHENTICATED_STAFF_ROUTES = (
     # coverage hole this class exists to make impossible to keep.
     ("POST", f"/lab/orders/{_UNKNOWN_UUID}/samples", {"sample_type": "blood"}),
     ("POST", f"/lab/samples/{_UNKNOWN_UUID}/qc", {"qc_status": "pass"}),
+    # QA-BUG-010. The QC-correction routes (request, decision, history) name a sample or a request.
+    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/qc-corrections", {"reason": "x"}),
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/qc-corrections", None),
+    ("POST", f"/lab/qc-corrections/{_UNKNOWN_UUID}/decision", {"decision": "approved", "reason": "x"}),
+    # QA-BUG-002. The clinician's two decisions after a possible-duplicate 409.
+    ("POST", "/clinic/patients/duplicate-registration", {"name": "x", "dob": "1990-01-01", "sex": "F", "reason": "x"}),
+    ("POST", "/clinic/patients/duplicate-resolution", {"name": "x", "dob": "1990-01-01", "sex": "F", "patient_id": _UNKNOWN_UUID, "reason": "x"}),
     # w162. The three clinic routes -- the ordering clinician's surface,
     # `Orderer`-gated inside the domain method. They are here for the reason
     # every row above is, and the derived comparison below is once again what
@@ -218,14 +225,21 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", f"/clinic/consents/{_UNKNOWN_UUID}", None),
     ("GET", "/clinic/orders", None),
     ("GET", f"/clinic/orders/{_UNKNOWN_UUID}", None),
+    ("GET", f"/clinic/orders/{_UNKNOWN_UUID}/reports", None),  # the reports reached from one order (read-only)
     ("GET", "/lab/samples", None),
     ("GET", f"/lab/samples/{_UNKNOWN_UUID}", None),
+    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", {"vcf_path": "/x.vcf", "assembly": "GRCh38", "sample_ref": "S"}),  # staff UI route 4
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", None),  # staff UI route 4 (read-only)
+    ("GET", f"/lab/analysis-requests/{_UNKNOWN_UUID}", None),  # staff UI route 4 (read-only)
     # Genome Analysis, Phase 1: the two read-only staff genome routes.
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes", None),
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes/{_UNKNOWN_UUID}", None),
     # Genome Analysis, Phase 2: the two read-only Explorer map routes.
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/map", None),
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/map/{_UNKNOWN_UUID}", None),
+    # Migration 0026: the two read-only analysis-layer result routes.
+    ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/results", None),
+    ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/results/{_UNKNOWN_UUID}", None),
     (
         "POST",
         "/clinic/orders",
@@ -254,6 +268,7 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/revision", None),
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/signoff-state", None),
     ("GET", "/auth/me", None),
+    ("GET", "/auth/me/roles", None),  # the caller's own roles and capabilities (read-only)
     ("GET", "/auth/me/signing-identity", None),
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/approval", None),
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/release", None),
@@ -277,6 +292,39 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/review/retraction-notifications", None),
     ("POST", f"/review/retraction-notifications/{_UNKNOWN_UUID}/events", {"event": "delivered"}),
     # RPT-04 / RPT-01 follow-up: eight more staff routes on the review surface.
+    # INDIA-READINESS (report-render gate): the single database-backed answer for what a report may render.
+    ("GET", f"/review/reports/{_UNKNOWN_UUID}/render-gate", None),
+    ("GET", f"/review/reports/{_UNKNOWN_UUID}/document", None),  # staff UI route 3: the document a sign-off reads
+    # INDIA-READINESS / DPDP (migration 0027): staff record, list and close Data Principal requests.
+    ("GET", "/review/data-principal-requests", None),
+    ("GET", "/review/data-principal-requests/inbox", None),
+    ("GET", "/review/reports", None),  # the staff report list (read-only)
+    ("POST", "/review/data-principal-requests", {"patient_id": _UNKNOWN_UUID, "kind": "grievance", "details": "w139"}),
+    ("POST", f"/review/data-principal-requests/{_UNKNOWN_UUID}/events", {"event": "acknowledged", "note": "w139"}),
+    # INDIA COMPLIANCE ENGINEERING (migrations 0029-0031): guardian consent, request periods and the breach ledger. Each is behind `_get_session`.
+    ("GET", "/clinic/guardian-consent-policy", None),
+    ("PUT", "/clinic/guardian-consent-policy", {"mode": "record_only", "age_of_majority": 18, "verification_required": False, "accepted_methods": [], "require_separate_verifier": False, "authorisation_valid_days": None, "legal_basis_note": "w139"}),
+    ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/guardians", {"full_name": "w139", "relationship": "mother"}),
+    ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/guardian-authorisations", {"guardian_id": _UNKNOWN_UUID, "scope": "w139", "method": "w139"}),
+    ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/guardian-authorisations", None),
+    ("POST", f"/clinic/guardian-authorisations/{_UNKNOWN_UUID}/verification", {"outcome": "verified", "verification_ref": "w139", "note": "w139"}),
+    ("POST", f"/clinic/guardian-authorisations/{_UNKNOWN_UUID}/withdrawal", {"reason": "w139"}),
+    ("GET", "/clinic/guardian-reconsent-due", None),
+    ("GET", "/review/data-principal-request-periods", None),
+    ("PUT", "/review/data-principal-request-periods", {"kind": "access", "due_days": 30, "basis_note": "w139"}),
+    ("GET", "/review/breach-incidents", None),
+    ("POST", "/review/breach-incidents", {"title": "w139", "summary": "w139", "incident_type": "w139", "aware_at": "2020-01-01T00:00:00+00:00"}),
+    ("GET", "/review/breach-incidents/due-soon", None),
+    ("GET", f"/review/breach-incidents/{_UNKNOWN_UUID}", None),
+    ("GET", f"/review/breach-incidents/{_UNKNOWN_UUID}/evidence-bundle", None),
+    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/evidence", {"description": "w139", "sha256": "0" * 64, "location_ref": "w139"}),
+    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/affected", {"patients": [{"patient_id": _UNKNOWN_UUID, "basis": "confirmed"}]}),
+    ("GET", f"/review/breach-incidents/{_UNKNOWN_UUID}/notice-worklist", None),
+    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/notice-deliveries", {"patient_id": _UNKNOWN_UUID, "outcome": "delivered", "channel": "w139"}),
+    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/reports", {"regime": "cert_in", "content": {"incident_type": "w139", "description": "w139", "contact": "w139"}}),
+    ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/decision", {"decision": "approved", "note": "w139"}),
+    ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/submission", {"happened_at": "2020-01-01T00:00:00+00:00", "note": "w139"}),
+    ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/acknowledgement", {"happened_at": "2020-01-01T00:00:00+00:00", "reference": "w139", "note": "w139"}),
     ("GET", "/review/retraction-reviews", None),
     ("GET", f"/review/retractions/{_UNKNOWN_UUID}/review-history", None),
     ("POST", f"/review/retractions/{_UNKNOWN_UUID}/review-assignment", {"assignee_id": _UNKNOWN_UUID}),
@@ -284,6 +332,9 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/review/final-report/renderer-status", None),
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/final-report", None),
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/final-report-record", None),
+    # Migration 0040 (option B1): preview/read and seal of a report's plain-language patient summary.
+    ("GET", f"/review/reports/{_UNKNOWN_UUID}/patient-summary", None),
+    ("POST", f"/review/reports/{_UNKNOWN_UUID}/patient-summary", None),
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/final-report/{_UNKNOWN_UUID}", None),
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/retracted-final-report/{_UNKNOWN_UUID}", None),  # RPT-13: audit-only read of a retracted report
     # D-07: five more staff routes (legal holds and the final-artefact reconciliation).
@@ -1785,7 +1836,12 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 80 (RPT-13): the audit-only read of a retracted report's original artefact.
         # 89 (HOSPITAL ONBOARDING, migration 0024, WP4): the nine invitation / directory / activity / profile / identity probes above.
         # 91 (ONB-53, option C): `GET` and `PUT /admin/organisation/retention-policy`.
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 91, "a staff route left the list without being probed"
+        # 97: 93 with MIGRATION 0026 (the two analysis-layer result routes) plus the report render gate and the three DPDP list, record and event routes (MIGRATION 0027).
+        # 118: 97 + 21 STAFF routes of INDIA COMPLIANCE ENGINEERING (the 22nd, GET /portal/me/request-timelines, is a patient route).
+        # 125: 120 (118 + the two BE-011 read routes) + 5 for QA-BUG-010 (3 QC-correction routes) and QA-BUG-002 (2 duplicate-decision routes).
+        # 132: 128 + the three read-only staff-screen routes (`/auth/me/roles`, `/review/reports`, `/clinic/orders/{id}/reports`) + the report document a sign-off reads (staff UI route 3).
+        # 135: 132 + the three analysis-request routes (staff UI route 4, migration 0046).
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 135, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1818,7 +1874,9 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 608 from AUTH-14's six credential-lifecycle staff routes (76 x 8); 632 with AUTH-15's three Administrator routes (79 x 8); 640 with RPT-13's audit-only read route (80 x 8).
         # 712 with HOSPITAL ONBOARDING's nine staff probes (89 x 8; extended, never loosened).
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 728, observed
+        # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
+        # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1080, observed  # 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2025,6 +2083,16 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
             if path in ("/clinic/patients", "/clinic/orders", "/lab/samples"):
                 assert response.status_code == 200, (path, response.text)
                 assert set(response.json()) == {"items", "total", "limit", "offset"}, (path, response.text)
+            elif path.endswith("/qc-corrections"):
+                # QA-BUG-010: the correction HISTORY of a sample is a list read, not a target lookup -- a sample that
+                # is not in the caller's organisation has no history here, so it answers 200 with an empty list and
+                # (like every cross-tenant read) never distinguishes "absent" from "someone else's".
+                assert response.status_code == 200, (path, response.text)
+                assert response.json() == [], (path, response.text)
+            elif path.endswith("/analysis-requests"):
+                # Staff UI route 4: analysis requests are read by Lab technician, Interpreter, Approver and Auditor; this caller
+                # (Administrator, Orderer) is authenticated with the wrong role -- the role 403, not the anonymous refusal.
+                assert response.status_code == 403, (path, response.text)
             else:
                 assert response.status_code == 404, (path, response.text)
                 assert response.json() == {"detail": ADMIN_NOT_FOUND}, (path, response.text)

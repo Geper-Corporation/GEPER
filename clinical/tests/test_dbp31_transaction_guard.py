@@ -46,6 +46,7 @@ _WRITE = re.compile(r"\b(INSERT\s+INTO|UPDATE\s|DELETE\s+FROM)\b", re.I)
 ALLOWED_WRITE_THEN_REFUSE = {
     "login": "failed-attempt counter and login_failed row must persist across AuthenticationError; atomic=False",
     "patient_login": "same, for the patient credential; atomic=False",
+    "patient_login_resolving": "e-mail-only patient sign-in: the same deliberate commit as login_resolving, for the patient credential -- the failed-attempt counters of the candidates whose real hash was compared, and the denied audit row, must persist across the AuthenticationError or lockout never engages (proved in test_portal_email_login.py)",
     "record_pipeline_result": "helper NotFoundError after the first write is converted to RuntimeError (rollback)",
     "change_own_password": "AUTH-14: a wrong current password counts toward the lockout and its denied audit row must persist across the AuthenticationError, exactly as for login; nothing else is written before the refusal",
     "change_own_patient_password": "AUTH-14: same, for the patient credential",

@@ -1,0 +1,10 @@
+SYNTHETIC TEST DATA - layout modelled on a Bismark methylation extractor splitting report
+
+Final Cytosine Methylation Report
+=================================
+Total number of C's analysed:	1000000
+
+C methylated in CpG context:	75.1%
+C methylated in CHG context:	0.4%
+C methylated in CHH context:	0.4%
+

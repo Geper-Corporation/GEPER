@@ -9,6 +9,8 @@ here.
               GET /clinic/patients/{patient_id}/genome/chromosomes/{name}
               GET /clinic/patients/{patient_id}/genome/map                (Phase 2)
               GET /clinic/patients/{patient_id}/genome/map/{name}?start&end (Phase 2)
+              GET /clinic/patients/{patient_id}/genome/results                 (migration 0026)
+              GET /clinic/patients/{patient_id}/genome/results/{analysis_type} (migration 0026)
     PATIENT   GET /portal/me/genome/chromosomes            (OFF BY DEFAULT)
               GET /portal/me/genome/chromosomes/{name}     (OFF BY DEFAULT)
 
@@ -83,11 +85,12 @@ from clinical.genome_analysis import (
     summarise_run_document,
 )
 from clinical.portal_endpoints import _get_patient_session
+from clinical.route_classes import BoundedBodyRoute
 
 PATIENT_GENOME_ENV = "CLINICAL_ENABLE_PATIENT_GENOME"
 
-portal_genome_router = APIRouter(prefix="/portal/me/genome", tags=["portal"])
-clinic_genome_router = APIRouter(prefix="/clinic/patients", tags=["clinic"])
+portal_genome_router = APIRouter(prefix="/portal/me/genome", tags=["portal"], route_class=BoundedBodyRoute)
+clinic_genome_router = APIRouter(prefix="/clinic/patients", tags=["clinic"], route_class=BoundedBodyRoute)
 
 _GENOME_NOT_FOUND = "Not found."
 
@@ -444,4 +447,108 @@ def clinic_genome_map_chromosome(
         maps=_maps(items, call_sets, canonical, region),
         call_sets_note=_call_sets_note(call_sets, _excluded_of(source, session, target)),
         held_back_call_sets=_excluded_of(source, session, target),
+    )
+
+
+# ── Migration 0026: analysis-layer result documents (clinician only) ─────────────────────────────────────────────────────
+#
+# Two read-only staff routes over `genomic_result_documents`: the live layer list of every sequencing run of the patient, and
+# the documents of one layer. Same dependency, same data-layer gate (GENOME_READ_ROLES, role first, then the organisation,
+# then consent) and the same `genome_read` audit as the map routes above. NO PATIENT ROUTE: nothing under /portal reads
+# these documents. EVERY ENTRY carries its `validation_state` and `research_use_only`, which is true unless the layer is
+# clinically validated or is the small-variant layer (whose existing reporting basis is a draft for mandatory review).
+
+RESEARCH_USE_ONLY_NOTE = (
+    "Layers marked research_use_only are not validated for clinical use: they are shown to clinicians for research and review "
+    "only, must not be used for clinical decisions, and are never shown to patients."
+)
+
+
+class ClinicGenomicResultsResponse(BaseModel):
+    patient_id: str
+    results: List[Dict[str, Any]]
+    research_use_only_note: str
+
+
+class ClinicGenomicLayerResponse(BaseModel):
+    patient_id: str
+    analysis_type: str
+    results: List[Dict[str, Any]]
+    research_use_only_note: str
+
+
+def _genomic_result_entry(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Allow-list: ids as strings, times as ISO text; `research_use_only` and `validation_state` always present."""
+    out = {
+        "id": str(item["id"]),
+        "sequencing_run_id": str(item["sequencing_run_id"]),
+        "analysis_type": item["analysis_type"],
+        "schema_version": item["schema_version"],
+        "section_state": item["section_state"],
+        "validation_state": item["validation_state"],
+        "research_use_only": bool(item["research_use_only"]),
+        "digest_sha256": item["digest_sha256"],
+        "created_at": item["created_at"].isoformat(),
+        "supersedes_id": str(item["supersedes_id"]) if item["supersedes_id"] else None,
+    }
+    if "document" in item:
+        out["integrity_verified"] = bool(item["integrity_verified"])
+        out["integrity_problems"] = list(item["integrity_problems"])
+        out["document"] = item["document"]
+    return out
+
+
+@clinic_genome_router.get(
+    "/{patient_id}/genome/results",
+    response_model=ClinicGenomicResultsResponse,
+    summary="The live analysis-layer results (section and validation state, digest) of one patient in the CALLER'S OWN organisation",
+)
+def clinic_list_genomic_results(
+    patient_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> ClinicGenomicResultsResponse:
+    target = _target(patient_id)
+    try:
+        items = dao.list_patient_genomic_results(session, target)
+    except GenomeConsentWithheldError:
+        raise _consent_withheld()
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    return ClinicGenomicResultsResponse(
+        patient_id=str(target),
+        results=[_genomic_result_entry(i) for i in items],
+        research_use_only_note=RESEARCH_USE_ONLY_NOTE,
+    )
+
+
+@clinic_genome_router.get(
+    "/{patient_id}/genome/results/{analysis_type}",
+    response_model=ClinicGenomicLayerResponse,
+    summary="The live result document(s) of one analysis layer for one patient in the CALLER'S OWN organisation (read-only)",
+)
+def clinic_get_genomic_layer(
+    patient_id: str,
+    analysis_type: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> ClinicGenomicLayerResponse:
+    # The layer name is checked INSIDE the data layer, after its role gate: an unauthorised caller gets 403 whatever they typed,
+    # and an unknown layer is the same 404 as an unknown patient.
+    target = _target(patient_id)
+    try:
+        items = dao.get_patient_genomic_results(session, target, analysis_type)
+    except GenomeConsentWithheldError:
+        raise _consent_withheld()
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    return ClinicGenomicLayerResponse(
+        patient_id=str(target),
+        analysis_type=analysis_type,
+        results=[_genomic_result_entry(i) for i in items],
+        research_use_only_note=RESEARCH_USE_ONLY_NOTE,
     )

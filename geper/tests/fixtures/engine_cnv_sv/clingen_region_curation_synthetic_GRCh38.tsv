@@ -1,0 +1,6 @@
+#ClinGen Region Curation Results
+#08 Dec,2026
+#Genomic Locations are reported on GRCh38 (hg38): GCF_000001405.36
+# SYNTHETIC TEST DATA: invented genes, scores and regions for engine tests. Not real genomic data; no patient data.
+#ISCA ID	ISCA Region Name	cytoBand	Genomic Location	Haploinsufficiency Score	Haploinsufficiency Description	Triplosensitivity Score	Triplosensitivity Description	Date Last Evaluated
+ISCA-SYN-1	Synthetic recurrent region 1	1p35	chr1:4000000-4200000	3	desc	Not yet evaluated	desc	2026-01-01

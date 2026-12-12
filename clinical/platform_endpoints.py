@@ -27,19 +27,21 @@ route dependency, not middleware (the service adds none: AUTH-11).
 
 from __future__ import annotations
 
+import base64
 import datetime as _dt
 import logging
 import os
 import re
 import uuid
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
+from typing import Annotated, Any, Dict, Iterator, List, Literal, Optional, Tuple, Union
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from clinical import tenancy
+from clinical import shared_throttle as _shared_throttle
 from clinical.auth_endpoints import _client_ip, _InProcessLoginThrottle, _int_env, _set_session_cookie, _throttle_source
 from clinical.data_access import ConfigurationError
 from clinical.endpoints import (
@@ -411,10 +413,16 @@ def _no_store(response: Response) -> None:
 
 router.dependencies.append(Depends(_no_store))
 
-_LOGIN_THROTTLE = _InProcessLoginThrottle(
-    max_attempts=_int_env("CLINICAL_PLATFORM_LOGIN_MAX_ATTEMPTS_PER_WINDOW", 10),
-    window_seconds=_int_env("CLINICAL_PLATFORM_LOGIN_WINDOW_SECONDS", 60),
-    max_tracked_sources=_int_env("CLINICAL_PLATFORM_LOGIN_MAX_TRACKED_SOURCES", 4096),
+_PLATFORM_MAX_ATTEMPTS = _int_env("CLINICAL_PLATFORM_LOGIN_MAX_ATTEMPTS_PER_WINDOW", 10)
+_PLATFORM_WINDOW_SECONDS = _int_env("CLINICAL_PLATFORM_LOGIN_WINDOW_SECONDS", 60)
+# BE-008: in-process first, then the shared counter in the database (migration 0032), as the tenant login does. The platform service connects
+# as its own role.
+_LOGIN_THROTTLE = _shared_throttle.SharedThrottle(
+    "platform_login",
+    _InProcessLoginThrottle(_PLATFORM_MAX_ATTEMPTS, _PLATFORM_WINDOW_SECONDS, _int_env("CLINICAL_PLATFORM_LOGIN_MAX_TRACKED_SOURCES", 4096)),
+    max_attempts=_PLATFORM_MAX_ATTEMPTS,
+    window_seconds=_PLATFORM_WINDOW_SECONDS,
+    role="platform",
 )
 
 
@@ -1047,3 +1055,145 @@ def read_initial_admin_acceptances(
         rows = access.read_initial_admin_acceptances(op, org_id=org_id, before_log_id=before_log_id, limit=limit)
     items = [InitialAdminAcceptanceRow(**row) for row in rows]
     return InitialAdminAcceptancePage(items=items, next_before_log_id=items[-1].log_id if len(items) == limit else None)
+
+
+# ─── the hospital directory listing (migration 0044; docs: the public service is `clinical/directory_app.py`) ──────────────────────
+
+
+class ListingRequest(_Body):
+    """The WHOLE draft: a field left out is cleared. `expected_updated_at` is null only when there is no listing yet."""
+
+    display_name: str = Field(min_length=2, max_length=200)
+    address_line1: Optional[str] = Field(default=None, max_length=200)
+    address_line2: Optional[str] = Field(default=None, max_length=200)
+    city: Optional[str] = Field(default=None, max_length=100)
+    region: Optional[str] = Field(default=None, max_length=100)
+    postal_code: Optional[str] = Field(default=None, max_length=20)
+    country: Optional[str] = Field(default=None, max_length=2, pattern=r"^[A-Z]{2}$")
+    phone: Optional[str] = Field(default=None, max_length=40)
+    email: Optional[str] = Field(default=None, max_length=320, pattern=r"^[^@\s?&#]+@[^@\s?&#]+\.[^@\s?&#]+$")
+    website: Optional[str] = Field(default=None, max_length=300, pattern=r"^https://[^\s/?#@]+([/?#]\S*)?$")
+    services: List[Annotated[str, Field(min_length=1, max_length=80, pattern=r"^[^\x00]*$")]] = Field(
+        default_factory=list, max_length=12
+    )
+    expected_updated_at: Optional[_dt.datetime] = None
+
+
+class ListingLogoRequest(_Body):
+    #: a PNG of at most 256 KB in base64, or null to remove the logo
+    png_base64: Optional[str] = Field(max_length=349_528)
+    expected_updated_at: _dt.datetime
+
+
+class ListingPublicationRequest(_Body):
+    consent_reference: str = Field(min_length=1, max_length=200)
+    expected_updated_at: _dt.datetime
+
+
+class ListingWithdrawalRequest(_Body):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ListingOut(BaseModel):
+    org_id: uuid.UUID
+    listing_id: uuid.UUID
+    display_name: str
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    region: Optional[str] = None
+    postal_code: Optional[str] = None
+    country: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    website: Optional[str] = None
+    services: List[str]
+    has_logo: bool
+    synthetic: bool
+    consent_reference: Optional[str] = None
+    confirmed_at: Optional[_dt.datetime] = None
+    confirmed_by: Optional[uuid.UUID] = None
+    published_at: Optional[_dt.datetime] = None
+    withdrawn_at: Optional[_dt.datetime] = None
+    updated_at: _dt.datetime
+
+
+_LISTING_REFUSALS: Dict[Union[int, str], Dict[str, Any]] = {
+    401: {"description": "Authentication failed"},
+    404: {"description": "No such organisation or listing"},
+    409: {"description": "`stale_listing` / `organisation_not_active` / `synthetic_organisation`"},
+    422: {"description": "Invalid input"},
+}
+
+
+@router.get(
+    "/organisations/{org_id}/listing",
+    response_model=ListingOut,
+    summary="The hospital's directory listing, published or not",
+    responses=_LISTING_REFUSALS,
+)
+def get_listing(org_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> ListingOut:
+    with _operator(token) as (access, op):
+        row = access.get_listing(op, org_id)
+    return ListingOut(**row)
+
+
+@router.put(
+    "/organisations/{org_id}/listing",
+    response_model=ListingOut,
+    summary="Create or replace the draft listing (a published listing leaves the public until published again)",
+    responses=_LISTING_REFUSALS,
+)
+def save_listing(org_id: uuid.UUID, payload: ListingRequest, token: Optional[str] = Depends(_cookie)) -> ListingOut:
+    fields = payload.model_dump(exclude={"expected_updated_at"})
+    with _operator(token) as (access, op):
+        row = access.save_listing(op, org_id, fields, payload.expected_updated_at)
+    return ListingOut(**row)
+
+
+@router.put(
+    "/organisations/{org_id}/listing/logo",
+    response_model=ListingOut,
+    summary="Set or remove the listing's logo (PNG only); the listing becomes a draft",
+    responses=_LISTING_REFUSALS,
+)
+def set_listing_logo(
+    org_id: uuid.UUID, payload: ListingLogoRequest, token: Optional[str] = Depends(_cookie)
+) -> ListingOut:
+    logo = None
+    if payload.png_base64 is not None:
+        try:
+            logo = base64.b64decode(payload.png_base64, validate=True)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="invalid_logo") from None
+    with _operator(token) as (access, op):
+        row = access.set_listing_logo(op, org_id, logo, payload.expected_updated_at)
+    return ListingOut(**row)
+
+
+@router.post(
+    "/organisations/{org_id}/listing/publication",
+    response_model=ListingOut,
+    summary="Publish the listing, recording where the hospital's agreement is held",
+    responses=_LISTING_REFUSALS,
+)
+def publish_listing(
+    org_id: uuid.UUID, payload: ListingPublicationRequest, token: Optional[str] = Depends(_cookie)
+) -> ListingOut:
+    with _operator(token) as (access, op):
+        row = access.publish_listing(op, org_id, payload.consent_reference, payload.expected_updated_at)
+    return ListingOut(**row)
+
+
+@router.post(
+    "/organisations/{org_id}/listing/withdrawal",
+    response_model=ListingOut,
+    summary="Take the listing off the public directory at once",
+    responses=_LISTING_REFUSALS,
+)
+def withdraw_listing(
+    org_id: uuid.UUID, payload: ListingWithdrawalRequest, token: Optional[str] = Depends(_cookie)
+) -> ListingOut:
+    with _operator(token) as (access, op):
+        row = access.withdraw_listing(op, org_id, payload.reason)
+    return ListingOut(**row)

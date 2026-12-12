@@ -308,6 +308,26 @@ class TestErrorMapping:
         with pytest.raises(exception):
             adapter.get_report_revision(session, uuid.uuid4())
 
+    def test_approval_sends_the_claims_digest_and_a_review_changed_refusal_is_the_domains_exception(self):
+        """Staff UI route 3: the digest goes in the body beside the document hash, and 409 `review_changed` (nothing written) is
+        ReviewChangedError, not an unknown outcome. Any other 409 stays an unknown outcome."""
+        from clinical.data_access import ReviewChangedError
+        from review.clinical_http import ClinicalWriteOutcomeUnknown
+
+        seen = []
+
+        def changed(request):
+            seen.append(json.loads(request.content))
+            return httpx.Response(409, json={"detail": "changed", "code": "review_changed"})
+
+        adapter, session, _ = _logged_in(changed)
+        with pytest.raises(ReviewChangedError):
+            adapter.approve_report(session, uuid.uuid4(), "a" * 64, claims_digest="b" * 64)
+        assert seen == [{"document_sha256": "a" * 64, "claims_digest": "b" * 64}]
+        other, session, _ = _logged_in(lambda r: httpx.Response(409, json={"detail": "x", "code": "something_else"}))
+        with pytest.raises(ClinicalWriteOutcomeUnknown):
+            other.approve_report(session, uuid.uuid4(), "a" * 64, claims_digest="b" * 64)
+
     def test_a_plain_500_is_a_service_error_and_a_coded_500_is_the_domains_exception(self):
         plain, session, _ = _logged_in(lambda r: httpx.Response(500, text="boom"))
         with pytest.raises(ClinicalServiceError):

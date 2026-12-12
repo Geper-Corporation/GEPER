@@ -1,0 +1,5 @@
+##assembly=GRCh38
+# SYNTHETIC TEST DATA: invented genes, scores and regions for engine tests. Not real genomic data; no patient data.
+#id	chrom	start	end	type	source
+BEN_L1	1	8000000	8200000	loss	synthetic
+BEN_G1	1	9000000	9300000	gain	synthetic

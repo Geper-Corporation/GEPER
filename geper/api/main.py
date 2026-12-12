@@ -362,6 +362,11 @@ class InterpretationSubmissionRequest(BaseModel):
     # AND a manifest that validates reaches the negative-result pathway; it has no effect on a VCF that carries variants. Absent =
     # not attested (fail closed).
     caller_manifest: Optional[Dict[str, Any]] = None
+    # Per-case inputs for the analysis workflow (optional, additive; docs/engines/ANALYSIS_WORKFLOW_WEB.md): which layers were ordered
+    # for this sample, its declared sex, and organisation-relative paths to idxstats / chrM pileup / PED / parental-VCF files. Absent =
+    # only the small-variant layer is ordered (every submission before this existed). Files are resolved inside the organisation's
+    # directory at submission; a path outside it is refused (400) and nothing is stored.
+    analysis_inputs: Optional[Dict[str, Any]] = None
     # REMOVED: the boolean `variant_caller_completed` is a self-declaration, not evidence. Any value is refused with a pointer to
     # `caller_manifest` so a client written against the old contract learns immediately instead of silently never reaching the
     # negative pathway.
@@ -375,6 +380,22 @@ class InterpretationSubmissionRequest(BaseModel):
                 "variant_caller_completed is no longer accepted: a completion flag is not evidence. Send caller_manifest "
                 "(geper-caller-manifest/1) produced by the variant-calling stage."
             )
+        return value
+
+    @field_validator("analysis_inputs")
+    @classmethod
+    def _analysis_inputs_have_a_valid_shape(cls, value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if value is None:
+            return value
+        if len(json.dumps(value, default=str)) > 65536:
+            raise ValueError("analysis_inputs is too large (limit 64 KiB)")
+        from .analysis_workflow_step import validate_inputs_shape
+        from bridge.genomic_analysis import CaseInputError
+
+        try:
+            validate_inputs_shape(value)
+        except CaseInputError as exc:
+            raise ValueError(str(exc)) from None
         return value
 
     @field_validator("caller_manifest")
@@ -664,6 +685,19 @@ def post_interpretation(
             status_code=503 if exc.code == "vcf_root_not_configured" else 400, detail=exc.public_message
         ) from None
 
+    resolved_inputs = None
+    if req.analysis_inputs is not None:
+        from .analysis_workflow_step import resolve_inputs
+        from bridge.genomic_analysis import CaseInputError
+
+        try:
+            resolved_inputs = resolve_inputs(req.analysis_inputs, str(org_id))
+        except VcfPathError as exc:
+            raise HTTPException(status_code=503 if exc.code == "vcf_root_not_configured" else 400, detail=exc.public_message) from None
+        except CaseInputError as exc:
+            # Refused before anything is stored. The reason names the input, never a path outside the organisation's directory.
+            raise HTTPException(status_code=400, detail=f"analysis_inputs refused: {exc}") from None
+
     try:
         submission, replayed = store.create_or_replay_submission(
             org_id=str(org_id),
@@ -677,6 +711,7 @@ def post_interpretation(
             hpo_terms=req.hpo_terms,
             qc_metrics=req.qc_metrics,
             caller_manifest=req.caller_manifest,
+            analysis_inputs=resolved_inputs,
         )
     except SubmissionKeyConflictError as exc:
         # JOB-05: a key replayed with DIFFERENT work is a client error, not an idempotent replay.

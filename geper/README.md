@@ -488,6 +488,7 @@ document with a clinical-use disclaimer at the top, including an
 | `GEPER_LOG_DIR` | Log file directory | `./logs` |
 | `GEPER_LOG_LEVEL` | Logging level | `INFO` |
 | `GEPER_CHECKPOINT_INTERVAL` | Variants between mid-run `geper_results.json` flushes (used for resume) | `25` |
+| `GEPER_VCF_CHUNK_SIZE` | VCF records held in memory at once: the input is streamed in chunks of this size (also the unit of the Ensembl/BLAST/MMSplice batch prefetch); QA-OBS-007 | `500` |
 | `GEPER_ENABLE_ALPHAMISSENSE` | Enable/disable the AlphaMissense stage entirely | `true` |
 | `GEPER_ALPHAMISSENSE_HG38_URL` | Remote AlphaMissense hg38 catalogue URL | Google Cloud Storage `dm_alphamissense` bucket |
 | `GEPER_ALPHAMISSENSE_HG19_URL` | Remote AlphaMissense hg19 catalogue URL | Google Cloud Storage `dm_alphamissense` bucket |

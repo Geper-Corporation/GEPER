@@ -57,6 +57,15 @@ def _assert_the_one_shape(response):
     assert not [word for word in LEAKS if word.lower() in lowered], response.text
 
 
+def _assert_the_conflict_shape(response):
+    """BE-021: a unique index no route maps is a CONFLICT (409, one fixed body), not a server fault, and still leaks nothing."""
+    assert response.status_code == 409, response.text
+    assert response.headers["content-type"].startswith("application/json"), response.headers
+    assert response.json() == {"detail": "conflict"}, response.text
+    lowered = response.text.lower()
+    assert not [word for word in (*LEAKS, "rem_unmapped") if word.lower() in lowered], response.text
+
+
 def test_an_unexpected_database_failure_is_the_json_500_and_leaks_nothing(clinical_dsn, world, monkeypatch):
     import psycopg
 
@@ -73,7 +82,7 @@ def test_an_unexpected_database_failure_is_the_json_500_and_leaks_nothing(clinic
     _assert_the_one_shape(_retract_over_http(client, cookie, a["released_report"]))
 
 
-def test_a_raced_retraction_that_hits_an_UNMAPPED_unique_index_is_the_json_500_with_one_row_and_an_error_audit_row(
+def test_a_raced_retraction_that_hits_an_UNMAPPED_unique_index_is_the_json_409_with_one_row_and_an_error_audit_row(
     clinical_dsn, world, monkeypatch, conn
 ):
     import psycopg
@@ -105,7 +114,8 @@ def test_a_raced_retraction_that_hits_an_UNMAPPED_unique_index_is_the_json_500_w
     monkeypatch.setattr(DataAccess, "_execute", racing)
     response = _retract_over_http(client, cookie, report)
     monkeypatch.setattr(DataAccess, "_execute", original)
-    _assert_the_one_shape(response)
+    # BE-021: this used to be the 500. The same race, the same single row and the same error audit row; only the answer changed, to the conflict it is.
+    _assert_the_conflict_shape(response)
     assert fired["n"] == 1
     with psycopg.connect(DSN) as c:
         assert c.execute("SELECT count(*) FROM report_retractions WHERE report_id = %s", (report,)).fetchone()[0] == 1

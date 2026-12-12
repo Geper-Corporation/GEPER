@@ -93,8 +93,12 @@ class TestNoTenantTable:
                 f"SELECT count(*) FROM public.{table}",
                 f"INSERT INTO public.{table} DEFAULT VALUES",
                 f"UPDATE public.{table} SET org_id = NULL"
-                if table != "platform_sessions"
-                else f"UPDATE public.{table} SET operator_id = NULL",
+                if table not in ("platform_sessions", "audit_anchor_batches", "audit_anchor_receipts", "audit_anchor_events", "rate_limit_windows")
+                else f"UPDATE public.{table} SET operator_id = NULL"
+                if table == "platform_sessions"
+                else f"UPDATE public.{table} SET attempts = 0"
+                if table == "rate_limit_windows"  # 0032 (BE-008): counters for callers who belong to no organisation; the platform role has NO privilege on the table
+                else f"UPDATE public.{table} SET seq = NULL",  # 0028 ledger tables carry no org_id (exempt, see TABLES_EXEMPT_FROM_ORG_SCOPING)
                 f"DELETE FROM public.{table}",
                 f"TRUNCATE public.{table}",
             ):
@@ -193,9 +197,15 @@ class TestNoTenantFunction:
             "WHERE n.nspname = 'public' AND p.prokind = 'f' AND p.prosecdef AND p.prorettype <> 'trigger'::regtype ORDER BY 1"
         ).fetchall()
         platform = [r for r in rows if r[0].startswith("platform_")]
-        others = [r for r in rows if not r[0].startswith("platform_")]
-        # 31 since 0025: the 22 of WP1b plus the 8 ONB-41 credential-verifier functions plus the ONB-51 read
-        assert len(platform) == 31 and len(others) >= 40, (len(platform), len(others))
+        # MIGRATION 0032 (BE-008): the ONE named exception. The operator service throttles its own sign-in through `rate_limit_hit` (it counts hashed
+        # attempts and touches nothing else), so the platform role is GRANTED it deliberately; asserted below, not skipped. Any other function stays refused.
+        granted_exception = [r for r in rows if r[0] == "rate_limit_hit"]
+        others = [r for r in rows if not r[0].startswith("platform_") and r[0] != "rate_limit_hit"]
+        assert len(granted_exception) == 1 and conn.execute(
+            "SELECT has_function_privilege(current_user, %s::regprocedure, 'EXECUTE')", (granted_exception[0][1],)
+        ).fetchone()[0]
+        # 37 since 0044 (five hospital directory listing functions); 32 since 0037 (platform_set_organisation_timezone); 31 since 0025: the 22 of WP1b plus the 8 ONB-41 credential-verifier functions plus the ONB-51 read
+        assert len(platform) == 37 and len(others) >= 40, (len(platform), len(others))
         for _name, ident, _args in platform:
             assert conn.execute(
                 "SELECT has_function_privilege(current_user, %s::regprocedure, 'EXECUTE')", (ident,)

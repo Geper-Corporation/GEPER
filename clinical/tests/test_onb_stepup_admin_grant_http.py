@@ -77,7 +77,7 @@ class TestAdministratorGrantByTheRoleRoute:
         assert len(verified) == 1 and verified[0][5]["act"] == "administrator_grant" and verified[0][5]["target_id"] == str(user)
         reasons = [r[5]["reason"] for r in env.audit(hospital.org, "admin_step_up_refused", since)]
         assert sorted(reasons) == ["invalid_code", "ticket_missing"]
-        assert "000000" not in env.whole_audit_text()
+        assert env.audit_exposes("000000") == []
 
     def test_a_replayed_code_is_the_same_refusal(self, env, hospital, admin):
         first, _e, _s = env.user(hospital.org)

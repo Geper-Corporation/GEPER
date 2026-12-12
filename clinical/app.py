@@ -68,10 +68,12 @@ import threading
 import time
 from typing import Callable, Dict, Optional, Tuple
 
+import psycopg.errors
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
 from clinical import migrate, trusted_proxies
+from clinical.conflict_handler import unique_violation_response
 from clinical.admin_endpoints import router as admin_router
 from clinical.clinic_endpoints import router as clinic_router
 from clinical.credential_endpoints import admin_router as credential_admin_router
@@ -80,6 +82,7 @@ from clinical.auth_endpoints import router as auth_router
 from clinical.endpoints import router, session_router
 from clinical.genome_endpoints import clinic_genome_router, patient_routes_enabled, portal_genome_router
 from clinical.onboarding_endpoints import router as onboarding_router
+from clinical.client_context_dependency import capture_client_context
 from clinical.origin_guard import require_same_origin
 from clinical.portal_endpoints import router as portal_router
 from clinical.review_endpoints import router as review_router
@@ -175,6 +178,11 @@ _DOCS_ENABLED = os.environ.get(_DOCS_ENV, "").strip().lower() in {"1", "true", "
 # proxy and nothing saying so (clinical/trusted_proxies.py). `/readyz` repeats the check.
 trusted_proxies.require_valid_configuration()
 
+# QA audit BE-005: a remote database DSN without sslmode=verify-full refuses to start (clinical/db_transport.py); `/readyz` repeats the check.
+from clinical import db_transport as _db_transport  # noqa: E402
+
+_db_transport.require_valid_configuration()
+
 # VF-11: the final-artefact store talks to Amazon S3 only; an ambient AWS_ENDPOINT_URL (or the test-only override) in a configured
 # production process is refused at start-up. `/readyz` repeats the check.
 from clinical import artifact_store as _artifact_store_startup  # noqa: E402
@@ -187,6 +195,10 @@ _artifact_store_startup.require_no_endpoint_override()
 from clinical import key_custody as _key_custody_startup  # noqa: E402
 
 _key_custody_startup.require_valid_configuration()
+# QA audit BE-002: an optional key-management provider (clinical/kms.py). Unset is valid; a malformed value refuses to start.
+from clinical import kms as _kms_startup  # noqa: E402
+
+_kms_startup.require_valid_configuration()
 
 app = FastAPI(
     title="GEPER Clinical API",
@@ -199,7 +211,8 @@ app = FastAPI(
     redoc_url="/redoc" if _DOCS_ENABLED else None,
     openapi_url="/openapi.json" if _DOCS_ENABLED else None,
     # ONB-64: Origin / Sec-Fetch-Site rule for every state-changing request, as an application-level DEPENDENCY (not middleware: AUTH-11).
-    dependencies=[Depends(require_same_origin)],
+    # QA-OBS-004: remember the client address (trusted-proxy aware) and User-Agent so every audit row written while serving the request carries them.
+    dependencies=[Depends(require_same_origin), Depends(capture_client_context)],
 )
 
 app.include_router(router)
@@ -364,6 +377,14 @@ async def _unexpected_failure(request, exc) -> JSONResponse:  # noqa: ARG001
     return JSONResponse(status_code=500, content={"detail": "Internal Server Error"})
 
 
+# BE-021. A unique index the database enforces is a CONFLICT, not a server fault: any UniqueViolation that reaches here (two requests racing to create the same
+# thing, one path that has no handler of its own) is answered 409 `{"detail":"conflict"}`, with the constraint name logged for the operator and none of it sent
+# to the caller. Registered for the specific class, so it wins over the generic 500 above. clinical/conflict_handler.py.
+@app.exception_handler(psycopg.errors.UniqueViolation)
+async def _unique_conflict(request, exc) -> JSONResponse:  # noqa: ARG001
+    return unique_violation_response(exc)
+
+
 # A REQUEST BODY NESTED THOUSANDS OF LEVELS DEEP exhausts the interpreter's recursion limit inside the JSON / validation machinery and used to surface as the 500
 # above, from every route that takes a body, authenticated or not (found by the platform plane's hostile-input census and reproduced on this app by
 # `test_onb_http_structural.py`). It is a malformed REQUEST, not a server fault: 422, one fixed body, nothing of the input. It is not middleware (an exception
@@ -454,11 +475,18 @@ def readyz() -> JSONResponse:
 
     # D-09: the TOTP key must be configured as TWO shares from two custodians, combining to a valid key (the old single key is not
     # accepted in production). Pure configuration check: it reads the two files and touches nothing else. Names the check, never a value.
-    from clinical import key_custody as _key_custody
+    from clinical import kms as _kms
 
-    custody_problem = _key_custody.configuration_problem()
-    if custody_problem:
-        return _not_ready("totp_key_custody_misconfigured", custody_problem)
+    key_problem = _kms.key_readiness_problem()  # KMS off: the share design as before; KMS on: the provider must be usable and the shares are optional
+    if key_problem:
+        return _not_ready(*key_problem)
+
+    # QA audit BE-005: the same rule as at start-up, so a probe says so by name.
+    from clinical import db_transport as _db_transport_ready
+
+    transport_problem = _db_transport_ready.readiness_problem()
+    if transport_problem:
+        return _not_ready(*transport_problem)
 
     # DATA-11 cutover: the probe connects as the REQUEST role (the one that serves), and, in the bound architecture, also proves the
     # AUTHENTICATOR role's DSN is configured and answers -- a service that can read but cannot log anyone in is not ready.

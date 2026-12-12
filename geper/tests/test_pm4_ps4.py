@@ -138,6 +138,7 @@ class TestPM4KnownVariants(unittest.TestCase):
         result = ACMGRuleEngine().evaluate(
             variant_dict={"chrom": "17", "pos": 7673826, "ref": "AGTAG", "alt": "AG"},
             transcript_result=tp53_transcript_result(),
+            uniprot_result=uniprot_result([]),
         )
         pm4 = result["all_criteria"]["PM4"]
         self.assertEqual(pm4["status"], "triggered")
@@ -164,7 +165,18 @@ class TestPM4KnownVariants(unittest.TestCase):
         )
         self.assertEqual(result["all_criteria"]["PM4"]["status"], "not_evaluated")
 
-    def test_no_uniprot_data_still_triggers_but_flags_the_gap(self):
+    def test_an_in_frame_indel_without_repeat_annotation_is_not_evaluated(self):
+        """PM4 for an in-frame indel is defined for NON-REPEAT regions; without UniProt the condition is unknown
+        (India readiness ACMG audit, finding 6), so it is not evaluated rather than awarded."""
+        result = ACMGRuleEngine().evaluate(
+            variant_dict={"chrom": "17", "pos": 7673826, "ref": "AGTAG", "alt": "AG"},
+            transcript_result=tp53_transcript_result(),
+        )
+        pm4 = result["all_criteria"]["PM4"]
+        self.assertEqual(pm4["status"], "not_evaluated")
+        self.assertIn("repeat", pm4["rationale"])
+
+    def test_no_uniprot_data_still_triggers_a_stop_loss_but_flags_the_gap(self):
         result = ACMGRuleEngine().evaluate(
             variant_dict={"chrom": "16", "pos": 173598, "ref": "T", "alt": "C"},
             transcript_result=hba2_transcript_result(),
@@ -217,6 +229,7 @@ class TestPM4WholeExonDeletionCodonNumber(unittest.TestCase):
         result = ACMGRuleEngine().evaluate(
             variant_dict=self._deletion_variant(),
             transcript_result=hba2_transcript_result(),
+            uniprot_result=uniprot_result([]),
         )
         pm4 = result["all_criteria"]["PM4"]
         self.assertEqual(pm4["status"], "triggered")

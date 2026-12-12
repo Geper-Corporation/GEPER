@@ -16,7 +16,7 @@
 | INT-09 | **VUS-only result is never labelled negative:** `reportable_variant_count` counts VUS as reportable, and `classify_outcome` *raises* if asked for a negative with reportable variants | yes | **PASS** |
 | INT-10 | Benign / Likely Benign only | `no_reportable_variants` (not a clean negative; variants remain in the JSON) | **PASS** |
 | INT-11 | Variant with *no usable class* | counted as reportable (fail-safe) | **PASS** |
-| INT-12 | Unrecognised class string (`"garbage"`) | counted as **not** reportable | **OBSERVATION** QA-OBS-009: only `None` is fail-safe; an unexpected string is silently non-reportable. Low risk (class comes from a closed vocabulary) but a defensive `else → reportable` would be safer |
+| INT-12 | Unrecognised class string (`"garbage"`) | counted as reportable (was: **not** reportable) | **FIXED** QA-OBS-009: only exact `Benign` / `Likely Benign` are left out; any other string, like `None`, is reportable (`geper/report/negative_result.py`; regression `geper/tests/test_qa_obs_009_unknown_acmg_class_is_reportable.py`) |
 | INT-13 | Missing ClinVar / gnomAD evidence | "not evaluated"/failed lookup is *not* treated as "absent" | **PASS** via existing `test_gnomad_lookup_failure_not_absent`, `test_clinvar_failed_lookup_wording`, `test_clinvar_c2_remediation` |
 | INT-14 | ACMG/AMP output completeness and point system | recorded `net_points`, trace, per-criterion rationale | **PASS** via `test_acmg_net_points` and `ACMG_CRITERIA_COVERAGE.md` |
 | INT-15 | Real-model scores (AlphaMissense, ESM2, MMSplice …) | stable | **NOT RUN** with weights; recorded-fixture and `real_model`-marked tests are deselected by default |

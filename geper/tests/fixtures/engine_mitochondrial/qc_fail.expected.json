@@ -1,0 +1,40 @@
+{
+  "section_state": "unavailable",
+  "section_state_reasons": [
+    "qc_failed",
+    "qc_metric_failed:mean_chrM_depth",
+    "qc_metric_failed:fraction_chrM_at_min_depth",
+    "analysed_scope_not_stated"
+  ],
+  "qc": {
+    "verdict": "fail",
+    "metrics": [
+      {
+        "name": "mean_chrM_depth",
+        "value": 50.0,
+        "threshold": 500,
+        "verdict": "fail"
+      },
+      {
+        "name": "fraction_chrM_at_min_depth",
+        "value": 0.0,
+        "threshold": 0.95,
+        "verdict": "fail"
+      }
+    ]
+  },
+  "analysed_scope": [],
+  "unanalysed_scope": [
+    [
+      "chrM:1-16569",
+      "depth below threshold (100x; threshold source: synthetic engineering-test configuration (not a validated clinical threshold))"
+    ]
+  ],
+  "record_counts": {
+    "detected": 0,
+    "uncertain": 0,
+    "unsupported": 0,
+    "invalid": 0
+  },
+  "findings": []
+}

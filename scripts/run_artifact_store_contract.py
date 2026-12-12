@@ -30,6 +30,12 @@ version delete, a version delete with BypassGovernanceRetention and an unversion
 application policy denies them). If one SUCCEEDS the bucket or the policy is mis-configured; the tool reports FAIL and that the
 throw-away object was removed. It never targets any key outside its own contract prefix.
 
+`contract --s3-compatible-endpoint https://HOST:PORT [--ca-bundle FILE]` runs the same contract and probes against an ON-PREMISES
+S3-compatible store (MinIO) through `S3CompatibleObjectStore`, the provider `CLINICAL_ARTIFACT_STORE=s3-compatible` uses. It needs https,
+reads the store's access key pair from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (a throw-away test user, not the service's key), labels
+the run and the evidence ON-PREMISES, and is what makes a given service SUPPORTED: run it once per store, against a disposable bucket
+created with object locking (MinIO: `mc mb --with-lock`). The IAM/STS/KMS checks of `doctor` do not apply to such a store and are not run.
+
 `--emulated-endpoint http://127.0.0.1:PORT` points the run at a LOOPBACK emulator (moto) and labels every line and the evidence file
 EMULATED. It refuses a non-loopback host. An emulated pass is not real-S3 evidence; the known differences are listed per probe.
 
@@ -420,12 +426,20 @@ def run_probes(s3: Any, bucket: str, prefix: str, mode: str, retain_until: dt.da
 
 MODULE = """
 import os, uuid
-from clinical.artifact_store import S3ObjectStore, emulator_client
+from clinical.artifact_store import S3CompatibleObjectStore, S3ObjectStore, emulator_client
 from clinical.tests.artifact_store_contract import ArtifactStoreContract
 
 
 class TestS3MeetsTheContract(ArtifactStoreContract):
     def make_store(self):
+        if os.environ.get("CLINICAL_TEST_S3_COMPATIBLE_ENDPOINT"):
+            return S3CompatibleObjectStore(
+                os.environ["CLINICAL_TEST_S3_BUCKET"], os.environ["CLINICAL_TEST_S3_LOCK_MODE"],
+                endpoint_url=os.environ["CLINICAL_TEST_S3_COMPATIBLE_ENDPOINT"],
+                access_key_id=os.environ["AWS_ACCESS_KEY_ID"], secret_access_key=os.environ["AWS_SECRET_ACCESS_KEY"],
+                prefix=os.environ["CLINICAL_TEST_S3_PREFIX"], region=os.environ.get("CLINICAL_TEST_S3_REGION") or None,
+                ca_bundle=os.environ.get("CLINICAL_TEST_S3_CA_BUNDLE") or None,
+            )
         client = None
         if os.environ.get("CLINICAL_TEST_S3_EMULATED_ENDPOINT"):
             client = emulator_client(os.environ["CLINICAL_TEST_S3_EMULATED_ENDPOINT"], os.environ.get("CLINICAL_TEST_S3_REGION") or "us-east-1")
@@ -449,8 +463,18 @@ def run_contract(args: argparse.Namespace) -> int:
     import pytest
 
     emulated = bool(args.emulated_endpoint)
-    label = "EMULATED (moto), NOT real S3" if emulated else "REAL Amazon S3"
-    s3, _sts, _iam, _kms = build_clients(args.region, args.emulated_endpoint)
+    onsite = getattr(args, "s3_compatible_endpoint", None)
+    if onsite:
+        from clinical import artifact_store as astore
+
+        label = f"ON-PREMISES S3-compatible ({onsite})"
+        s3 = astore.S3CompatibleObjectStore(
+            args.bucket, args.lock_mode, endpoint_url=onsite, access_key_id=os.environ.get("AWS_ACCESS_KEY_ID"),
+            secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY"), region=args.region, ca_bundle=args.ca_bundle,
+        )._s3()
+    else:
+        label = "EMULATED (moto), NOT real S3" if emulated else "REAL Amazon S3"
+        s3, _sts, _iam, _kms = build_clients(args.region, args.emulated_endpoint)
     run_id = uuid.uuid4().hex[:12]
     prefix = "/".join(p for p in ((args.prefix or "").strip("/"), "final", f"contract-{run_id}") if p)
     retain_until = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=args.retention_days)
@@ -465,13 +489,17 @@ def run_contract(args: argparse.Namespace) -> int:
         return 1
 
     env_backup = {k: os.environ.get(k) for k in ("CLINICAL_TEST_S3_BUCKET", "CLINICAL_TEST_S3_LOCK_MODE", "CLINICAL_TEST_S3_PREFIX",
-                                                  "CLINICAL_CONTRACT_RETENTION_DAYS", "CLINICAL_TEST_S3_EMULATED_ENDPOINT", "CLINICAL_TEST_S3_REGION")}
+                                                  "CLINICAL_CONTRACT_RETENTION_DAYS", "CLINICAL_TEST_S3_EMULATED_ENDPOINT", "CLINICAL_TEST_S3_REGION",
+                                                  "CLINICAL_TEST_S3_COMPATIBLE_ENDPOINT", "CLINICAL_TEST_S3_CA_BUNDLE")}
     os.environ.update({
         "CLINICAL_TEST_S3_BUCKET": args.bucket, "CLINICAL_TEST_S3_LOCK_MODE": args.lock_mode, "CLINICAL_TEST_S3_PREFIX": prefix,
         "CLINICAL_CONTRACT_RETENTION_DAYS": str(args.retention_days), "CLINICAL_TEST_S3_REGION": args.region or "",
     })
     if emulated:
         os.environ["CLINICAL_TEST_S3_EMULATED_ENDPOINT"] = args.emulated_endpoint
+    if onsite:
+        os.environ["CLINICAL_TEST_S3_COMPATIBLE_ENDPOINT"] = onsite
+        os.environ["CLINICAL_TEST_S3_CA_BUNDLE"] = args.ca_bundle or ""
     collector = _Collect()
     try:
         with tempfile.TemporaryDirectory(prefix="s3-contract-") as work:
@@ -505,7 +533,7 @@ def run_contract(args: argparse.Namespace) -> int:
     failed = rc != 0 or any(c.status == FAIL for c in probes)
     evidence = {
         "label": label, "tool": "scripts/run_artifact_store_contract.py contract", "when_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "bucket": args.bucket, "region": args.region, "lock_mode": args.lock_mode, "prefix": prefix, "retention_days": args.retention_days,
+        "bucket": args.bucket, "region": args.region, "s3_compatible_endpoint": onsite or None, "lock_mode": args.lock_mode, "prefix": prefix, "retention_days": args.retention_days,
         "contract_pytest_exit": rc, "contract_tests": collector.results, "probes": [c.as_dict() for c in probes],
         "object_versions_created": versions, "legal_holds_released_at_end": cleared, "python": platform.python_version(),
         "boto3": __import__("boto3").__version__, "result": "FAIL" if failed else "PASS",
@@ -549,6 +577,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--retention-days", type=int, default=2)
     c.add_argument("--prefix", default="")
     c.add_argument("--include-denied-delete-probes", action="store_true")
+    c.add_argument("--s3-compatible-endpoint", help="https URL of an ON-PREMISES S3-compatible store (MinIO); keys from AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY")
+    c.add_argument("--ca-bundle", help="with --s3-compatible-endpoint: the hospital CA that signs the store's certificate")
     return p
 
 
@@ -579,6 +609,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         if args.lock_mode == "COMPLIANCE" and not args.allow_compliance_irreversible:
             sys.stderr.write("REFUSED: COMPLIANCE-locked objects cannot be removed or shortened by anyone until the date passes; add --allow-compliance-irreversible to accept that.\n")
+            return 2
+        if args.s3_compatible_endpoint:
+            import urllib.parse
+
+            if args.emulated_endpoint:
+                sys.stderr.write("REFUSED: --s3-compatible-endpoint and --emulated-endpoint are two different targets; give one.\n")
+                return 2
+            if urllib.parse.urlparse(args.s3_compatible_endpoint).scheme != "https":
+                sys.stderr.write("REFUSED: --s3-compatible-endpoint must be an https URL.\n")
+                return 2
+            if not (os.environ.get("AWS_ACCESS_KEY_ID") and os.environ.get("AWS_SECRET_ACCESS_KEY")):
+                sys.stderr.write("REFUSED: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY to a throw-away key of the on-site store.\n")
+                return 2
+        elif args.ca_bundle:
+            sys.stderr.write("REFUSED: --ca-bundle applies only with --s3-compatible-endpoint.\n")
             return 2
         if args.retention_days < 1 or args.retention_days > 30:
             sys.stderr.write("REFUSED: --retention-days must be 1..30 for a contract run.\n")

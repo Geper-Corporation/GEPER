@@ -1,0 +1,157 @@
+{
+  "section_state": "unavailable",
+  "section_state_reasons": [
+    "qc_failed",
+    "qc_metric_failed:locus_coverage:FXN",
+    "qc_metric_failed:requested_loci_unanalysed"
+  ],
+  "record_counts": {
+    "detected": 5,
+    "uncertain": 0,
+    "unsupported": 0,
+    "invalid": 0
+  },
+  "qc_verdict": "fail",
+  "qc_metrics": {
+    "locus_coverage:HTT": [
+      40.0,
+      "pass"
+    ],
+    "locus_coverage:FMR1": [
+      40.0,
+      "pass"
+    ],
+    "locus_coverage:DMPK": [
+      40.0,
+      "pass"
+    ],
+    "locus_coverage:FXN": [
+      8.0,
+      "fail"
+    ],
+    "locus_coverage:ATXN3": [
+      40.0,
+      "pass"
+    ],
+    "locus_coverage:C9orf72": [
+      40.0,
+      "pass"
+    ],
+    "requested_loci_unanalysed": [
+      1,
+      "fail"
+    ]
+  },
+  "analysed": [
+    "HTT",
+    "FMR1",
+    "DMPK",
+    "ATXN3",
+    "C9orf72"
+  ],
+  "unanalysed": {
+    "FXN": "coverage_below_minimum"
+  },
+  "findings": {
+    "HTT": {
+      "call_status": "detected",
+      "classification": "normal",
+      "category": "benign",
+      "confirmation": false,
+      "alleles": [
+        [
+          "spanning_reads_within_read_length",
+          17,
+          null,
+          "normal"
+        ],
+        [
+          "spanning_reads_within_read_length",
+          19,
+          null,
+          "normal"
+        ]
+      ]
+    },
+    "FMR1": {
+      "call_status": "detected",
+      "classification": "normal",
+      "category": "benign",
+      "confirmation": false,
+      "alleles": [
+        [
+          "spanning_reads_within_read_length",
+          20,
+          null,
+          "normal"
+        ],
+        [
+          "spanning_reads_within_read_length",
+          30,
+          null,
+          "normal"
+        ]
+      ]
+    },
+    "DMPK": {
+      "call_status": "detected",
+      "classification": "normal",
+      "category": "benign",
+      "confirmation": false,
+      "alleles": [
+        [
+          "spanning_reads_within_read_length",
+          5,
+          null,
+          "normal"
+        ],
+        [
+          "spanning_reads_within_read_length",
+          12,
+          null,
+          "normal"
+        ]
+      ]
+    },
+    "ATXN3": {
+      "call_status": "detected",
+      "classification": "normal",
+      "category": "benign",
+      "confirmation": false,
+      "alleles": [
+        [
+          "spanning_reads_within_read_length",
+          14,
+          null,
+          "normal"
+        ],
+        [
+          "spanning_reads_within_read_length",
+          23,
+          null,
+          "normal"
+        ]
+      ]
+    },
+    "C9orf72": {
+      "call_status": "detected",
+      "classification": "normal",
+      "category": "benign",
+      "confirmation": false,
+      "alleles": [
+        [
+          "spanning_reads_within_read_length",
+          2,
+          null,
+          "normal"
+        ],
+        [
+          "spanning_reads_within_read_length",
+          8,
+          null,
+          "normal"
+        ]
+      ]
+    }
+  }
+}

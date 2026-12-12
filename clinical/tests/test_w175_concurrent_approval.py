@@ -78,13 +78,13 @@ def _run(attempts, rendezvous=None):
     lock = threading.Lock()
 
     class _Hooked(DataAccess):
-        def _compute_report_content_hash(self, session, report_id):
+        def _compute_report_content_hash(self, session, report_id, cutoff=None):
             if meet is not None:
                 try:
                     meet.wait(timeout=3)
                 except threading.BrokenBarrierError:
                     pass
-            return super()._compute_report_content_hash(session, report_id)
+            return super()._compute_report_content_hash(session, report_id, cutoff)
 
     def worker(label, session, fn):
         with _connect() as connection:
@@ -247,8 +247,8 @@ class TestAClaimCannotBeAppendedToASealedReport:
             return False
 
         class _Slow(DataAccess):
-            def _compute_report_content_hash(self, session, report_id):
-                digest = super()._compute_report_content_hash(session, report_id)
+            def _compute_report_content_hash(self, session, report_id, cutoff=None):
+                digest = super()._compute_report_content_hash(session, report_id, cutoff)
                 sealing.set()
                 claiming.wait(10)  # the claim has been handed to the database ...
                 _a_backend_is_waiting_on_a_lock()  # ... and is queued behind this transaction: the race is real

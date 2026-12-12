@@ -1346,6 +1346,17 @@ KNOWN_SOURCES = KNOWN_SOURCES + (
     TOOL_SOURCE_ALIGNER,
 )
 
+# Offline mode (GEPER_OFFLINE_MODE): two sources that only exist as named
+# inputs when the engine reads its offline data bundle. Online, the
+# reference sequence and 1000 Genomes SAS frequencies come through the
+# Ensembl REST API and are already covered by the "Ensembl" entry, so
+# these are seeded only for offline runs -- an online report's provenance
+# list is unchanged. ClinVar, dbSNP and the two functional-evidence
+# sources keep their existing names in both modes.
+OFFLINE_SOURCE_REFERENCE = "Reference sequence (offline bundle)"
+OFFLINE_SOURCE_SAS = "1000 Genomes SAS (offline bundle)"
+OFFLINE_ONLY_SOURCES: tuple[str, ...] = (OFFLINE_SOURCE_REFERENCE, OFFLINE_SOURCE_SAS)
+
 _BCFTOOLS_STAMP = re.compile(r"^##bcftools_\w+Version=([^+\s]+)(?:\+htslib-(\S+))?")
 # Written by kim_pipeline/pipeline/variant_calling/tool_versions.py. A value
 # beginning "NOT READ" is that pipeline's honest marker, not a version.
@@ -1445,8 +1456,9 @@ class RunProvenanceCollector:
     """
 
     def __init__(self) -> None:
+        names = KNOWN_SOURCES + (OFFLINE_ONLY_SOURCES if CONFIG.offline.ENABLED else ())
         self._records: Dict[str, DataSourceProvenance] = {
-            name: DataSourceProvenance(source=name, status=VersionStatus.NOT_CONSULTED) for name in KNOWN_SOURCES
+            name: DataSourceProvenance(source=name, status=VersionStatus.NOT_CONSULTED) for name in names
         }
         # A new pipeline run's stale-cache fallbacks must not include a
         # PRIOR run's (see `reset_stale_fallbacks`'s own docstring) --
@@ -1478,7 +1490,7 @@ class RunProvenanceCollector:
         and ignored rather than silently expanding the provenance list
         with an ad hoc, uncatalogued entry.
         """
-        if source not in KNOWN_SOURCES:
+        if source not in self._records:
             logger.warning(
                 f"RunProvenanceCollector.record: unrecognized source '{source}' -- not in KNOWN_SOURCES, ignoring."
             )
@@ -1527,7 +1539,7 @@ class RunProvenanceCollector:
         NOT_RETRIEVED is the identity element: it never overwrites a
         real retrieval, and any real retrieval overwrites it.
         """
-        if source not in KNOWN_SOURCES:
+        if source not in self._records:
             logger.warning(
                 f"RunProvenanceCollector.note_retrieval: unrecognized source '{source}' -- "
                 "not in KNOWN_SOURCES, ignoring."

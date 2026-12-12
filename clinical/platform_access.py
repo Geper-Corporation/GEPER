@@ -220,6 +220,13 @@ _REASONS = frozenset(
         "two_person_rule",
         "reactivation_needs_request",
         "bootstrap_closed",
+        # migration 0044: the hospital directory
+        "stale_listing",
+        "invalid_listing",
+        "invalid_logo",
+        "listing_incomplete",
+        "consent_reference_required",
+        "synthetic_organisation",
     }
 )
 #: constraint name -> the reason a 23505 is reported as
@@ -375,7 +382,7 @@ class _Clock:
 
 _ORG_SELECT = (
     "SELECT o.org_id, o.name, o.org_code, o.status, o.disabled, o.created_at, o.updated_at, o.registration_channel, "
-    "o.address_line1, o.address_line2, o.city, o.region, o.postal_code, o.country, o.phone, o.general_email, "
+    "o.address_line1, o.address_line2, o.city, o.region, o.postal_code, o.country, o.timezone, o.phone, o.general_email, "
     "o.authorised_contact_name, o.authorised_contact_email, o.authorised_contact_phone, o.external_reference, "
     "o.deployment_label, o.deployment_notes, o.status_changed_at, o.status_reason, o.reactivation_requested_at, o.reactivation_reason, "
     "c.email AS created_by_operator_email, "
@@ -1053,6 +1060,17 @@ class PlatformAccess:
         )
         return self.get_organisation(op, org_id)
 
+    def set_organisation_timezone(self, op: PlatformSession, org_id: uuid.UUID, timezone: Optional[str]) -> Dict[str, Any]:
+        """Set (or, with None, clear) an organisation's IANA timezone, the zone whose local date the date-of-birth "not in the future" check uses once
+        `CLINICAL_DOB_USE_ORG_TIMEZONE` is on. Operator-only and audited (`organisation_timezone_set`). An unknown zone name is `field_patch_invalid`."""
+        from clinical.data_access import valid_timezone_name
+
+        self._bound(op)
+        if timezone is not None and not valid_timezone_name(timezone.strip() if isinstance(timezone, str) else timezone):
+            raise PlatformInvalidError("field_patch_invalid")
+        self._exec("SELECT platform_set_organisation_timezone(%s, %s)", (org_id, timezone))
+        return self.get_organisation(op, org_id)
+
     def get_organisation(self, op: PlatformSession, org_id: uuid.UUID) -> Dict[str, Any]:
         self._bound(op)
         rows = self._dicts(_ORG_SELECT + "WHERE o.org_id = %s", (org_id,))
@@ -1080,6 +1098,44 @@ class PlatformAccess:
             + "ORDER BY o.created_at DESC, o.org_id LIMIT %s OFFSET %s",
             (status, status, pattern, pattern, pattern, max(1, min(limit, 200)), max(0, offset)),
         )
+
+
+    # ── the hospital directory (migration 0044). Every call is a definer function that requires the bound operator and writes the audit row ──
+
+    def get_listing(self, op: PlatformSession, org_id: uuid.UUID) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_directory_get(%s)", (org_id,))
+
+    def save_listing(
+        self,
+        op: PlatformSession,
+        org_id: uuid.UUID,
+        fields: Mapping[str, Any],
+        expected_updated_at: Optional[_dt.datetime],
+    ) -> Dict[str, Any]:
+        """Create or replace the DRAFT (`expected_updated_at` is None only for a new listing)."""
+        self._bound(op)
+        return self._value(
+            "SELECT platform_directory_save(%s, %s, %s)", (org_id, self._profile_json(fields), expected_updated_at)
+        )
+
+    def set_listing_logo(
+        self, op: PlatformSession, org_id: uuid.UUID, logo: Optional[bytes], expected_updated_at: _dt.datetime
+    ) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_directory_set_logo(%s, %s::bytea, %s)", (org_id, logo, expected_updated_at))
+
+    def publish_listing(
+        self, op: PlatformSession, org_id: uuid.UUID, consent_reference: str, expected_updated_at: _dt.datetime
+    ) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value(
+            "SELECT platform_directory_publish(%s, %s, %s)", (org_id, consent_reference, expected_updated_at)
+        )
+
+    def withdraw_listing(self, op: PlatformSession, org_id: uuid.UUID, reason: str) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_directory_withdraw(%s, %s)", (org_id, reason))
 
     def suspend_organisation(
         self, op: PlatformSession, org_id: uuid.UUID, reason: str, totp_code: Optional[str]

@@ -197,7 +197,21 @@ def approval_body(report_id):
     )[0][0]
     if isinstance(document, (str, bytes)):
         document = json.loads(document)
-    return {"document_sha256": document_binding_sha256(document)}
+    return {"document_sha256": document_binding_sha256(document), "claims_digest": current_claims_digest(report_id)}
+
+
+def current_claims_digest(report_id):
+    """Staff UI route 3: an approval over HTTP returns the `claims_digest` of the reviewer claims it was shown. A test computes
+    it from the stored claims exactly as GET /review/reports/{id}/document does (the same query, the same digest)."""
+    import types
+
+    from clinical.data_access import DataAccess
+    from clinical.report_binding import claims_digest
+
+    org_id = _rows("SELECT org_id FROM reports WHERE id = %s", (str(report_id),))[0][0]
+    reader = types.SimpleNamespace(_query=lambda sql, params: _rows(sql, params))
+    claims = DataAccess._report_claims_for_review(reader, types.SimpleNamespace(org_id=org_id), report_id)
+    return claims_digest(claims)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -670,6 +684,36 @@ class TestTheReviewRoutesAreRegisteredOnceBehindTheStaffSession:
         "/review/reports/{report_id}/signoff-state": ("GET",),
         # RPT-13: the audit-only read of a retracted report's original artefact (Auditor, Administrator).
         "/review/reports/{report_id}/retracted-final-report/{kind}": ("GET",),
+        # INDIA-READINESS: the report-render gate (database-backed answer for what a report may render).
+        "/review/reports/{report_id}/render-gate": ("GET",),
+        "/review/reports/{report_id}/document": ("GET",),  # staff UI route 3: the stored document and claims a sign-off reads
+        # INDIA-READINESS / DPDP (migration 0027): a staff member closes or acknowledges a Data Principal request.
+        "/review/data-principal-requests/{request_id}/events": ("POST",),
+        "/review/data-principal-requests/inbox": ("GET",),  # the staff inbox of waiting requests (read-only)
+        "/review/reports": ("GET",),  # the staff report list (read-only)
+        # INDIA-READINESS (migration 0031): the breach incident ledger and the regulator-report workflow. Nothing here transmits anything: a
+        # person prepares a report, a different person decides it, and a person records that it was submitted elsewhere and later acknowledged.
+        "/review/breach-incidents/due-soon": ("GET",),  # BE-011
+        "/review/breach-incidents/{incident_id}": ("GET",),
+        "/review/breach-incidents/{incident_id}/evidence-bundle": ("GET",),  # BE-011
+        "/review/breach-incidents/{incident_id}/evidence": ("POST",),
+        "/review/breach-incidents/{incident_id}/affected": ("POST",),
+        "/review/breach-incidents/{incident_id}/notice-worklist": ("GET",),
+        "/review/breach-incidents/{incident_id}/notice-deliveries": ("POST",),
+        "/review/breach-incidents/{incident_id}/reports": ("POST",),
+        "/review/breach-reports/{report_id}/decision": ("POST",),
+        "/review/breach-reports/{report_id}/submission": ("POST",),
+        "/review/breach-reports/{report_id}/acknowledgement": ("POST",),
+    }
+    # A path served by TWO route entries (one per method). Listed apart so the one-entry-per-path rule above is not loosened for any other path.
+    DUAL_METHOD_PATHS = {
+        "/review/data-principal-requests": (("GET",), ("POST",)),
+        # INDIA-READINESS: the per-type request periods are read (GET) and a new version is set (PUT); the breach incidents are listed (GET)
+        # and declared (POST).
+        "/review/data-principal-request-periods": (("GET",), ("PUT",)),
+        "/review/breach-incidents": (("GET",), ("POST",)),
+        # Migration 0040 (option B1): preview/read (GET) and seal (POST) of a report's plain-language patient summary.
+        "/review/reports/{report_id}/patient-summary": (("GET",), ("POST",)),
     }
 
     def test_each_is_served_once_with_the_declared_method_and_the_staff_dependency(self):
@@ -681,7 +725,9 @@ class TestTheReviewRoutesAreRegisteredOnceBehindTheStaffSession:
         served = served_routes(app)
         for path, methods in self.PATHS.items():
             assert [e for e in served if e[0] == path] == [(path, methods)], path
-        assert len(router.routes) == len(self.PATHS)
+        for path, method_sets in self.DUAL_METHOD_PATHS.items():
+            assert sorted(e for e in served if e[0] == path) == sorted((path, m) for m in method_sets), path
+        assert len(router.routes) == len(self.PATHS) + sum(len(v) for v in self.DUAL_METHOD_PATHS.values())
         for route in router.routes:
             assert _get_session in [d.call for d in route.dependant.dependencies], route.path
 
@@ -704,8 +750,8 @@ class TestTheReviewRoutesAreRegisteredOnceBehindTheStaffSession:
             )
         ]
         assert (
-            len(handlers) == 31
-        )  # five writes and the three reads, plus the overnight-sprint routes (RPT-06/21/11/01, RPT-04, RPT-01) and RPT-13's audit read
+            len(handlers) == 55
+        )  # 55: 54 + the report document a sign-off reads (staff UI route 3); 54: 53 + the staff report list (one read); 53: 51 + the staff cancel-request inbox (one read); 52: 50 + the two option-B1 patient-summary routes (migration 0040: preview, seal); 50: 48 + the two BE-011 read routes (due-soon, evidence-bundle); five writes and the three reads, plus the overnight-sprint routes (RPT-06/21/11/01, RPT-04, RPT-01) and RPT-13's audit read, plus the report-render gate and the three DPDP Data Principal request routes (migration 0027)
         for handler in handlers:
             calls = [
                 n

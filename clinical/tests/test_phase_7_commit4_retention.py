@@ -186,6 +186,18 @@ def _full_chain(dao, conn, session, suffix="1", dob=_ADULT_DOB):
         )
     conn.commit()
 
+    if dob == _MINOR_DOB:
+        # The subject of these tests is the retention period a MINOR's artefacts resolve to, not guardian consent (its own file,
+        # test_india_guardian_consent.py, proves that). A minor's consent is refused without a guardian authorisation under the default
+        # `enforce` policy, so this organisation is put on the documented non-blocking `record_only` mode, as a fixture.
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO guardian_consent_policy_versions (org_id, mode, age_of_majority, verification_required, accepted_methods, "
+                "require_separate_verifier, authorisation_valid_days, legal_basis_note, set_by, set_at) "
+                "VALUES (%s, 'record_only', 18, false, ARRAY[]::text[], false, NULL, 'test fixture: the retention period is under test', %s, %s)",
+                (org_id, session.user_id, now),
+            )
+        conn.commit()
     patient_id = dao.create_patient(session, f"Test{suffix}", dob, "M")
     consent_id = dao.record_consent(session, patient_id, "testing")
     order_id = dao.create_order(

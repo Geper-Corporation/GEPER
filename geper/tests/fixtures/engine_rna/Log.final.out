@@ -1,0 +1,25 @@
+                                 Started job on |	Jan 01 00:00:00
+                             Started mapping on |	Jan 01 00:01:00
+                                    Finished on |	Jan 01 01:00:00
+       Mapping speed, Million of reads per hour |	30.00
+
+                          Number of input reads |	30000000
+                      Average input read length |	300
+                                    UNIQUE READS:
+                   Uniquely mapped reads number |	26550000
+                        Uniquely mapped reads % |	88.50%
+                          Average mapped length |	298.00
+                       Number of splices: Total |	12000000
+            Number of splices: Annotated (sjdb) |	11800000
+                       Number of splices: GT/AG |	11900000
+                       Number of splices: GC/AG |	80000
+                       Number of splices: AT/AC |	10000
+               Number of splices: Non-canonical |	10000
+                      Mismatch rate per base, % |	0.30%
+                         Deletion rate per base |	0.01%
+                        Deletion average length |	1.50
+                        Insertion rate per base |	0.01%
+                       Insertion average length |	1.30
+                             MULTI-MAPPING READS:
+        Number of reads mapped to multiple loci |	1500000
+             % of reads mapped to multiple loci |	5.00%

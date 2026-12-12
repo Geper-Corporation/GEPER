@@ -161,6 +161,7 @@ class ClientTests(unittest.TestCase):
         client = knowledge.KnowledgeClient(URL, TOKEN)
         client._http = mock.Mock()
         client._http.post.return_value = FakeResponse(status, body or {})
+        client._http.get.return_value = FakeResponse(status, body or {})
         return client
 
     def test_search_sends_contract_body_and_bearer(self):
@@ -186,6 +187,25 @@ class ClientTests(unittest.TestCase):
         client = self.client(200, {"status": "approved"})
         client.approve("12345678-1234-1234-1234-123456789012")
         self.assertTrue(client._http.post.call_args.args[0].endswith("/approve"))
+
+    def test_retire_and_list(self):
+        client = self.client(200, {"status": "retired"})
+        client.retire("12345678-1234-1234-1234-123456789012")
+        self.assertTrue(client._http.post.call_args.args[0].endswith("/retire"))
+        client = self.client(200, {"documents": [{"document_id": "d", "status": "draft"}, "junk"]})
+        self.assertEqual(client.list_documents("draft"), [{"document_id": "d", "status": "draft"}])
+        call = client._http.get.call_args
+        self.assertEqual(call.args[0], URL + "/knowledge/documents")
+        self.assertEqual(call.kwargs["params"], {"status": "draft"})
+        with self.assertRaises(knowledge.KnowledgeError):
+            client.list_documents("deleted")
+        with self.assertRaises(knowledge.KnowledgeError):
+            client.retire("../admin")
+
+    def test_the_chunk_limit_matches_geper(self):
+        self.assertEqual(knowledge.MAX_CHUNKS, 200)
+        with self.assertRaises(knowledge.KnowledgeError):
+            self.client(201).upload("T", "S", "v1", "en", [{"heading": None, "text": "x", "embedding": VECTOR}] * 201)
 
     def test_remote_http_is_refused_and_repr_hides_token(self):
         with self.assertRaises(knowledge.KnowledgeError):

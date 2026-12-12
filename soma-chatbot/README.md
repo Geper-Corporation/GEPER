@@ -187,6 +187,10 @@ python scripts/ingest_knowledge.py my-sop.md --title "Sample labelling SOP" --so
 
 `--dry-run` only chunks and prints counts, with no network call. `knowledge/synthetic/` holds made-up test documents; they are not real hospital procedures.
 
+`scripts/knowledge_admin.py list | approve <id> | retire <id>` lists the hospital's documents, approves a draft (an Approver's token) or removes a document from search (an Administrator's token; GEPER keeps the record, nothing is deleted).
+
+Trying it yourself: [docs/LAPTOP_AND_CLOUD_GPU.md](docs/LAPTOP_AND_CLOUD_GPU.md) covers a 16 GB laptop (Gemma 4 E4B, picked by `setup.ps1 -Auto`), the one end-to-end check (`scripts/check_everything.py`), the 20-question English and Hindi evaluation (`scripts/run_eval.py`), and renting a GPU in AWS Mumbai for a few hours to test 26B and the voice.
+
 ## Settings
 
 | Variable | Default |

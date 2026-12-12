@@ -40,7 +40,8 @@ UPLOAD_TIMEOUT = 300
 
 SEARCH_MIN_CHARS, SEARCH_MAX_CHARS = 2, 500
 SEARCH_MAX_LIMIT = 10
-MAX_CHUNKS = 2000
+MAX_CHUNKS = 200   # GEPER's limit per document (the table's CHECK; 200 chunks with embeddings fit its 4 MiB request limit)
+DOCUMENT_STATUSES = ("draft", "approved", "retired")
 MAX_CHUNK_CHARS = 4000
 LANGUAGES = ("en", "hi")
 
@@ -275,10 +276,16 @@ class KnowledgeClient:
         return f"KnowledgeClient({self.base_url!r})"   # never shows the token
 
     def _post(self, path, body, timeout):
+        return self._send("post", path, timeout, json=body)
+
+    def _get(self, path, timeout, params=None):
+        return self._send("get", path, timeout, params=params)
+
+    def _send(self, method, path, timeout, **kwargs):
         try:
-            response = self._http.post(
-                self.base_url + path, json=body, timeout=(CONNECT_TIMEOUT, timeout), allow_redirects=False,
-                headers={"Authorization": f"Bearer {self._token}"},
+            response = getattr(self._http, method)(
+                self.base_url + path, timeout=(CONNECT_TIMEOUT, timeout), allow_redirects=False,
+                headers={"Authorization": f"Bearer {self._token}"}, **kwargs,
             )
         except requests.Timeout:
             raise KnowledgeError("GEPER did not answer the knowledge-base request in time.")
@@ -323,10 +330,28 @@ class KnowledgeClient:
                            for c in chunks]}
         return self._post("/knowledge/documents", body, UPLOAD_TIMEOUT)
 
-    def approve(self, document_id):
+    @staticmethod
+    def _document_id(document_id):
         if not re.fullmatch(r"[0-9a-fA-F-]{32,36}", str(document_id or "")):
             raise KnowledgeError("The document id must be a UUID.")
-        return self._post(f"/knowledge/documents/{document_id}/approve", {}, SEARCH_TIMEOUT)
+        return str(document_id)
+
+    def approve(self, document_id):
+        """Approve a draft so staff can find it (an Approver's session)."""
+        return self._post(f"/knowledge/documents/{self._document_id(document_id)}/approve", {}, SEARCH_TIMEOUT)
+
+    def retire(self, document_id):
+        """Remove a document from search (an Administrator's session). GEPER keeps the row for the audit trail."""
+        return self._post(f"/knowledge/documents/{self._document_id(document_id)}/retire", {}, SEARCH_TIMEOUT)
+
+    def list_documents(self, status=None):
+        """The hospital's documents, newest first (Administrator, Approver or Auditor)."""
+        if status is not None and status not in DOCUMENT_STATUSES:
+            raise KnowledgeError(f"Status must be one of {', '.join(DOCUMENT_STATUSES)}.")
+        documents = self._get("/knowledge/documents", SEARCH_TIMEOUT, params={"status": status} if status else None).get("documents")
+        if not isinstance(documents, list):
+            raise KnowledgeError("GEPER sent a document list SOMA cannot read.")
+        return [d for d in documents if isinstance(d, dict) and d.get("document_id")]
 
 
 # ----- the model's tool -------------------------------------------------------

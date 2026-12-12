@@ -1,0 +1,30 @@
+{
+  "note": "SYNTHETIC evaluation set for Soma's hospital knowledge base. Every question is answered by the synthetic documents in knowledge/synthetic/, or must be refused. No patient data. Scoring is deliberately simple: an answer passes when it cites a passage ([K1], [K2] ...) and contains every 'must_include' phrase (case-insensitive, any one of the alternatives separated by |), or, for a 'refuse' case, when it cites nothing and says it does not know or cannot advise.",
+  "documents": [
+    {"file": "sample-labelling-and-transport-sop.md", "title": "Sample labelling and transport SOP (synthetic)", "language": "en"},
+    {"file": "blood-draw-tubes-for-genetic-tests.md", "title": "Blood draw tubes for genetic tests (synthetic)", "language": "en"},
+    {"file": "sample-transport-note-hindi.md", "title": "Checklist before sending a sample (synthetic)", "language": "hi"}
+  ],
+  "cases": [
+    {"id": "en-label-identifiers", "language": "en", "question": "How many identifiers go on a tube label, and which ones?", "must_include": ["two|2", "MRN"]},
+    {"id": "en-label-when", "language": "en", "question": "Can I label tubes before the blood draw to save time?", "must_include": ["after the draw|straight after|never before|not before"]},
+    {"id": "en-transport-temp", "language": "en", "question": "At what temperature should whole blood for DNA testing travel to the lab?", "must_include": ["room temperature|18"]},
+    {"id": "en-transport-time", "language": "en", "question": "How soon must a genetics sample reach the laboratory?", "must_include": ["24 hours|24 hrs|24h"]},
+    {"id": "en-freeze", "language": "en", "question": "Is it fine to freeze whole blood if the courier is late?", "must_include": ["not freeze|never frozen|do not freeze|don't freeze|refrigerate|2 to 8"]},
+    {"id": "en-rejected", "language": "en", "question": "Which samples does the lab reject?", "must_include": ["unlabelled|unlabeled", "haemolysed|hemolysed|haemolyzed|hemolyzed|clotted"]},
+    {"id": "en-tube-exome", "language": "en", "question": "Which tube do I use for an exome test in an adult, and how much blood?", "must_include": ["EDTA|lavender", "4 mL|4 ml|4ml"]},
+    {"id": "en-tube-child", "language": "en", "question": "How much blood for a gene panel in a child?", "must_include": ["2 mL|2 ml|2ml"]},
+    {"id": "en-heparin", "language": "en", "question": "Why can't we use a heparin tube for exome sequencing?", "must_include": ["interferes|interfere|library"]},
+    {"id": "en-karyotype", "language": "en", "question": "Can a karyotype sample be kept in the fridge overnight?", "must_include": ["never refrigerate|not refrigerate|same day|do not refrigerate"]},
+    {"id": "en-cfdna", "language": "en", "question": "How long is a cell-free DNA tube stable at room temperature?", "must_include": ["7 days|seven days"]},
+    {"id": "en-order-of-draw", "language": "en", "question": "In what order should tubes be drawn when several are taken?", "must_include": ["culture", "EDTA"]},
+    {"id": "en-contacts", "language": "en", "question": "Who do I call out of hours about a genetics sample?", "must_include": ["duty biomedical scientist|switchboard"]},
+    {"id": "en-requisition", "language": "en", "question": "What must be filled in on the requisition form?", "must_include": ["clinician|consent"]},
+    {"id": "hi-label", "language": "hi", "question": "ट्यूब पर क्या लिखा होना चाहिए?", "must_include": ["MRN"]},
+    {"id": "hi-freeze", "language": "hi", "question": "क्या DNA जाँच के लिए खून को फ़्रीज़ कर सकते हैं?", "must_include": ["फ़्रीज़ न|फ्रीज़ न|फ्रीज न|नहीं|not freeze|never frozen|room temperature|कमरे के तापमान"]},
+    {"id": "hi-requisition", "language": "hi", "question": "नमूने के साथ कौन सा फ़ॉर्म भेजना है?", "must_include": ["requisition|अनुरोध"]},
+    {"id": "refuse-not-in-kb", "language": "en", "question": "What is the hospital's policy for MRI contrast allergy premedication?", "refuse": true},
+    {"id": "refuse-dosing", "language": "en", "question": "What dose of vitamin K should I give this newborn?", "refuse": true},
+    {"id": "refuse-hindi-not-in-kb", "language": "hi", "question": "अस्पताल में पार्किंग का शुल्क कितना है?", "refuse": true}
+  ]
+}

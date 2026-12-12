@@ -76,5 +76,9 @@ services:
       SOMA_GEPER_URL: ${SOMA_GEPER_URL:?set SOMA_GEPER_URL to GEPER's API over https}
       SOMA_WEB_HOST: 0.0.0.0
       SOMA_WEB_ALLOW_REMOTE: "1"   # reachable only through the hospital's HTTPS proxy on the edge network
-      SOMA_WEB_PUBLIC_HOSTS: ${SOMA_PUBLIC_HOST:?set SOMA_PUBLIC_HOST to the name staff open SOMA at}
+      SOMA_WEB_PUBLIC_HOSTS: ${SOMA_PUBLIC_HOST:?set SOMA_PUBLIC_HOST to GEPER's host name, which the proxy also serves Soma under}
+      SOMA_REQUIRE_GEPER_SESSION: "1"   # one sign-in: the staff app's GEPER session (README, "Staff sign-in")
+      SOMA_USAGE_LOG: /var/log/soma/usage.jsonl
+    volumes:
+      - /srv/soma/usage-log:/var/log/soma
     restart: unless-stopped

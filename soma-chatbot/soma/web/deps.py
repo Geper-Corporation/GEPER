@@ -33,6 +33,8 @@ class Settings:
     extra_features: list = field(default_factory=list)
     public_hosts: list = field(default_factory=list)  # names the HTTPS proxy serves SOMA under
     knowledge_base: bool = False
+    staff_sign_in: bool = False   # hospital mode: use the staff app's GEPER session (staff_sign_in.py)
+    usage_log: str = ""           # where staff sign-in mode writes its usage log
     prefs_path: Path = None
     app_name: str = "SOMA-1"
 
@@ -59,6 +61,9 @@ class Settings:
         settings.features = listing("SOMA_WEB_FEATURES") or settings.features
         settings.extra_features = listing("SOMA_WEB_EXTRA_FEATURES") or settings.extra_features
         settings.public_hosts = [h.lower() for h in listing("SOMA_WEB_PUBLIC_HOSTS")] or settings.public_hosts
+        from .staff_sign_in import required_from_env
+        settings.staff_sign_in = required_from_env()
+        settings.usage_log = _env("SOMA_USAGE_LOG", settings.usage_log)
         return settings
 
 
@@ -114,8 +119,8 @@ class WorkspaceStore:
                 workspace.seen = now
             return workspace
 
-    def create(self):
-        token = secrets.token_urlsafe(32)
+    def create(self, token=None):
+        token = token or secrets.token_urlsafe(32)
         workspace = Workspace(self._factory())
         with self._lock:
             while len(self._items) >= self._limit:
@@ -139,6 +144,14 @@ def get_settings(request: Request) -> Settings:
 def get_workspace(request: Request) -> Workspace:
     """The caller's workspace, created on first use. The cookie is set by the guard."""
     store = request.app.state.store
+    geper_session = getattr(request.state, "geper_session", None)
+    if geper_session:
+        # Staff sign-in mode: the workspace belongs to this GEPER session, and to nobody else.
+        workspace = store.get(geper_session)
+        if workspace is None:
+            _, workspace = store.create(geper_session)
+            workspace.session.adopt_staff_session(geper_session, request.state.geper_identity)
+        return workspace
     token = request.cookies.get(SESSION_COOKIE, "")
     workspace = store.get(token)
     if workspace is None:

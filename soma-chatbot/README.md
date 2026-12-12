@@ -170,6 +170,23 @@ Without `SOMA_STT_URL` the microphone button is hidden; without `SOMA_TTS_URL` a
 
 The voice services read only local files (`HF_HUB_OFFLINE=1`). Plan on a GPU with about 16 GB for the language model plus about 8 GB for speech-to-text and the voice together. Chatterbox is MIT licensed and adds an inaudible watermark to every reply it speaks. Only use a voice sample from someone who has agreed to have their voice cloned.
 
+## Hospital knowledge base (prototype)
+
+Staff can ask Soma about the hospital's own procedures (sample labelling, tubes, transport, contacts). Soma's `search_knowledge_base` tool searches the hospital's documents in GEPER and cites the passages it used as [K1], [K2] ...; a citation that the search did not return is removed, and a Sources list is added. The tool is offered in hospital mode too, because it only talks to the local Ollama and to GEPER.
+
+- Search uses the staff member's own GEPER session, from the chat request's `Authorization: Bearer` header, for that request only. GEPER decides the hospital from that session. The token is never logged, stored or put in a prompt.
+- GEPER searches only documents that an Approver has approved. Uploads start as drafts.
+- `SOMA_GEPER_URL` must be set; without it, or without a sign-in, Soma says the knowledge base is not connected.
+- `SOMA_EMBED_MODEL` (default `bge-m3`, 1024 numbers per embedding) runs in the same Ollama: `ollama pull bge-m3`. If embedding fails, the search falls back to GEPER's full-text search.
+
+To upload a document (as an Administrator), put your GEPER session token in `SOMA_GEPER_TOKEN` (used by the ingest script only, never on the command line) and run:
+
+```powershell
+python scripts/ingest_knowledge.py my-sop.md --title "Sample labelling SOP" --source-label "Lab SOP binder" --version-label "v3" --language en
+```
+
+`--dry-run` only chunks and prints counts, with no network call. `knowledge/synthetic/` holds made-up test documents; they are not real hospital procedures.
+
 ## Settings
 
 | Variable | Default |

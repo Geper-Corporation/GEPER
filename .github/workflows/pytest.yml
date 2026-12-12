@@ -805,7 +805,8 @@ jobs:
         run: pip install -e .
 
       - name: Install dependencies
-        run: pip install psutil pytest
+        # cryptography: shared/update_package.py verifies Ed25519 update signatures (pinned as in clinical/requirements.txt)
+        run: pip install psutil pytest cryptography==50.0.2
 
       - name: Run pytest
         run: |

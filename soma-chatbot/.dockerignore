@@ -1,0 +1,16 @@
+.git
+.venv
+venv
+data
+reports
+models
+ollama
+voice
+.soma
+.soma_github_cache
+soma_github_evidence_cache.json
+*.sqlite
+*.vcf
+*.vcf.gz
+*.wav
+tests

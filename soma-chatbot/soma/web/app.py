@@ -20,6 +20,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import Busy, SomaError, __version__
 from ..backend import GeperClient
+from ..local_only import local_only
 from ..session import ChatSession, MAX_MESSAGE_CHARS
 from .deps import (
     SESSION_COOKIE, Workspace, WorkspaceStore, conversation_payload,
@@ -39,7 +40,7 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 SECURITY_HEADERS = {
     "content-security-policy": (
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
-        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
+        "connect-src 'self'; media-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'none'; "
         "frame-ancestors 'none'; form-action 'self'"
     ),
     "x-content-type-options": "nosniff",
@@ -47,7 +48,7 @@ SECURITY_HEADERS = {
     "x-frame-options": "DENY",
     "cross-origin-opener-policy": "same-origin",
     "cross-origin-resource-policy": "same-origin",
-    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+    "permissions-policy": "camera=(), microphone=(self), geolocation=(), payment=()",
 }
 
 
@@ -61,7 +62,7 @@ class Guard:
     def __init__(self, app, settings):
         self.app = app
         self.settings = settings
-        self.hosts = LOOPBACK | {settings.host.strip("[]")}
+        self.hosts = LOOPBACK | {settings.host.strip("[]")} | set(getattr(settings, "public_hosts", []) or [])
 
     async def _refuse(self, send, status, detail):
         body = json.dumps({"detail": detail, "code": "request_refused"}).encode()
@@ -180,7 +181,7 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
     def bootstrap(workspace: Workspace = Depends(get_workspace)):
         session = workspace.session
         return {
-            "app": {"name": settings.app_name, "version": __version__},
+            "app": {"name": settings.app_name, "version": __version__, "local_only": local_only()},
             "features": [f.manifest() for f in features],
             "status": status_of(workspace),
             "conversations": session.list_conversations(),

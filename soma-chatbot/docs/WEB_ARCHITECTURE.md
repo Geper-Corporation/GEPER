@@ -45,7 +45,7 @@ export function setup(ctx) {
 $env:SOMA_WEB_EXTRA_FEATURES = "my_package.lims:feature"
 ```
 
-`SOMA_WEB_FEATURES` (comma-separated) limits which built-in features load: `system,geper,files,compare,reports`.
+`SOMA_WEB_FEATURES` (comma-separated) limits which built-in features load: `system,geper,files,compare,reports,voice`.
 
 ## Extension points (`ctx.registry`)
 

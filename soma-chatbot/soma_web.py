@@ -15,6 +15,8 @@ import webbrowser
 
 import soma_agent
 from soma.backend import is_loopback
+from soma.local_only import local_only
+from soma.voice import VoiceServices
 from soma.web.app import LOOPBACK, create_app
 from soma.web.deps import Settings
 
@@ -52,7 +54,9 @@ def main():
     if not os.environ.get("SOMA_MODEL", "").strip():
         soma_agent.LLM.model = _saved_model() or soma_agent.LLM.model
 
+    voice = VoiceServices.from_env()  # refuses a voice service on an unapproved server
     app = create_app(settings, soma_agent.ask_soma, llm=soma_agent.LLM)
+    app.state.voice = voice
     if not _port_free(settings.host, settings.port):
         raise SystemExit(f"Port {settings.port} is in use. If SOMA is already running, open "
                          f"http://127.0.0.1:{settings.port}. Otherwise set SOMA_WEB_PORT to another number.")
@@ -63,6 +67,9 @@ def main():
     print(f"  Open      {url}")
     print(f"  Model     {soma_agent.LLM.model}")
     print(f"  GEPER     {settings.geper_url}")
+    print(f"  Voice     listen {voice.stt_url or 'off'}, speak {voice.tts_url or 'off'}")
+    if local_only():
+        print("  Hospital  on: online ClinVar and GitHub are switched off")
     print("  Stop      Ctrl+C\n")
     if "--no-browser" not in sys.argv:
         threading.Timer(1.2, webbrowser.open, args=(url,)).start()

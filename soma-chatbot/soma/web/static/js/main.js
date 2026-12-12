@@ -18,10 +18,16 @@ function registerCore(ctx) {
   const ask = (text) => () => bus.emit('composer:fill', text);
   registry.suggestions.add({ id: 'gene', icon: 'helix', order: 50, title: 'Ask about a gene',
     text: 'What a gene does, and which conditions it is linked to.', run: ask('What is known about the BRCA2 gene and the conditions linked to it?') });
-  registry.suggestions.add({ id: 'clinvar', icon: 'database', order: 60, title: 'Look up a variant in ClinVar',
-    text: 'Search ClinVar by rsID, accession or gene.', run: ask('Search ClinVar for rs6025.') });
-  registry.suggestions.add({ id: 'code', icon: 'code', order: 70, title: 'Explore the GEPER code',
-    text: 'Read the GEPER repository, with line-level citations.', run: ask('Explain the repository architecture of GEPER.') });
+  if (ctx.store.get().app.local_only) {
+    // Hospital mode: only the local ClinVar copy, and no GitHub.
+    registry.suggestions.add({ id: 'clinvar', icon: 'database', order: 60, title: 'Look up a gene in local ClinVar',
+      text: 'Search the local ClinVar copy by accession or gene.', run: ask('Search the local ClinVar copy for BRCA2.') });
+  } else {
+    registry.suggestions.add({ id: 'clinvar', icon: 'database', order: 60, title: 'Look up a variant in ClinVar',
+      text: 'Search ClinVar by rsID, accession or gene.', run: ask('Search ClinVar for rs6025.') });
+    registry.suggestions.add({ id: 'code', icon: 'code', order: 70, title: 'Explore the GEPER code',
+      text: 'Read the GEPER repository, with line-level citations.', run: ask('Explain the repository architecture of GEPER.') });
+  }
   registry.commands.add({ id: 'new', description: 'Start a new conversation', run: () => actions.newConversation() });
   registry.commands.add({ id: 'settings', description: 'Open settings', run: (c) => openSettings(c) });
   registry.commands.add({

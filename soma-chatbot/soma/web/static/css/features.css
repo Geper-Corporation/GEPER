@@ -144,3 +144,8 @@ details.more > div { margin-top: 8px; display: grid; gap: 8px; }
 .patient-results li { align-items: center; }
 .patient-results .patient-identity { flex: 1; border: 0; padding: 0; background: none; }
 details.records summary { font-weight: 600; color: var(--ink-2); }
+
+/* Voice: the listening notice and the read-aloud setting */
+.voice-pill { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 40; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: var(--text-sm); box-shadow: var(--shadow-sm); }
+.voice-pill[hidden] { display: none; }
+.voice-check { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); }

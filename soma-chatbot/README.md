@@ -139,6 +139,37 @@ Repository-inspection questions are answered in their existing isolated, evidenc
 
 Tests: `python -m unittest discover -s tests -v`. The end-to-end tests use a local stand-in for Ollama, so they verify what SOMA sends to the model, not GPT-OSS behaviour. Manual check with the real model: say "My name is Kim." and "Our project is called GEPER.", exit, restart, then ask "What is my name?" and "What is our project called?".
 
+## Hospital version: staff chatbot and voice bot on GEPER's servers
+
+In hospitals Soma is a staff chatbot and voice bot. Everything runs on GEPER's own servers in India: the language model (Ollama), speech-to-text (faster-whisper) and the spoken voice (Chatterbox Multilingual, cloned from a recorded voice sample). Nothing is sent to an outside service.
+
+Set `SOMA_LOCAL_ONLY=1` to turn on hospital mode. In this mode:
+
+- The online ClinVar search (NCBI, in the US) and the GitHub repository tools are turned off. Soma still checks variants against the GEPER backend.
+- Voice services must be on the same machine, or on hosts named in `SOMA_VOICE_ALLOWED_HOSTS`.
+
+Voice settings:
+
+| Variable | Meaning |
+| --- | --- |
+| `SOMA_STT_URL` | Speech-to-text service, for example `http://soma-stt:9001` |
+| `SOMA_TTS_URL` | Voice service, for example `http://soma-tts:9002` |
+| `SOMA_VOICE_ALLOWED_HOSTS` | Comma-separated hosts the two services may run on |
+| `SOMA_WEB_PUBLIC_HOSTS` | Host names staff use to reach Soma behind GEPER's proxy |
+
+Without `SOMA_STT_URL` the microphone button is hidden; without `SOMA_TTS_URL` answers are not read aloud.
+
+### Running it
+
+`deploy/docker-compose.hospital.yml` starts Ollama, the two voice services and the web app. The models and voice services sit on an internal network with no route to the internet; only the web app joins GEPER's edge network. Before starting it, place on the server:
+
+- the Ollama model under `/srv/soma/ollama` (`ollama pull gpt-oss:20b`, then create `soma-1:latest` as in "Model details")
+- a faster-whisper model folder (for example `large-v3`) under `/srv/soma/models/whisper`
+- the Chatterbox Multilingual files (`ve.pt`, `t3_mtl23ls_v2.safetensors`, `s3gen.pt`, `grapheme_mtl_merged_expanded_v1.json`) under `/srv/soma/models/chatterbox`
+- the voice sample, about 10 seconds of clean speech as WAV, at `/srv/soma/voice/sample.wav`
+
+The voice services read only local files (`HF_HUB_OFFLINE=1`). Plan on a GPU with about 16 GB for the language model plus about 8 GB for speech-to-text and the voice together. Chatterbox is MIT licensed and adds an inaudible watermark to every reply it speaks. Only use a voice sample from someone who has agreed to have their voice cloned.
+
 ## Settings
 
 | Variable | Default |

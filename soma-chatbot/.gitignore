@@ -56,3 +56,7 @@ soma_github_evidence_cache.json
 
 # Local preview settings
 .claude/launch.json
+
+# Recorded voice samples and model checkpoints for the voice services
+voice/
+*.wav

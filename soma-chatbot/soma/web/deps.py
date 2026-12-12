@@ -31,6 +31,7 @@ class Settings:
     max_workspaces: int = 10
     features: list = field(default_factory=list)   # empty means all built-in features
     extra_features: list = field(default_factory=list)
+    public_hosts: list = field(default_factory=list)  # names the HTTPS proxy serves SOMA under
     knowledge_base: bool = False
     prefs_path: Path = None
     app_name: str = "SOMA-1"
@@ -57,6 +58,7 @@ class Settings:
         settings.max_upload_mb = number("SOMA_WEB_MAX_UPLOAD_MB", settings.max_upload_mb)
         settings.features = listing("SOMA_WEB_FEATURES") or settings.features
         settings.extra_features = listing("SOMA_WEB_EXTRA_FEATURES") or settings.extra_features
+        settings.public_hosts = [h.lower() for h in listing("SOMA_WEB_PUBLIC_HOSTS")] or settings.public_hosts
         return settings
 
 

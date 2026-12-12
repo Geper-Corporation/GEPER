@@ -1,10 +1,17 @@
 import requests
 
+from soma.local_only import LeavesServers, refuse_outside
+
 BASE_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
 
 
 def search_clinvar(query: str):
     """Retrieve structured variant records from NCBI ClinVar."""
+
+    try:
+        refuse_outside("NCBI ClinVar online")
+    except LeavesServers as error:
+        return {"query": query, "source": "NCBI ClinVar", "error": str(error)}
 
     try:
         search = requests.get(

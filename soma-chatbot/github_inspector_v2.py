@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 import requests
 
+from soma.local_only import LeavesServers, refuse_outside
+
 
 # SOMA-1 GitHub Inspector V2 — read-only + disk cache.
 # Fixed scope: kislay-prasad/GEPER.
@@ -247,6 +249,10 @@ def inspect_workflow_runs(limit=10):
 
 
 def github_inspect(operation, path="", limit=10):
+    try:
+        refuse_outside("GitHub")
+    except LeavesServers as error:
+        return {"error": str(error)}
     if operation == "repo":
         return inspect_repo()
     if operation == "tree":

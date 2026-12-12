@@ -16,6 +16,7 @@ from variant_validator import validate_variant
 from soma import SomaError
 from soma.backend import GeperClient, is_loopback
 from soma.llm import OllamaChat
+from soma.local_only import OUTSIDE_TOOLS, REPOSITORY_OFF, local_only
 from soma.session import HELP, ChatSession
 from soma.tools import ToolRegistry
 from soma_memory import SomaMemory, is_recall_question
@@ -613,6 +614,12 @@ TOOL_LABELS = {
 
 # Integrations add their own tools with TOOL_REGISTRY.add(...).
 TOOL_REGISTRY = ToolRegistry()
+
+
+def active_tools():
+    """The tools offered to the model now. Hospital mode leaves out those that reach the internet."""
+    return TOOL_REGISTRY.without(OUTSIDE_TOOLS) if local_only() else TOOL_REGISTRY
+
 for _schema in TOOLS:
     _name = _schema["function"]["name"]
     TOOL_REGISTRY.add(
@@ -1291,6 +1298,12 @@ Rules:
 _load_saved_github_evidence()
 
 
+LOCAL_ONLY_NOTE = (
+    "\n\nHOSPITAL MODE: this server keeps every request inside the hospital's own servers. "
+    "Online ClinVar search and the GitHub repository reader are switched off: ignore the rules "
+    "above that mention them. Use the local ClinVar copy, and say so if asked for anything else."
+)
+
 NO_TOOLS_NOTE = (
     "\n\nNO TOOLS ARE AVAILABLE with this model. You cannot read patient records, "
     "ClinVar, GEPER or GitHub. Say so if asked, and never invent a lookup result."
@@ -1306,7 +1319,7 @@ BACKEND_NOTE = (
 
 
 def _model_reply(question, history, on_event=None, cancel=None, memory_block="", used_tools=None):
-    system = SYSTEM_PROMPT + BACKEND_NOTE
+    system = SYSTEM_PROMPT + BACKEND_NOTE + (LOCAL_ONLY_NOTE if local_only() else "")
     if memory_block:
         system += (
             "\n\nMEMORY CONTEXT (retrieved from SOMA's persistent memory; this is "
@@ -1317,7 +1330,7 @@ def _model_reply(question, history, on_event=None, cancel=None, memory_block="",
         *history,
         {"role": "user", "content": question},
     ]
-    return LLM.answer(messages, TOOL_REGISTRY, on_event=on_event, cancel=cancel,
+    return LLM.answer(messages, active_tools(), on_event=on_event, cancel=cancel,
                       no_tools_note=NO_TOOLS_NOTE, used_tools=used_tools)
 
 
@@ -1343,6 +1356,8 @@ def ask_soma(question, history=None, follow_up=False, on_event=None, cancel=None
     # evidence-only context. They must never fall through to patient memory.
     # Their answers are checked before display, so they are not streamed.
     if is_github_inspection_request(question, follow_up):
+        if local_only():
+            return REPOSITORY_OFF, False
         _status(on_event, "Reading the GEPER repository and checking citations")
         try:
             return answer_github_question(question), True
@@ -1452,6 +1467,9 @@ def ask_soma_remembered(question):
     user_msg_id = store.add_message(conv_id, "user", question)
 
     # This path never receives memory context (history, long-term facts or recall).
+    if local_only() and _routes_to_github(question, LAST_TURN_WAS_REPOSITORY):
+        store.add_message(conv_id, "assistant", REPOSITORY_OFF)
+        return REPOSITORY_OFF
     if _routes_to_github(question, LAST_TURN_WAS_REPOSITORY):
         try:
             answer = answer_github_question(question)

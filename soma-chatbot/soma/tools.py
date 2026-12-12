@@ -44,6 +44,12 @@ class ToolRegistry:
     def names(self):
         return list(self._tools)
 
+    def without(self, names):
+        """A registry with the same tools except `names` (the original is unchanged)."""
+        other = ToolRegistry()
+        other._tools = {n: t for n, t in self._tools.items() if n not in set(names)}
+        return other
+
     def schemas(self):
         return [
             {"type": "function", "function": {

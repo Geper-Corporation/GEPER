@@ -281,6 +281,8 @@ export function mountChat(ctx, host) {
     store.watch((s) => s.conversation?.context, drawContext);
     bus.on('composer:focus', () => textarea.focus());
     bus.on('composer:fill', (text) => { textarea.value = text; resize(); textarea.focus(); });
+    // Sends text as if typed, for example what the microphone heard.
+    bus.on('composer:send', (text) => { if (!store.get().busy && text?.trim()) send(text); });
     drawActions();
     drawSend();
     drawContext();

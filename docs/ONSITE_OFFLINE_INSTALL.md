@@ -110,3 +110,9 @@ Not yet tested end to end: the worker running on a read-only root filesystem wit
 (job "on-site report store contract (real MinIO)"), so the store code and the policy are tested against a real MinIO
 server, not an emulator. It is not a substitute for step 3 at the site: the hospital's MinIO version and settings may
 differ.
+
+CI tests MinIO `RELEASE.2025-04-22T22-12-26Z`, built from MinIO's source at that tag, because MinIO no longer serves
+ready-made binaries or public images. The first runs found two ways MinIO differs from Amazon S3, and both are now handled
+and tested. First, MinIO answers a version id it cannot parse with `InvalidArgument`, which the store now reads as "no such
+version". Second, MinIO lets a user who holds only `s3:GetObjectVersion` read an object without naming a version, so the
+policy in `deployment/minio/` now denies any read whose `s3:versionid` is empty.

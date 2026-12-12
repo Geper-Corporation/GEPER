@@ -511,6 +511,25 @@ class TestStatus:
         host.install("v1", confirm=True)
         assert host.status()["data"]["state"] == "too_old"
 
+    def test_the_admin_version_page_reads_exactly_what_status_writes(self, tmp_path, signer, host_and_runner):
+        # `GET /admin/system/update-status` (clinical/update_status.py) parses the status.json this tool writes. Both shapes are checked here,
+        # with real installs, so a change to either side that the other does not follow fails this test instead of showing "unreadable".
+        from clinical import update_status as page
+
+        host, _ = host_and_runner
+        status_file = os.path.join(host.root, up.STATUS_NAME)
+        assert page.read_update_status({page.STATUS_FILE_ENV: status_file})["state"] == "not_checked_yet"
+        host.status()
+        empty = page.read_update_status({page.STATUS_FILE_ENV: status_file})
+        assert empty["state"] == "ok" and empty["installed"] is None
+        host.stage(str(_package(tmp_path, signer, "2026.12", number=1)))
+        host.install("2026.12", confirm=True)
+        host.stage(str(_package(tmp_path, signer, "2026.12-sec1", number=2, kind=up.KIND_SECURITY, base_version="2026.12", urgent=True)))
+        written = host.status()
+        shown = page.read_update_status({page.STATUS_FILE_ENV: status_file})
+        assert shown == {"state": "ok", **written}
+        assert shown["installed"]["version"] == "2026.12" and shown["urgent_update_waiting"] is True
+
     def test_status_with_nothing_installed(self, root):
         report = up.Host(str(root), today=lambda: TODAY, environ={}).status()
         assert report["installed"] is None and report["data"]["state"] == "unknown"

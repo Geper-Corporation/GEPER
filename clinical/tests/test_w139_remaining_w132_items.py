@@ -358,6 +358,7 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("PUT", "/admin/organisation/retention-policy", {"retention_days": 2000, "totp_code": "123456"}),
     ("GET", "/admin/staff", None),
     ("GET", "/admin/activity", None),
+    ("GET", "/admin/system/update-status", None),  # the admin version page: the offline update status (read-only)
 )
 
 # The administrative paths whose role gate is NOT Administrator. The fixture
@@ -1841,7 +1842,8 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 125: 120 (118 + the two BE-011 read routes) + 5 for QA-BUG-010 (3 QC-correction routes) and QA-BUG-002 (2 duplicate-decision routes).
         # 132: 128 + the three read-only staff-screen routes (`/auth/me/roles`, `/review/reports`, `/clinic/orders/{id}/reports`) + the report document a sign-off reads (staff UI route 3).
         # 135: 132 + the three analysis-request routes (staff UI route 4, migration 0046).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 135, "a staff route left the list without being probed"
+        # 136: 135 + the admin version page (`GET /admin/system/update-status`, the offline update status).
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 136, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1876,7 +1878,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1080, observed  # 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1088, observed  # 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -1975,6 +1977,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("GET", "/admin/invitations"): 200,
                 ("GET", "/admin/staff"): 200,
                 ("GET", "/admin/activity"): 200,
+                ("GET", "/admin/system/update-status"): 200,  # the admin version page (no target; `not_configured` in tests)
                 ("PATCH", "/admin/organisation"): 200,
                 ("GET", "/admin/organisation/retention-policy"): 200,  # ONB-53 (option C)
             }

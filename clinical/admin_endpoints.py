@@ -1795,3 +1795,64 @@ router.add_api_route(
         422: {"model": ErrorResponse, "description": "`below_clinical_floor`, `above_maximum`, `invalid_value`, or a malformed body"},
     },
 )
+
+
+# ── THE ADMIN VERSION PAGE: the offline update status (read-only) ─────────────────────────────────────────────────────
+# Decision of the founder (2026-12-12): the clinical web app gets an admin page that shows which offline update is
+# installed, whether rollback is possible, how old the reference data is and whether an update is waiting. This is
+# that page's one route. It READS the last `status.json` the hospital's update tool wrote (shared/update_package.py,
+# docs/OFFLINE_UPDATES.md) and nothing else: installing, rolling back and checking stay the update tool's, run by IT
+# on the host. Administrator only, by `DataAccess.read_system_update_status`'s own gate; audited.
+
+
+class UpdateInstalled(BaseModel):
+    version: str
+    release_number: int
+    kind: str
+    base_version: Optional[str] = None
+    installed_at: Optional[str] = None
+
+
+class UpdateDataAge(BaseModel):
+    released_on: Optional[str] = None
+    age_days: Optional[int] = None
+    max_age_days: int
+    state: str
+
+
+class UpdateWaiting(BaseModel):
+    version: str
+    kind: str
+    urgent: bool
+    notes: str
+
+
+class SystemUpdateStatus(BaseModel):
+    state: str = Field(description="`ok`, `not_configured` (offline updates are not set up here), `not_checked_yet` or `unreadable`")
+    installed: Optional[UpdateInstalled] = None
+    rollback_available: Optional[bool] = None
+    data: Optional[UpdateDataAge] = None
+    waiting_to_install: List[UpdateWaiting] = Field(default_factory=list)
+    urgent_update_waiting: Optional[bool] = None
+    checked_at: Optional[str] = Field(default=None, description="when the update tool last wrote this status")
+
+
+@router.get(
+    "/system/update-status",
+    response_model=SystemUpdateStatus,
+    summary="The offline update status of this installation: installed version, rollback, data age, waiting updates (Administrator)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+    },
+)
+def read_system_update_status(
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> SystemUpdateStatus:
+    """`DataAccess.read_system_update_status`, and nothing else. It takes no parameter: the file it reads is set by the deployment."""
+    try:
+        report = dao.read_system_update_status(session)
+    except AuthorizationError:
+        raise _forbidden()
+    return SystemUpdateStatus(**report)

@@ -62,6 +62,7 @@ from clinical import genomic_results as _genomic_results
 from clinical import patient_summary as _patient_summary
 from clinical import password_policy as _password_policy
 from clinical import request_context
+from clinical import update_status as _update_status
 from clinical.password_policy import MAX_PASSWORD_BYTES, InvalidPasswordError
 
 if TYPE_CHECKING:
@@ -130,6 +131,7 @@ STAFF_CAPABILITIES = {
     "analysis.read": ANALYSIS_REQUEST_READ_ROLES,
     "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
     "user.roles.manage": ("Administrator",),
+    "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -150,6 +152,7 @@ STAFF_CAPABILITY_GATES = {
     "analysis.read": "read_analysis_request",
     "data_request.inbox": "get_data_principal_request_inbox",
     "user.roles.manage": "assign_role",
+    "system.update_status.read": "read_system_update_status",
 }
 STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200
@@ -7482,6 +7485,25 @@ class DataAccess:
                 }
             )
         return {"items": items, "next_before": page[-1][0] if len(rows) > lim and page else None}
+
+    # -- the offline update status an Administrator sees on the admin version page ----------------------------------------------------------
+
+    @auditable(
+        action="system_update_status_read",
+        resource_type="system_update",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,  # a status of the installation: no single resource (INDIA-READINESS audit coverage)
+    )
+    @transactional
+    def read_system_update_status(self, session: Session) -> dict[str, Any]:
+        """
+        The last offline update status the hospital's update tool wrote (`status.json`, read from the path in `GEPER_UPDATE_STATUS_FILE`):
+        what is installed, whether rollback is possible, how old the reference data is, and what is waiting to install. Administrator only.
+        It reads one file and nothing in the database; it never installs or changes anything (installing stays the update tool's, run by IT).
+        The shape is fixed whatever the file holds; see `clinical/update_status.py`.
+        """
+        self._require_role(session, "Administrator")
+        return _update_status.read_update_status()
 
     # -- the directory: users and open invitations in one list ------------------------------------------------------------------------------
 

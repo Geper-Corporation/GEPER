@@ -124,7 +124,8 @@ class TestStructure:
         # 138: 137 + 1 for `data_principal_request_inbox` (the read-only staff inbox of waiting requests).
         # 144: 140 + 3 read-only staff-screen handlers (`staff_my_roles`, `list_reports`, `list_order_reports`) + `read_report_document` (staff UI route 3).
         # 147: 144 + 3 for staff UI route 4 (`create_analysis_request`, `read_analysis_request`, `list_sample_analysis_requests`).
-        assert count == 147, f"the census of route handlers changed: {count} (was 147)"
+        # 148: 147 + 1 for the admin version page (`read_system_update_status` on `admin_endpoints.py`).
+        assert count == 148, f"the census of route handlers changed: {count} (was 148)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

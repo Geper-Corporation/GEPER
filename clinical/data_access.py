@@ -2436,6 +2436,7 @@ ORG_SCOPED_TABLES = (
     "idempotency_keys",
     # Migration 0046 (staff UI route 4): every statement against it binds `org_id = %s`.
     "analysis_requests",
+    "patient_detail_changes",  # migration 0047: who changed a patient's name, date of birth or sex, and why
     # DBP-32 / migration 0013. `test_genes` gained `org_id` (backfilled from its parent test, NOT NULL, composite FK
     # (test_id, org_id) -> tests), so it is no longer exempt: the interlock above permits an exemption only where the
     # column does not exist. Every statement against it binds org_id: the INSERT in create_test writes it and the

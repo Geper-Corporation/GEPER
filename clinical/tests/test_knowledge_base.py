@@ -217,7 +217,10 @@ class TestHttp:
         assert found.status_code == 200 and found.json() == {"results": []}
         approved = client.post(f"/knowledge/documents/{document_id}/approve", headers=headers)
         assert approved.status_code == 200 and approved.json()["status"] == "approved"
-        found = client.post("/knowledge/search", json={"search_text": "label tubes", "embedding": _vec(0), "limit": 2}, headers=headers)
+        # "label tube" (not "tubes"): the 'simple' text search does not stem, so "tubes" matches only the Transport passage. With
+        # the vector favouring Labelling and the text favouring Transport, the two fused scores tied and the order fell to the
+        # random chunk ids. Both halves now point at Labelling, so the expected first result is the only correct answer.
+        found = client.post("/knowledge/search", json={"search_text": "label tube", "embedding": _vec(0), "limit": 2}, headers=headers)
         assert found.status_code == 200, found.text
         results = found.json()["results"]
         assert results[0]["document_id"] == document_id and results[0]["heading"] == "Labelling"

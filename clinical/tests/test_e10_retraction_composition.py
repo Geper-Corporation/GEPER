@@ -115,6 +115,10 @@ RETRACTION_COMPOSITION_EXEMPT = {
     # `decide_qc_correction` (migration 0035, QA-BUG-010) matches the word 'approved', but it is the second person's decision on a request to
     # correct a FAILED QC verdict of a SAMPLE. It reads no report, `reports.state` or release event and hands nothing to a consumer.
     "decide_qc_correction",
+    # `list_knowledge_documents` (migration 0047, Soma knowledge base) matches the word 'approved', but it is a knowledge DOCUMENT's status
+    # (draft, approved, retired) and its approver columns: hospital procedure and reference text, never a patient's record or report. It reads
+    # no `reports.state` or release event and hands nothing about a person to a consumer; a document is withdrawn by retiring it.
+    "list_knowledge_documents",
     # PULLED INTO SCOPE BY THE w123 WIDENING, listed here rather than left to
     # be discovered, because an exemption nobody wrote down is the same thing
     # as a matcher that never matched.

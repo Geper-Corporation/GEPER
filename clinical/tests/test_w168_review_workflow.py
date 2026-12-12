@@ -115,6 +115,20 @@ def http_to_qc_passed(client, world, tag="a", qc="passed"):
     return {"order_id": order_id, "sample_id": sample_id, "test_id": test_id}
 
 
+# QA round 1: a 'disagree' claim must name, in the renderer's chrom:pos:ref>alt grammar, a variant this document holds in
+# the nested shape, with a classification to disagree with. The shared RUN_DOCUMENT's one variant, given that shape.
+REVIEW_RUN_DOCUMENT = {
+    **RUN_DOCUMENT,
+    "variants": [
+        {
+            "variant": {"chrom": "1", "pos": 1000, "ref": "A", "alt": "T"},
+            "candidate_interpretation": {"acmg_classification": {"classification": "Uncertain significance"}},
+        }
+    ],
+}
+DISAGREE_VARIANT_KEY = "1:1000:A>T"
+
+
 def pipeline_step(reader, world, tmp_path, flow, tag="a", name="run.vcf"):
     """What the background worker does once QC has passed: a System session for
     the organisation and ONE call to `record_pipeline_result`, on a real file
@@ -123,7 +137,7 @@ def pipeline_step(reader, world, tmp_path, flow, tag="a", name="run.vcf"):
     path.write_text(VCF_TEXT, encoding="utf-8")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     system = reader._create_system_session(world[tag]["org_id"])
-    recorded = reader.record_pipeline_result(system, uuid.UUID(flow["sample_id"]), str(path), digest, RUN_DOCUMENT)
+    recorded = reader.record_pipeline_result(system, uuid.UUID(flow["sample_id"]), str(path), digest, REVIEW_RUN_DOCUMENT)
     return {**flow, "report_id": str(recorded.report_id), "interpretation_id": str(recorded.interpretation_id)}
 
 
@@ -408,7 +422,7 @@ class TestOnlyTheRightRoleMayActAndTheRefusalIsUniform:
                 f"{base}/disagreement",
                 {
                     "interpretation_id": flow["interpretation_id"],
-                    "variant_key": "1:1000:A:T",
+                    "variant_key": DISAGREE_VARIANT_KEY,
                     "new_classification": "Likely pathogenic",
                     "reason": "r",
                 },
@@ -588,7 +602,7 @@ class TestClaimsAndBodies:
             f"/review/reports/{flow['report_id']}/disagreement",
             {
                 "interpretation_id": flow["interpretation_id"],
-                "variant_key": "1:1000:A:T",
+                "variant_key": DISAGREE_VARIANT_KEY,
                 "new_classification": "Likely pathogenic",
                 "reason": "segregation evidence",
             },
@@ -608,7 +622,7 @@ class TestClaimsAndBodies:
         path = f"/review/reports/{flow['report_id']}/disagreement"
         base = {
             "interpretation_id": flow["interpretation_id"],
-            "variant_key": "1:1000:A:T",
+            "variant_key": DISAGREE_VARIANT_KEY,
             "new_classification": "VUS",
             "reason": "r",
         }
@@ -790,7 +804,7 @@ def _disagree(client, cookies, flow):
         f"/review/reports/{flow['report_id']}/disagreement",
         {
             "interpretation_id": flow["interpretation_id"],
-            "variant_key": "1:1000:A:T",
+            "variant_key": DISAGREE_VARIANT_KEY,
             "new_classification": "Likely pathogenic",
             "reason": "this free text must never reach the audit row",
         },
@@ -812,7 +826,7 @@ class TestDeniedAttemptsAreAuditedExactlyOnce:
         assert len(denied) == 1, denied
         user_id, role, org_id, resource_type, details = denied[0]
         assert (user_id, org_id, resource_type) == (a[f"{who}_id"], a["org_id"], "reviewer_claim")
-        assert details["report_id"] == flow["report_id"] and details["variant_key"] == "1:1000:A:T"
+        assert details["report_id"] == flow["report_id"] and details["variant_key"] == DISAGREE_VARIANT_KEY
         assert "free text" not in str(details)  # the reason is clinical prose and is not logged
         assert _audit("record_disagreement", "success") == []
         # a denied attempt changes no clinical state

@@ -171,7 +171,18 @@ def _make_interpretation(dao, conn, session, run_document=None):
     run_id = uuid.uuid4()
     vcf_id = uuid.uuid4()
     interp_id = uuid.uuid4()
-    document = run_document if run_document is not None else {"variants": [{"key": "1-100-A-T"}]}
+    # QA round 1: a 'disagree' claim must name a variant the document holds, in the renderer's
+    # chrom:pos:ref>alt grammar and nested shape, with a classification to disagree with.
+    default_document = {
+        "variants": [
+            {
+                "key": "1:100:A>T",
+                "variant": {"chrom": "1", "pos": 100, "ref": "A", "alt": "T"},
+                "candidate_interpretation": {"acmg_classification": {"classification": "Uncertain Significance"}},
+            }
+        ]
+    }
+    document = run_document if run_document is not None else default_document
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO samples (sample_id, order_id, org_id, type, collected_at, collected_by, qc_status) "
@@ -235,7 +246,7 @@ class TestAmendmentDoesNotFalselyTamperTheOriginal:
             session_a,
             interpretation_id=interp_a,
             report_id=amendment,
-            variant_key="1-100-A-T",
+            variant_key="1:100:A>T",
             actor_id=interpreter_a.user_id,
             new_classification="Pathogenic",
             reason="Reclassified on the new ClinVar submission.",
@@ -324,7 +335,7 @@ class TestAReportCarriesItsOwnClaimsAndOnlyItsOwn:
             session_a,
             interpretation_id=interp_a,
             report_id=amendment,
-            variant_key="1-100-A-T",
+            variant_key="1:100:A>T",
             actor_id=interpreter_a.user_id,
             new_classification="Pathogenic",
             reason="Reclassified on the new ClinVar submission.",

@@ -1067,7 +1067,7 @@ class TestEveryOrganisationScopedTable:
         # guardian_authorisation_events), request periods (1: data_principal_request_period_versions) and the breach ledger (6: breach_incidents, breach_evidence,
         # breach_reports, breach_report_events, breach_affected_persons, breach_notice_deliveries)
         # MIGRATION 0040 (option B1): 59 -> 60; the new one is `patient_report_summaries`
-        assert len(tables) == 63 and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
+        assert len(tables) == 64 and "patient_detail_changes" in tables and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
             for t in tables
@@ -1111,7 +1111,8 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0044: `directory_listings` is closed to both roles, so the readable count does not change
         # MIGRATION 0045: `record_provenance` is read by both roles (written by neither): one more
         # MIGRATION 0046: `analysis_requests` is read by both roles: one more
-        assert readable == (59 if role == "web" else 58)  # MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        # MIGRATION 0047: `patient_detail_changes` is read by both roles: one more
+        assert readable == (60 if role == "web" else 59)  # MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1882,6 +1883,8 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 or (privilege == "UPDATE" and attname in ANALYSIS_REQUEST_STATUS_COLUMNS)
             ):
                 continue  # MIGRATION 0046 (staff UI route 4): a NEW table: both roles read and insert, and update the status columns only
+            if relname == "patient_detail_changes" and attname is None and privilege in ("SELECT", "INSERT"):
+                continue  # MIGRATION 0047: a NEW insert-only table: both roles read and insert, never UPDATE or DELETE
             if (relname, attname, privilege) == ("orders", "cancellation_reason", "UPDATE"):
                 continue  # MIGRATION 0041: a NEW column (not in the snapshot): the reason is set by the cancellation, by the request and background roles
             if relname == "patient_logins" and attname is not None and attname not in ("auth_verified_at", "phone", "phone_verified_at") and privilege == "UPDATE":

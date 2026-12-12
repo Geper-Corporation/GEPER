@@ -132,6 +132,7 @@ STAFF_CAPABILITIES = {
     "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
     "user.roles.manage": ("Administrator",),
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
+    "patient.details.update": ("Orderer",),  # correct a patient's name, date of birth or sex (`PATCH /clinic/patients/{patient_id}`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -153,11 +154,13 @@ STAFF_CAPABILITY_GATES = {
     "data_request.inbox": "get_data_principal_request_inbox",
     "user.roles.manage": "assign_role",
     "system.update_status.read": "read_system_update_status",
+    "patient.details.update": "update_patient_details",
 }
 STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200
 STAFF_LIST_MAX_OFFSET = 1_000_000_000  # AUTH-09: well inside bigint; beyond it a list is not being paged
 STAFF_PATIENT_NAME_MAX = 300  # AUTH-09
+PATIENT_DETAIL_CHANGE_REASON_MAX = 1000  # migration 0047: why a patient's details were corrected
 # QA-BUG-001 (docs/qa/BUG_REPORT.md, approved requirement "reject `dob > today`"): a date of birth is never later than TODAY, where today is the
 # date of the service's injected clock (UTC); the system has no per-organisation timezone to read a local date from. The age bound below is
 # the report's "ideally also an upper age sanity bound": the longest verified human lifespan is 122 years, so a date more than 150 years back
@@ -7821,6 +7824,107 @@ class DataAccess:
                 (session.org_id, patient_id, [c["patient_id"] for c in candidates], decision_reason, session.user_id, now),
             )
         return patient_id
+
+    @auditable(
+        action="patient_details_updated",
+        resource_type="patient",
+        requires_session=True,
+        resource_id_param="patient_id",
+        denied_on=(NotFoundError,),
+        # AUTH-07: the audit row names the patient and WHICH fields changed, never their values; the values before and after, and the
+        # reason, are in `patient_detail_changes` (migration 0047). The reason's text is free text, so only whether one was given.
+        details_builder=lambda params, result: {
+            "fields": sorted(k for k in ("name", "dob", "sex") if params.get(k) is not None),
+            "reason_recorded": bool(str(params.get("reason") or "").strip()),
+        },
+    )
+    @transactional
+    def update_patient_details(
+        self,
+        session: Session,
+        patient_id: uuid.UUID,
+        reason: Any,
+        name: Any = None,
+        dob: Any = None,
+        sex: Any = None,
+    ) -> dict[str, Any]:
+        """
+        Correct a patient's name, date of birth or sex, in the caller's organisation. ORDERER ONLY, the role that registers patients
+        (`create_patient`); the gate is the first statement. A reason is required. Each correction is recorded in `patient_detail_changes`
+        with the details before and after, who made it and when; the patient row is then updated in place. The same checks as
+        registration apply to the new values (name length, an ISO date that is not in the future or too old, M/F/O/U). If the corrected
+        details match another active patient of the organisation, `PossibleDuplicatePatientError` is raised and nothing is written.
+        A request that changes nothing is refused (ValueError). Returns the patient's id and corrected details.
+        """
+        self._require_role(session, "Orderer")
+        if name is None and dob is None and sex is None:
+            raise ValueError("Give at least one of name, dob or sex to change.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A reason for the correction is required.")
+        if len(reason) > PATIENT_DETAIL_CHANGE_REASON_MAX or "\x00" in reason:
+            raise ValueError(f"The reason is at most {PATIENT_DETAIL_CHANGE_REASON_MAX} characters and cannot contain NUL bytes.")
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("A patient name cannot be empty.")
+            if len(name) > STAFF_PATIENT_NAME_MAX or "\x00" in name:
+                raise ValueError(f"A patient name is at most {STAFF_PATIENT_NAME_MAX} characters and cannot contain NUL bytes.")
+        if dob is not None:
+            if isinstance(dob, str):
+                try:
+                    dob = _datetime.date.fromisoformat(dob)
+                except ValueError:
+                    raise ValueError("Date of birth must be an ISO-8601 date (YYYY-MM-DD).")
+            if isinstance(dob, _datetime.datetime) or not isinstance(dob, _datetime.date):
+                raise ValueError("Date of birth must be a date (YYYY-MM-DD).")
+            today = self._dob_today(session)
+            if dob > today:
+                raise ValueError("Date of birth cannot be in the future.")
+            try:
+                oldest = today.replace(year=today.year - PATIENT_MAX_AGE_YEARS)
+            except ValueError:
+                oldest = today.replace(year=today.year - PATIENT_MAX_AGE_YEARS, day=28)
+            if dob < oldest:
+                raise ValueError(f"Date of birth cannot be more than {PATIENT_MAX_AGE_YEARS} years ago.")
+        if sex is not None and sex not in ("M", "F", "O", "U"):
+            raise ValueError("Sex must be one of M/F/O/U.")
+
+        current = self._query_one(
+            "SELECT name, dob, sex FROM patients WHERE org_id = %s AND patient_id = %s FOR NO KEY UPDATE",
+            (session.org_id, patient_id),
+        )
+        if current is None:
+            raise NotFoundError(f"Patient {patient_id} not found")
+        before_name, before_dob, before_sex = current
+        after_name = before_name if name is None else name
+        after_dob = before_dob if dob is None else dob
+        after_sex = before_sex if sex is None else sex
+        if (after_name, after_dob, after_sex) == (before_name, before_dob, before_sex):
+            raise ValueError("These are already the patient's details; nothing to change.")
+
+        # The same serialisation as registration (QA-BUG-002), on the CORRECTED details, so a correction and a registration of the same
+        # person at the same moment cannot both miss each other.
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (patient_registration_lock_key(session.org_id, after_dob, after_sex, after_name),),
+        )
+        others = [c for c in self._duplicate_patient_candidates(session, after_name, after_dob, after_sex) if c["patient_id"] != patient_id]
+        if others:
+            raise PossibleDuplicatePatientError(others)
+
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO patient_detail_changes (org_id, patient_id, previous_name, previous_dob, previous_sex, new_name, new_dob, new_sex, "
+            "reason, changed_by, changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                session.org_id, patient_id, before_name, before_dob, before_sex, after_name, after_dob, after_sex,
+                reason.strip(), session.user_id, now,
+            ),
+        )
+        self._execute(
+            "UPDATE patients SET name = %s, dob = %s, sex = %s WHERE org_id = %s AND patient_id = %s",
+            (after_name, after_dob, after_sex, session.org_id, patient_id),
+        )
+        return {"patient_id": patient_id, "name": after_name, "dob": after_dob, "sex": after_sex}
 
     def _dob_today(self, session: Session) -> "_datetime.date":
         """

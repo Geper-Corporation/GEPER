@@ -43,8 +43,9 @@ LICENCE_NOTES = {
     "clinvar": "NCBI ClinVar: public domain (US government work); redistribution allowed. Cite ClinVar.",
     "dbsnp": "NCBI dbSNP: public domain (US government work); redistribution allowed. Cite dbSNP.",
     "thousand_genomes_sas": (
-        "1000 Genomes Project (IGSR) phase 3: released for free use. This bundle copies the data directly rather than "
-        "through Ensembl, so check IGSR's current data-use statement before giving the bundle to a hospital."
+        "1000 Genomes Project (IGSR) phase 3: released for free use under EMBL-EBI's terms; no restriction on "
+        "redistributing these aggregate allele counts was found (IGSR pages re-read 2026-12-12). Cite the 1000 Genomes "
+        "Project (Nature 2015) and IGSR. See docs/1000GENOMES_SAS_LICENCE_VERIFICATION.md, section (f)."
     ),
     "clingen_erepo": "ClinGen Evidence Repository: CC0. Redistribution allowed.",
     "mavedb": (

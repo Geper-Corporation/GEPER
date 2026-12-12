@@ -250,6 +250,12 @@ def _aws_error_code(exc: Exception) -> str:
     return str((response.get("Error") or {}).get("Code", ""))
 
 
+def _aws_error_mentions_version(exc: Exception) -> bool:
+    response = getattr(exc, "response", None) or {}
+    error = response.get("Error") or {}
+    return "version" in str(error.get("Message", "")).lower() or str(error.get("ArgumentName", "")).lower() == "versionid"
+
+
 class S3ObjectStore:
     """Amazon S3 with Object Lock. The bucket must have versioning and Object Lock enabled; this class refuses to run if S3 does
     not return a version id. Takes NO endpoint override (see the module docstring): other providers are not claimed."""
@@ -308,6 +314,10 @@ class S3ObjectStore:
             code = _aws_error_code(exc)
             if code in ("NoSuchKey", "NoSuchVersion", "404", "NotFound"):
                 raise ArtifactObjectMissing(f"no such object: {kwargs.get('Key')}") from None
+            if code == "InvalidArgument" and kwargs.get("VersionId") and _aws_error_mentions_version(exc):
+                # A version id the store cannot parse names no version that exists. MinIO (and Amazon S3) answer 400
+                # InvalidArgument here, not NoSuchVersion; measured against MinIO by scripts/run_minio_contract.sh.
+                raise ArtifactObjectMissing(f"no such object version: {kwargs.get('Key')}") from None
             raise ArtifactStoreUnavailable(f"S3 {name} failed ({code or type(exc).__name__})") from None
 
     def put_immutable(self, key: str, data: bytes, sha256: str, retain_until: _datetime.datetime) -> StoredObject:

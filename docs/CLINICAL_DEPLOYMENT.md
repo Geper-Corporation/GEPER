@@ -136,11 +136,13 @@ write, a SHA-256 the store verifies, read-back by version id, retention that can
   credential chain is never used, and `AWS_ENDPOINT_URL` is still refused. These settings are refused with `CLINICAL_ARTIFACT_STORE=s3`.
 * **TLS** is always verified. If a hospital CA signs the store's certificate, mount it into the container and name it with
   `CLINICAL_ARTIFACT_S3_CA_BUNDLE` (the overlay's `CLINICAL_ARTIFACT_S3_CA_BUNDLE_IN_CONTAINER`).
-* **The GEPER user's policy** (MinIO accepts S3 policy JSON) allows only what the code calls, on the bucket and prefix:
-  `s3:PutObject`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:PutObjectRetention`, `s3:GetObjectRetention`,
-  `s3:PutObjectLegalHold`, `s3:GetObjectLegalHold`, `s3:ListBucketVersions`, `s3:GetBucketVersioning` and
-  `s3:GetBucketObjectLockConfiguration`, and **denies** `s3:DeleteObject`, `s3:DeleteObjectVersion`,
-  `s3:BypassGovernanceRetention`, `s3:PutBucketObjectLockConfiguration`, `s3:PutBucketVersioning` and `s3:PutBucketPolicy`.
+* **The GEPER user's policy** (MinIO accepts S3 policy JSON) is `deployment/minio/geper-user-policy.json`. It allows only what
+  the code calls, on the bucket and prefix: `s3:PutObject`, `s3:GetObjectVersion`, `s3:PutObjectRetention`,
+  `s3:GetObjectRetention`, `s3:PutObjectLegalHold`, `s3:GetObjectLegalHold`, `s3:ListBucketVersions`, `s3:GetBucketVersioning`
+  and `s3:GetBucketObjectLockConfiguration`. It **denies** a write without an Object Lock mode, a read without a version id
+  (MinIO otherwise lets `s3:GetObjectVersion` read the latest version unpinned, as the first CI contract run showed; MinIO
+  always sets `s3:versionid`, to an empty string when none is given, so the policy denies that case as well as a missing key), and
+  `s3:DeleteObject`, `s3:DeleteObjectVersion`, `s3:BypassGovernanceRetention`, tagging and bucket administration.
 * **Lock mode on premises.** In `GOVERNANCE` mode a MinIO administrator with bypass rights can still delete a locked version; in
   `COMPLIANCE` mode nobody can until the date passes. Whoever controls the server's disks can always destroy the data, which no
   object lock prevents, so an on-site store also needs an off-host replica (MinIO bucket replication to a second site, itself

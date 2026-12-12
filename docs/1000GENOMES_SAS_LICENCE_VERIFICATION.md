@@ -132,6 +132,35 @@ disqualifying answer, which this is not.
 - `geper/tests/test_thousand_genomes_sas.py`, `geper/tests/test_indian_population_frequency.py` -- unit/integration tests.
 - `geper/DATA_SOURCE_LICENSE_AUDIT.md`, `geper/PACKAGING_REDISTRIBUTION_LICENSE_AUDIT.md` -- prior audits that reference this module without themselves fetching its licence (the gap this document closes).
 
+## (f) Redistribution inside the offline bundle (checked 2026-12-12)
+
+The offline bundle (`geper/build_offline_bundle.py sas`) does not use Ensembl. It reads IGSR's own phase 3 VCFs and keeps
+**only allele counts per South Asian sub-population** (GIH, PJL, BEB, STU, ITU and the SAS total) at each site. No sample
+identifier and no individual genotype is written to the bundle. The question was whether those counts may be copied to a
+hospital's server.
+
+IGSR's pages were read again on 2026-12-12. What they say, in summary (the quotes in (b) are unchanged):
+
+- The IGSR disclaimer page: EMBL-EBI's terms of use apply; the data comes from many original owners and users must not
+  infringe their rights; the data is available without embargo; for reuse, see the data reuse statement; cite the
+  resource as usual; questions about terms go to the IGSR helpdesk.
+- The IGSR FAQ: the data is made available according to the Fort Lauderdale Agreement.
+- The phase 3 data collection page: no separate licence; it points to the reuse information and asks for the 2015
+  Consortium paper to be cited.
+- The sample collection principles page: the samples were collected for unrestrained public access, and the donors'
+  consent covers use by academic, commercial and government entities.
+- EMBL-EBI's terms of use, as quoted in (b): no additional restrictions on use or redistribution beyond those of the
+  original data owners.
+
+**Finding.** Nothing read restricts copying aggregate allele counts from phase 3 into a hospital's local bundle, and
+nothing limits it to non-commercial use. The conditions found are: cite the 1000 Genomes Project (the 2015 Nature paper)
+and IGSR wherever the bundle's numbers are shown, and do not present the data as GEPER's own. The report already names
+"1000 Genomes SAS (offline bundle)" with its release in the provenance section.
+
+**What this is not.** It is a reading of public web pages, not a written permission. A written confirmation from the
+IGSR helpdesk would turn "no restriction found" into an explicit yes. That request is for the GEPER owner to send; it
+has not been sent.
+
 ## Scope note
 
 Verification only, as instructed -- no code was changed to produce this

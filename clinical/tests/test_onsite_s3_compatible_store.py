@@ -303,6 +303,29 @@ class TestTheStoreItself:
         assert store._s3().meta.endpoint_url == ENDPOINT
 
 
+class TestAMalformedVersionIdIsMissingNotAnOutage:
+    """MinIO answers a version id it cannot parse with 400 InvalidArgument, not NoSuchVersion (scripts/run_minio_contract.sh,
+    first real-MinIO run). That names no existing version, so it is 'missing'; any other InvalidArgument stays 'unavailable'."""
+
+    def test_an_unparseable_version_id_reads_as_missing(self):
+        store, stub = _stubbed_store()
+        stub.add_client_error(
+            "get_object", service_error_code="InvalidArgument", service_message="Invalid version id specified",
+            http_status_code=400, expected_params={"Bucket": "signed-reports", "Key": "geper/final/a", "VersionId": "v-nope"},
+        )
+        with stub, pytest.raises(astore.ArtifactObjectMissing):
+            store.read("final/a", "v-nope")
+
+    def test_an_invalid_argument_about_something_else_is_still_unavailable(self):
+        store, stub = _stubbed_store()
+        stub.add_client_error(
+            "get_object", service_error_code="InvalidArgument", service_message="Invalid range",
+            http_status_code=400, expected_params={"Bucket": "signed-reports", "Key": "geper/final/a", "VersionId": "v-1"},
+        )
+        with stub, pytest.raises(astore.ArtifactStoreUnavailable):
+            store.read("final/a", "v-1")
+
+
 class TestTheOnSiteProviderAddsOnlyReadOnlyBucketChecks:
     """The on-site class reuses every object call of the Amazon provider; the only S3 operations it adds are two bucket reads."""
 

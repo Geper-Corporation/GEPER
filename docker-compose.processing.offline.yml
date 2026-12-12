@@ -1,0 +1,36 @@
+# =============================================================================
+# docker-compose.processing.offline.yml -- NO-INTERNET SITE (overlay)
+# =============================================================================
+# An OVERLAY on docker-compose.processing.yml for a hospital whose GEPER host has no internet access. It changes the engine worker
+# only, in three ways:
+#   * it runs the offline image (`geper:bridge-ready`, built by scripts/build_bridge_ready.sh from a model-cache seed), whose models
+#     are inside the image at /app/model_cache_seed;
+#   * it points every model cache at that seed and tells HuggingFace never to go online;
+#   * it switches the six reference lookups to the local data bundle (geper/OFFLINE_MODE.md), mounted read-only.
+#
+#   docker compose -f docker-compose.processing.yml -f docker-compose.processing.offline.yml --env-file .env.processing up -d
+#
+# Step-by-step (what to download once, on a connected machine, and what to carry in): docs/ONSITE_OFFLINE_INSTALL.md.
+# Nothing here downloads anything. If the image or the bundle is missing, the stack refuses to start or the lookups report an error;
+# it never falls back to the internet.
+# =============================================================================
+
+services:
+  processing-worker:
+    image: ${GEPER_OFFLINE_IMAGE:-geper:bridge-ready}
+    environment:
+      # The seed baked into the image (Dockerfile.bridge-ready). These REPLACE the base file's /data/hf_cache: in offline mode the
+      # writable HuggingFace volume would be an empty cache, and a miss there must not be mistaken for "download it".
+      GEPER_CACHE_DIR: /app/model_cache_seed
+      HF_HUB_CACHE: /app/model_cache_seed
+      HF_HOME: /app/model_cache_seed
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+      # The reference data bundle (geper/build_offline_bundle.py), read-only at /data/offline_bundle.
+      GEPER_OFFLINE_MODE: "on"
+      GEPER_OFFLINE_BUNDLE_DIR: /data/offline_bundle
+      GEPER_OFFLINE_MAX_AGE_DAYS: ${GEPER_OFFLINE_MAX_AGE_DAYS:-45}
+      GEPER_OFFLINE_STALE_POLICY: ${GEPER_OFFLINE_STALE_POLICY:-refuse}
+    volumes:
+      - ${GEPER_OFFLINE_BUNDLE_HOST_DIR:?set GEPER_OFFLINE_BUNDLE_HOST_DIR to the host directory that holds the unpacked data bundle (the one with manifest.json)}:/data/offline_bundle:ro

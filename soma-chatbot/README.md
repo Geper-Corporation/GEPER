@@ -166,7 +166,7 @@ Without `SOMA_STT_URL` the microphone button is hidden; without `SOMA_TTS_URL` a
 - the Ollama model under `/srv/soma/ollama`: run `deploy/prepare-model.sh` (or `--fallback` for E4B) on a GEPER machine that may download, then copy the folder over
 - a faster-whisper model folder (for example `large-v3`) under `/srv/soma/models/whisper`
 - the Chatterbox Multilingual files (`ve.pt`, `t3_mtl23ls_v2.safetensors`, `s3gen.pt`, `grapheme_mtl_merged_expanded_v1.json`) under `/srv/soma/models/chatterbox`
-- the voice sample, about 10 seconds of clean speech as WAV, at `/srv/soma/voice/sample.wav`
+- optionally, another voice sample (about 10 seconds of clean speech as WAV) at `/srv/soma/voice/sample.wav`, with `SOMA_TTS_VOICE_SAMPLE=/voice/sample.wav`. Without it SOMA speaks in the bundled prototype voice, `voice_services/voices/soma-male.wav` (the founder's own recording, kept in git for the prototype; remove it from the repository's history before the repository is shared more widely or goes to production)
 
 The voice services read only local files (`HF_HUB_OFFLINE=1`). Plan on a GPU with about 20 GB for Gemma 4 26B plus its context cache, or about 10 GB for E4B, plus about 8 GB for speech-to-text and the voice together. Ollama is pinned to the release in `soma/model.json`. After the stack starts, run `python scripts/check_model.py --url http://ollama:11434` from the soma-web container; staff should not use a model that fails it. Chatterbox is MIT licensed and adds an inaudible watermark to every reply it speaks. Only use a voice sample from someone who has agreed to have their voice cloned.
 

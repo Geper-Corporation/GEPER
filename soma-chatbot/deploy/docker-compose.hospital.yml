@@ -10,7 +10,8 @@
 #   /srv/soma/ollama          Ollama's model folder with soma-1:latest (deploy/prepare-model.sh builds it)
 #   /srv/soma/models/whisper  a faster-whisper model, for example large-v3
 #   /srv/soma/models/chatterbox  the Chatterbox Multilingual checkpoint
-#   /srv/soma/voice/sample.wav   the recorded voice sample (never in git)
+#   /srv/soma/voice/sample.wav   optional: another voice sample; without one SOMA uses the bundled prototype voice
+#                                (voice_services/voices/soma-male.wav, set SOMA_TTS_VOICE_SAMPLE=/voice/sample.wav to use yours)
 
 name: soma-hospital
 
@@ -56,7 +57,7 @@ services:
     networks: [models]
     environment:
       SOMA_TTS_MODEL_DIR: /models/chatterbox
-      SOMA_TTS_VOICE_SAMPLE: /voice/sample.wav
+      SOMA_TTS_VOICE_SAMPLE: ${SOMA_TTS_VOICE_SAMPLE:-}
     volumes:
       - /srv/soma/models/chatterbox:/models/chatterbox:ro
       - /srv/soma/voice:/voice:ro

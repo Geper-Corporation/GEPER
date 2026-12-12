@@ -4,9 +4,9 @@ SOMA-1 is a locally run AI assistant prototype built around Ollama. The Python a
 
 ## What a teammate gets from GitHub
 
-Cloning this repository downloads the **Python source code and setup files**, not the GPT-OSS model weights. The Windows setup script downloads the model separately through Ollama and creates the local alias `soma-1:latest`.
+Cloning this repository downloads the **Python source code and setup files**, not the model weights. Soma's model is Gemma 4 26B (A4B), named in `soma/model.json`. The Windows setup script downloads the model separately through Ollama and creates the local alias `soma-1:latest`.
 
-The model is approximately 13 GB to download. Each teammate needs enough disk space and suitable hardware to run it.
+The model is about 16 to 19 GB to download. On a smaller GPU, `.\setup.ps1 -Fallback` uses Gemma 4 E4B instead (about 7 to 10 GB). Each teammate needs enough disk space and suitable hardware to run it.
 
 ## Quick start (Windows)
 
@@ -28,7 +28,7 @@ The model is approximately 13 GB to download. Each teammate needs enough disk sp
 
    This opens the web interface at http://127.0.0.1:8765. For the terminal version run `soma_agent.py` instead.
 
-The setup script checks Ollama, downloads `gpt-oss:20b` if needed, creates the `soma-1:latest` Ollama alias, and prepares a Python virtual environment.
+The setup script checks Ollama, downloads `gemma4:26b` (or `gemma4:e4b` with `-Fallback`) if needed, creates the `soma-1:latest` Ollama alias, warns if Ollama does not list tool support for it, and prepares a Python virtual environment. Then run `scripts\check_model.py` to confirm the model calls Soma's tools in English and Hindi.
 
 If PowerShell blocks local scripts, run this once in that PowerShell window, then retry setup:
 
@@ -137,7 +137,7 @@ If the database cannot be opened SOMA warns and continues with non-persistent me
 
 Repository-inspection questions are answered in their existing isolated, evidence-only path; they are recorded in the conversation but do not receive memory context.
 
-Tests: `python -m unittest discover -s tests -v`. The end-to-end tests use a local stand-in for Ollama, so they verify what SOMA sends to the model, not GPT-OSS behaviour. Manual check with the real model: say "My name is Kim." and "Our project is called GEPER.", exit, restart, then ask "What is my name?" and "What is our project called?".
+Tests: `python -m unittest discover -s tests -v`. The end-to-end tests use a local stand-in for Ollama, so they verify what SOMA sends to the model, not Gemma's behaviour; `scripts/check_model.py` is the check against the real model. Manual check with the real model: say "My name is Kim." and "Our project is called GEPER.", exit, restart, then ask "What is my name?" and "What is our project called?".
 
 ## Hospital version: staff chatbot and voice bot on GEPER's servers
 
@@ -163,12 +163,12 @@ Without `SOMA_STT_URL` the microphone button is hidden; without `SOMA_TTS_URL` a
 
 `deploy/docker-compose.hospital.yml` starts Ollama, the two voice services and the web app. The models and voice services sit on an internal network with no route to the internet; only the web app joins GEPER's edge network. Before starting it, place on the server:
 
-- the Ollama model under `/srv/soma/ollama` (`ollama pull gpt-oss:20b`, then create `soma-1:latest` as in "Model details")
+- the Ollama model under `/srv/soma/ollama`: run `deploy/prepare-model.sh` (or `--fallback` for E4B) on a GEPER machine that may download, then copy the folder over
 - a faster-whisper model folder (for example `large-v3`) under `/srv/soma/models/whisper`
 - the Chatterbox Multilingual files (`ve.pt`, `t3_mtl23ls_v2.safetensors`, `s3gen.pt`, `grapheme_mtl_merged_expanded_v1.json`) under `/srv/soma/models/chatterbox`
 - the voice sample, about 10 seconds of clean speech as WAV, at `/srv/soma/voice/sample.wav`
 
-The voice services read only local files (`HF_HUB_OFFLINE=1`). Plan on a GPU with about 16 GB for the language model plus about 8 GB for speech-to-text and the voice together. Chatterbox is MIT licensed and adds an inaudible watermark to every reply it speaks. Only use a voice sample from someone who has agreed to have their voice cloned.
+The voice services read only local files (`HF_HUB_OFFLINE=1`). Plan on a GPU with about 20 GB for Gemma 4 26B plus its context cache, or about 10 GB for E4B, plus about 8 GB for speech-to-text and the voice together. Ollama is pinned to the release in `soma/model.json`. After the stack starts, run `python scripts/check_model.py --url http://ollama:11434` from the soma-web container; staff should not use a model that fails it. Chatterbox is MIT licensed and adds an inaudible watermark to every reply it speaks. Only use a voice sample from someone who has agreed to have their voice cloned.
 
 ## Hospital knowledge base (prototype)
 
@@ -218,9 +218,12 @@ $env:SOMA_GEPER_SRC = "C:\path\to\GEPER"
 
 ## Model details
 
-- Base model: `gpt-oss:20b`
+- Base model: `gemma4:26b` (Gemma 4 26B A4B, a mixture-of-experts model with about 3.8 billion active parameters); fallback `gemma4:e4b`
 - Local SOMA alias: `soma-1:latest`
 - The alias is created locally from the base model. It is not a separately trained or fine-tuned model.
+- Licence: Gemma 4 is released under Apache 2.0 ([model card](https://ai.google.dev/gemma/docs/core/model_card_4)). Check the licence shipped with the downloaded weights before a hospital deployment.
+- `soma/model.json` names the model, the fallback and the pinned Ollama release; change it there, not in the scripts.
+- Earlier versions of Soma used `gpt-oss:20b`. Hindi answers and clinical wording are still to be compared against it on an evaluation set before Gemma is used with staff.
 - Model weights are downloaded by Ollama, not stored in this Git repository.
 
 ## GitHub repository inspection

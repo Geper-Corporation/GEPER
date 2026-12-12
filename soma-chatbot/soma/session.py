@@ -217,6 +217,16 @@ class ChatSession:
             self.identity = None
         return Reply("Signed in to GEPER. Next: /patient <patient-uuid>")
 
+    def adopt_staff_session(self, token, identity):
+        """Staff sign-in mode: this workspace uses the staff app's GEPER session."""
+        self.client.adopt(token)
+        with self._lock:
+            self.account = (identity or {}).get("user_id")
+        try:
+            self.identity = self.client.signing_identity()
+        except SomaError:
+            self.identity = None
+
     def logout(self):
         self.client.logout()
         with self._lock:

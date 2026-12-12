@@ -2,11 +2,16 @@
 
 Runs Chatterbox Multilingual (Resemble AI, MIT licence, English and Hindi among
 its languages) on this server. The voice comes from SOMA_TTS_VOICE_SAMPLE, a
-clean recording of about ten seconds of the person whose voice SOMA uses, kept
-on this server and never in git. Text is spoken and dropped; nothing is logged
-or stored.
+clean recording of about ten seconds of the person whose voice SOMA uses. Text
+is spoken and dropped; nothing is logged or stored.
 
-    SOMA_TTS_VOICE_SAMPLE  WAV recording of the voice to use, required
+PROTOTYPE DEFAULT: with SOMA_TTS_VOICE_SAMPLE unset, SOMA speaks in the voice in
+voice_services/voices/soma-male.wav, the founder's own recording, kept in git by
+their choice so a fresh clone already has a voice. Remove it from the
+repository's history before the repository is shared more widely or goes to
+production, and set SOMA_TTS_VOICE_SAMPLE to a sample kept on the server.
+
+    SOMA_TTS_VOICE_SAMPLE  WAV recording of the voice to use (default: the bundled voice above)
     SOMA_TTS_MODEL_DIR     folder with the Chatterbox Multilingual checkpoint, required (no download)
     SOMA_TTS_DEVICE        cuda (default) or cpu
 
@@ -65,8 +70,16 @@ def create_app(engine):
     return app
 
 
+DEFAULT_VOICE_SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voices", "soma-male.wav")
+
+
+def voice_sample_path() -> str:
+    """SOMA_TTS_VOICE_SAMPLE when set, otherwise the bundled prototype voice."""
+    return os.environ.get("SOMA_TTS_VOICE_SAMPLE", "").strip() or DEFAULT_VOICE_SAMPLE
+
+
 def from_environment():
-    sample = os.environ.get("SOMA_TTS_VOICE_SAMPLE", "").strip()
+    sample = voice_sample_path()
     model_dir = os.environ.get("SOMA_TTS_MODEL_DIR", "").strip()
     if not sample or not os.path.isfile(sample):
         raise SystemExit("Set SOMA_TTS_VOICE_SAMPLE to the WAV recording of the voice SOMA should use.")

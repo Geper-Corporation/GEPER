@@ -13,4 +13,5 @@ soma_github_evidence_cache.json
 *.vcf
 *.vcf.gz
 *.wav
+!voice_services/voices/soma-male.wav
 tests

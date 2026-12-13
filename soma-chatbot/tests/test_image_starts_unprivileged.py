@@ -41,9 +41,20 @@ class DockerfileGivesTheRuntimeUserItsFolders(unittest.TestCase):
         lines = (HERE / "Dockerfile").read_text(encoding="utf-8").splitlines()
         user_at = next(i for i, line in enumerate(lines) if line.startswith("USER "))
         prepared = "\n".join(lines[:user_at])
-        for folder in ("/srv/.soma", "/srv/reports", "/srv/.soma_github_cache"):
+        for folder in ("/srv/.soma", "/srv/reports", "/srv/.soma_github_cache", "/srv/data"):
             self.assertIn("chown 10001", prepared)
             self.assertIn(folder, prepared)
+
+    def test_the_default_memory_database_folder_is_prepared(self):
+        """QA round 2: without /srv/data the memory database quietly falls back to memory and every conversation is lost on
+        restart. The default path must sit in a folder the Dockerfile hands to the runtime user."""
+        import soma_agent
+
+        lines = (HERE / "Dockerfile").read_text(encoding="utf-8").splitlines()
+        user_at = next(i for i, line in enumerate(lines) if line.startswith("USER "))
+        prepared = "\n".join(lines[:user_at])
+        relative = soma_agent.MEMORY_DB.parent.relative_to(soma_agent.BASE_DIR)
+        self.assertIn(f"/srv/{relative.as_posix()}", prepared)
 
 
 if __name__ == "__main__":

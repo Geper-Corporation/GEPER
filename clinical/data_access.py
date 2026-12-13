@@ -2400,6 +2400,15 @@ FREE_TEXT_MAX = (
 SHORT_TEXT_MAX = 200  # AUTH-09 follow-up: a scope, priority or other short vocabulary word
 
 
+def _carried_from(carried: Any) -> Optional[str]:
+    """D8: the claim id a carried-over override came from (`evidence_json -> 'carried_over'`), or None."""
+    if isinstance(carried, (str, bytes)):
+        carried = json.loads(carried)
+    if isinstance(carried, dict) and carried.get("from_claim_id"):
+        return str(carried["from_claim_id"])
+    return None
+
+
 def _bound_text(value: Any, label: str, limit: int) -> None:
     """Refuse (ValueError, fixed text, the value is never echoed) a text field longer than `limit` or holding a NUL byte. None is
     allowed (optional fields). Called AFTER the method's role gate. The limits are far above any value the product writes (see the
@@ -17717,6 +17726,9 @@ class DataAccess:
     # by anything here either: it stays NULL pending the expert branch that
     # decides what shape evidence takes, because writing a shape now would fix
     # that vocabulary before the decision that owns it.
+    # The one exception is D8's `carried_over` key, written only by
+    # `_carry_overrides_into_amendment`: it records where a carried-over
+    # override came from, not reviewer evidence, so it fixes no evidence vocabulary.
 
     def _validate_claim_inputs(
         self,
@@ -19770,7 +19782,74 @@ class DataAccess:
             ),
         )
 
+        self._carry_overrides_into_amendment(session, original_report_id, interpretation_id, amendment_report_id, now)
+
         return amendment_report_id, notification_id
+
+    # D8 addition (founder decision 2026-12-13, "Use all of these"): a doctor's override is not silently lost in a corrected
+    # report. Every UPHELD 'disagree' claim in force on the version being corrected is recorded again on the new report as an
+    # OPEN disagreement, by its original author, with the same variant, classification and reason, so the amendment cannot be
+    # approved (RPT-06, `_require_no_open_disagreements`) until an Approver other than that author acknowledges it and resolves
+    # it again. The mark that it was carried over is in the claim's `evidence_json` under the one key `carried_over`, which the
+    # approval seal hashes like every other column and `list_open_disagreements` shows the approver.
+    #
+    # THE VERSION BEING CORRECTED is the newest approved or released report of the chain: the latest amendment of this
+    # original that has itself been approved or released, else the original. A draft amendment has no settled overrides.
+    _CARRIED_OVERRIDE_KEY = "carried_over"
+
+    def _carry_overrides_into_amendment(
+        self,
+        session: Session,
+        original_report_id: uuid.UUID,
+        interpretation_id: Any,
+        amendment_report_id: uuid.UUID,
+        now: Any,
+    ) -> int:
+        source = self._query_one(
+            "SELECT a.amendment_report_id FROM amendments a "
+            "JOIN reports r ON r.org_id = a.org_id AND r.id = a.amendment_report_id "
+            "WHERE a.org_id = %s AND a.original_report_id = %s AND a.amendment_report_id <> %s "
+            "AND r.state IN ('approved', 'released') AND r.tombstoned_at IS NULL "
+            "ORDER BY a.created_at DESC, a.id DESC LIMIT 1",
+            (session.org_id, original_report_id, amendment_report_id),
+        )
+        source_report_id = source[0] if source else original_report_id
+        upheld = self._query(
+            'SELECT c.id, c.variant_key, c.classification, c.reason, c.actor_id FROM reviewer_claims c '
+            "JOIN claim_resolutions r ON r.org_id = c.org_id AND r.claim_id = c.id AND r.action = 'resolved' "
+            "  AND r.outcome = 'claim_upheld' AND r.tombstoned_at IS NULL "
+            "WHERE c.org_id = %s AND c.report_id = %s AND c.claim_type = 'disagree' AND c.tombstoned_at IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM reviewer_claims s WHERE s.org_id = c.org_id AND s.supersedes = c.id) "
+            'ORDER BY c."timestamp", c.id',
+            (session.org_id, source_report_id),
+        )
+        for claim_id, variant_key, classification, reason, actor_id in upheld:
+            self._execute(
+                "INSERT INTO reviewer_claims "
+                "(org_id, id, interpretation_id, report_id, variant_key, claim_type, classification, "
+                ' actor_id, "timestamp", reason, evidence_json) '
+                "VALUES (%s, %s, %s, %s, %s, 'disagree', %s, %s, %s, %s, %s)",
+                (
+                    session.org_id,
+                    uuid.uuid4(),
+                    interpretation_id,
+                    amendment_report_id,
+                    variant_key,
+                    classification,
+                    actor_id,
+                    now,
+                    reason,
+                    json.dumps(
+                        {
+                            self._CARRIED_OVERRIDE_KEY: {
+                                "from_claim_id": str(claim_id),
+                                "from_report_id": str(source_report_id),
+                            }
+                        }
+                    ),
+                ),
+            )
+        return len(upheld)
 
     # ─── w118: the reader that makes the revision banners reachable ─────────
     #
@@ -19839,7 +19918,8 @@ class DataAccess:
     _OPEN_DISAGREEMENTS_SQL = (
         'SELECT c.id, c.variant_key, c.classification, c.actor_id, c."timestamp", '
         "EXISTS (SELECT 1 FROM claim_resolutions a WHERE a.org_id = c.org_id AND a.claim_id = c.id "
-        "        AND a.action = 'acknowledged' AND a.tombstoned_at IS NULL) "
+        "        AND a.action = 'acknowledged' AND a.tombstoned_at IS NULL), "
+        "c.evidence_json -> 'carried_over' "
         "FROM reviewer_claims c WHERE c.org_id = %s AND c.report_id = %s AND c.claim_type = 'disagree' "
         "AND c.tombstoned_at IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM reviewer_claims s WHERE s.org_id = c.org_id AND s.supersedes = c.id) "
@@ -19924,6 +20004,9 @@ class DataAccess:
                 "raised_by": r[3],
                 "raised_at": r[4],
                 "acknowledged": bool(r[5]),
+                # D8: set when this disagreement is a doctor's override carried over from the report being corrected, to be
+                # confirmed again; None for a disagreement raised on this report.
+                "carried_over_from_claim_id": _carried_from(r[6]),
             }
             for r in rows
         ]

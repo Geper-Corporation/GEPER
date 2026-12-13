@@ -17162,11 +17162,21 @@ class DataAccess:
         that could never be finalised, released or returned. Matching mirrors review.signoff.find_variant exactly:
         chromosome without an optional 'chr' prefix, exact position, ref and alt, case-insensitive.
         """
-        parts = str(variant_key).split(":")
-        if len(parts) != 3 or ">" not in parts[2]:
-            raise ValueError(f"variant_key {variant_key!r} must be 'chrom:pos:ref>alt', e.g. '17:43106534:C>A'.")
-        chrom, pos_text, ref_alt = parts
-        ref, _, alt = ref_alt.partition(">")
+        # Two spellings reach here: the review API's `chrom:pos:ref>alt` and the sign-off tool's engine form
+        # `chrom-pos-ref-alt` (review.signoff converts before it records the claim). Both name the same variant.
+        text = str(variant_key)
+        dashed = text.split("-")
+        if ":" not in text and len(dashed) == 4:
+            chrom, pos_text, ref, alt = dashed
+        else:
+            parts = text.split(":")
+            if len(parts) != 3 or ">" not in parts[2]:
+                raise ValueError(
+                    f"variant_key {variant_key!r} must be 'chrom:pos:ref>alt' (e.g. '17:43106534:C>A') "
+                    "or 'chrom-pos-ref-alt' (e.g. '17-43106534-C-A')."
+                )
+            chrom, pos_text, ref_alt = parts
+            ref, _, alt = ref_alt.partition(">")
         try:
             pos = int(pos_text)
         except ValueError:

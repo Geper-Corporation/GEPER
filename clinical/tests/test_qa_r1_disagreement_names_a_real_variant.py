@@ -98,7 +98,8 @@ def _claim_count():
 
 
 WRONG_FORMATS = [
-    "17-43106534-C-A",  # the dash grammar the old fixtures used
+    "17-abc-C-A",  # the sign-off tool's dash form, but not a position
+    "17-43106534-C",  # dash form missing an allele
     "1:1000:A:T",  # a colon where the '>' belongs
     "17:43106534:CA",  # no '>'
     "17:43106534",  # no alleles
@@ -119,7 +120,7 @@ class TestTheKeyMustBeInTheRenderersGrammar:
             _record(reader, world, flow, variant_key)
         assert _claim_count() == 0
 
-    @pytest.mark.parametrize("variant_key", ["17-43106534-C-A", "1:1000:A:T", "17:abc:C>A"])
+    @pytest.mark.parametrize("variant_key", ["17-abc-C-A", "1:1000:A:T", "17:abc:C>A"])
     def test_a_key_in_a_wrong_format_is_a_400_over_http_and_nothing_is_written(
         self, client, world, reader, tmp_path, variant_key
     ):
@@ -222,6 +223,18 @@ class TestMatchingIgnoresTheChrPrefixAndCase:
         ]
         assert claim["variant_key"] == variant_key, "the key is stored as the reviewer wrote it"
 
+    def test_the_sign_off_tools_dash_form_is_accepted(self, client, world, reader, tmp_path):
+        """review.signoff records its claims as `chrom-pos-ref-alt`; that real path must keep working."""
+        flow = _draft_with(client, world, reader, tmp_path, ONE_CLASSIFIED)
+        _record(reader, world, flow, "17-43106534-C-A")
+        assert _claim_count() == 1
+
+    def test_a_dash_form_key_for_a_variant_not_in_the_document_is_refused(self, client, world, reader, tmp_path):
+        flow = _draft_with(client, world, reader, tmp_path, ONE_CLASSIFIED)
+        with pytest.raises(ValueError):
+            _record(reader, world, flow, "17-43106535-C-A")
+        assert _claim_count() == 0
+
     def test_chr17_lower_case_alleles_match_17_c_a_over_http(self, client, world, reader, tmp_path):
         flow = _draft_with(client, world, reader, tmp_path, ONE_CLASSIFIED)
         response = _disagree_over_http(client, world, flow, "chr17:43106534:c>a")
@@ -296,3 +309,15 @@ class TestTheHappyPath:
         assert overridden["overrides"][0]["original_classification"] == "Pathogenic"
         others = [v for v in signed["variants"] if v["variant"]["pos"] != 43106534]
         assert others and all(not v.get("overrides") for v in others), "only the named variant is overridden"
+
+    @pytest.mark.skipif(not final_report.renderer_available(), reason="the geper report tree is not available here")
+    def test_a_dash_form_disagreement_is_finalised_by_the_real_renderer(self, client, world, reader, tmp_path, memory_store):
+        """The sign-off tool stores `17-43106534-C-A`; the renderer must apply it, not refuse the approved report."""
+        a = world["a"]
+        reader.set_clinician_identity(a["admin"], a["approver_id"], "Dr. Ada Approver", "REG-0001", "Test Hospital")
+        flow = _draft_with(client, world, reader, tmp_path, _real_document())
+        _upheld_and_approved(client, world, reader, flow, "17-43106534-C-A")
+        reader.finalise_report(a["approver"], uuid.UUID(flow["report_id"]))
+        results, _ = reader.get_final_report_artifact(a["auditor"], uuid.UUID(flow["report_id"]), "results-json")
+        (overridden,) = [v for v in json.loads(results)["variants"] if v["variant"]["pos"] == 43106534]
+        assert [o["new_classification"] for o in overridden["overrides"]] == ["Likely Benign"]

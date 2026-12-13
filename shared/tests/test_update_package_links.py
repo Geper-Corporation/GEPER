@@ -60,3 +60,24 @@ def test_install_verifies_the_copy_it_installs(tmp_path, root, signer, host_and_
         host.install(staged.version, confirm=True)
     assert not os.path.exists(os.path.join(str(root), "releases", "2027.01"))
     assert not os.path.exists(os.path.join(str(root), "releases", "2027.01.tmp"))
+
+
+def test_install_refuses_a_different_signed_package_swapped_in(tmp_path, root, signer, host_and_runner, monkeypatch):  # noqa: F811
+    """QA round 2: an older package, genuinely signed, swapped into staged/ after the first check is not installed under the
+    newer version's name (which would get past the "never install an older release again" rule)."""
+    host, _ = host_and_runner
+    old = _package(tmp_path, signer, "2026.01", number=1)
+    new = _package(tmp_path, signer, "2027.01", number=5)
+    staged = host.stage(str(new))
+    real_copytree = shutil.copytree
+
+    def copy_the_old_one(src, dst, *args, **kwargs):
+        if dst.endswith(".tmp"):
+            return real_copytree(str(old), dst, *args, **kwargs)
+        return real_copytree(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(up.shutil, "copytree", copy_the_old_one)
+    with pytest.raises(up.UpdateError, match="changed while it was being installed"):
+        host.install(staged.version, confirm=True)
+    assert not os.path.exists(os.path.join(str(root), "releases", "2027.01"))
+    assert not os.path.exists(os.path.join(str(root), "releases", "2027.01.tmp"))

@@ -61,7 +61,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from component_identity import SHORT_NAME
 from pipeline.acmg_rules import mtdna_interpretation_disclaimer_short
@@ -716,6 +716,7 @@ def _build_signoff_block(styles: Dict[str, ParagraphStyle]) -> List[Any]:
     """
     line = "_" * 32
     lbl, val = styles["SignoffRole"], styles["TableValue"]
+    disclaimer = Paragraph(_DISCLAIMER_LABEL + RESEARCH_USE_DISCLAIMER, styles["Footnote"])
     table = Table(
         [
             [Paragraph(_SIGNOFF_ROLES[0], lbl), Paragraph(_SIGNOFF_ROLES[1], lbl)],
@@ -746,22 +747,28 @@ def _build_signoff_block(styles: Dict[str, ParagraphStyle]) -> List[Any]:
             ]
         ),
         Spacer(1, 3 * mm),
-        # The disclaimer is its own small unbreakable unit: it may start on the next page, but it is never cut in two by a
-        # page break (where the running "DRAFT" footer would land in the middle of the legal sentence).
-        KeepTogether(
-            [
-                Paragraph(
-                    _DISCLAIMER_LABEL + RESEARCH_USE_DISCLAIMER,
-                    styles["Footnote"],
-                )
-            ]
-        ),
+        # The disclaimer may start on the next page, but a page break never cuts it in two (the running "DRAFT" footer
+        # would otherwise land in the middle of the legal sentence).
+        _RoomFor(disclaimer),
+        disclaimer,
         Spacer(1, 2 * mm),
         Paragraph(
             ISO_RESEARCH_ELEMENT,
             styles["Footnote"],
         ),
     ]
+
+
+class _RoomFor(CondPageBreak):
+    """A page break that happens only when the next flowable would not fit whole in the room left on this page."""
+
+    def __init__(self, flowable) -> None:
+        super().__init__(0)
+        self._flowable = flowable
+
+    def wrap(self, availWidth, availHeight):
+        self.height = self._flowable.wrap(availWidth, availHeight)[1]
+        return super().wrap(availWidth, availHeight)
 
 
 def _make_page_decoration(header_label: str):

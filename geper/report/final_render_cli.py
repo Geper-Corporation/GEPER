@@ -16,7 +16,11 @@ imports the report stack, and a rendering fault can never take the service down)
      "genomic_layers": OPTIONAL: the live analysis-layer documents (geper-genomic-result/1) of the run at approval time,
                        printed as the "Genomic analysis layers" section of the full PDF,
      "revision":      the report's revision block as the server states it NOW (re-analysis, amendment; `{}` when none),
-     "identity":      OPTIONAL (RPT-02, only when the service's switch is on): {"platform_sample_id": the platform's sample id}}
+     "identity":      OPTIONAL (RPT-02, only when the service's switch is on): {"platform_sample_id": the platform's sample id},
+     "report_scope":  OPTIONAL: the ordered-panel scope the server limited `document` to (clinical/panel_scope.py), written into
+                      the signed JSON as `report_scope` and printed by both PDFs,
+     "recompute_findings_classification": OPTIONAL true when the server left variants outside the panel out of `document` and
+                      dropped the engine's findings classification with them; it is recomputed here over the reported variants}
 
 and the output directory receives `signed_results.json`, `full.pdf`, `short.pdf` and `render_meta.json`. The signing step is the
 one `review.signoff` has always performed (review fields set, content-hash version recorded, then `compute_content_hash`), and
@@ -36,6 +40,7 @@ import sys
 from typing import Any, Dict
 
 from report.clinical_report_builder import apply_report_revision, candidate_interpretation_of
+from report.findings_classification import classify_findings
 from report.models import CONTENT_HASH_VERSION, compute_content_hash
 from report.patient_binding import patient_meta_sha256
 from report.summary import generate_pdf
@@ -106,6 +111,22 @@ def _genomic_layer_flowables(payload: Dict[str, Any], physician: str) -> list:
 def render(payload: Dict[str, Any], output_dir: str) -> Dict[str, Any]:
     document = copy.deepcopy(payload["document"])
     apply_upheld_overrides(document, payload.get("overrides") or [])
+    scope = payload.get("report_scope")
+    if scope:
+        # OWNER RULE: the server limited the document to the ordered panel (clinical/panel_scope.py) and sends the statement of
+        # that scope; it goes into the signed JSON and is printed by both PDFs (`report_scope_lines`).
+        document["report_scope"] = copy.deepcopy(scope)
+    if payload.get("recompute_findings_classification"):
+        # Variants outside the panel were left out, so the engine's findings classification (computed over every variant) was
+        # dropped by the server: recompute it over the variants this report contains, with the run's own QC and run status.
+        # A negative-result run (kept by the server: its facts are run-level) carries its QC and outcome in its own block.
+        negative = document.get("negative_result") if isinstance(document.get("negative_result"), dict) else {}
+        document["findings_classification"] = classify_findings(
+            document.get("variants") or [],
+            qc_assessment=document.get("qc_assessment") or negative.get("qc"),
+            run_status=document.get("run_status"),
+            negative_outcome=negative.get("outcome"),
+        )
     signer = payload["signer"]
     identity = ClinicianIdentity(
         full_name=signer["full_name"],

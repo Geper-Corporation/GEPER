@@ -101,6 +101,8 @@ import pathlib
 import uuid
 
 import pytest
+
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE, org_user, record_panel
 from clinical.tests.second_approver import second_approver
 
 # Stage 3 follow-up: a patient sees a report only when it was released to the
@@ -141,7 +143,8 @@ VCF_TEXT = (
 # report's governance record. Nothing else in this repository spells it.
 RAW_DATA_MARKER = "w135-raw-pipeline-payload-must-never-reach-a-patient"
 RUN_DOCUMENT = {
-    "variants": [{"chrom": "1", "pos": 1000, "gene": RAW_DATA_MARKER}],
+    # its gene is the ordered panel's (owner rule: a report is limited to the ordered panel; see `_catalogue_test`)
+    "variants": [{"chrom": "1", "pos": 1000, "gene": RAW_DATA_MARKER, "interpretation_result": {"gene_symbol": RAW_DATA_MARKER}}],
     "model_version": RAW_DATA_MARKER,
     "run_complete": True,
 }
@@ -236,6 +239,7 @@ def _catalogue_test(conn, org_id):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", T0),
         )
+    record_panel(conn, org_id, test_id, org_user(conn, org_id), (RAW_DATA_MARKER, "TP53", FIXTURE_PANEL_GENE))  # owner rule: a report is limited to the ordered panel
     conn.commit()
     return test_id
 

@@ -28,6 +28,7 @@ from clinical.tests.test_genome_analysis_endpoints import (  # noqa: F401
     _document,
     _drive,
     _get,
+    _panel_names_the_marker,  # autouse: the catalogue panel names the synthetic variants' gene (owner rule)
     _patient_cookie,
     _staff_login,
     _staff_with_roles,

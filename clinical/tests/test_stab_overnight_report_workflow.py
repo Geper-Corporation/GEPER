@@ -16,6 +16,8 @@ import pathlib
 
 import pytest
 
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE
+
 from clinical.data_access import (
     AuthorizationError,
     NotFoundError,
@@ -45,6 +47,7 @@ DISAGREEABLE_DOCUMENT = {
         {
             "variant": {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt},
             "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+            "interpretation_result": {"gene_symbol": FIXTURE_PANEL_GENE},  # owner rule: in the ordered panel
         }
         for chrom, pos, ref, alt in (("17", 43106534, "C", "A"), ("17", 1, "A", "C"))
     ]

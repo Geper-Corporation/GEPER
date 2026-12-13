@@ -19,6 +19,7 @@ from clinical.data_access import (
     NotFoundError,
 )
 from clinical.final_report import FinalReportRendererUnavailable, RenderedFinalReport
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE
 from clinical.tests.test_phase_6_approval_release import (  # noqa: F401  (fixtures)
     _make_interpretation,
     conn,
@@ -76,6 +77,7 @@ REVIEWED_DOCUMENT = {
         {
             "variant": {"chrom": "1", "pos": pos, "ref": ref, "alt": alt},
             "candidate_interpretation": {"acmg_classification": {"classification": "Uncertain significance"}},
+            "interpretation_result": {"gene_symbol": FIXTURE_PANEL_GENE},  # owner rule: in the ordered panel
         }
         for pos, ref, alt in ((100, "A", "T"), (200, "C", "G"))
     ]
@@ -199,7 +201,8 @@ class TestGenerationAfterSignOff:
             payload["signer"]["full_name"] == "Dr. Ada Approver"
             and payload["signer"]["registration_number"] == "REG-0001"
         )
-        assert set(payload) == {"document", "overrides", "signer", "reviewed_at", "revision"}, (
+        # `report_scope` is the server's own statement of the ordered panel the report is limited to (owner rule)
+        assert set(payload) == {"document", "overrides", "signer", "reviewed_at", "revision", "report_scope"}, (
             "nothing typed on a workstation goes in"
         )
 

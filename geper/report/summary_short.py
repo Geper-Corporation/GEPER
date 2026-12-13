@@ -87,6 +87,7 @@ from report.clinical_report_builder import (
     NO_EVIDENCE_SOURCES_TEXT,
     reference_blocks,
     report_revision_banners,
+    report_scope_lines,
 )
 from report.pdf_escape import esc
 from report.summary import (
@@ -881,6 +882,10 @@ def generate_short_pdf(
     # four states -> nothing printed.
     for banner in report_revision_banners(document):
         story.append(Paragraph(esc(banner), styles["Flag"]))
+        story.append(Spacer(1, 2 * mm))
+    # The ordered-panel scope (clinical/panel_scope.py), when the server limited the report to it: stated above the result.
+    for line in report_scope_lines(document):
+        story.append(Paragraph(esc(line), styles["Flag"]))
         story.append(Spacer(1, 2 * mm))
 
     story.append(Paragraph("Result", styles["SectionHeading"]))

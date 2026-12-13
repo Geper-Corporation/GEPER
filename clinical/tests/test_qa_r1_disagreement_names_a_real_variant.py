@@ -50,7 +50,8 @@ def _document(*variant_results):
 
 
 def _variant(chrom="17", pos=43106534, ref="C", alt="A", **rest):
-    return {"variant": {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt}, **rest}
+    # BRCA1 is in the ordered test's panel (test_w168_review_workflow.http_to_qc_passed); owner rule: a report is limited to it
+    return {"variant": {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt}, "interpretation_result": {"gene_symbol": "BRCA1"}, **rest}
 
 
 ONE_CLASSIFIED = _document(_variant(candidate_interpretation=CLASSIFIED))

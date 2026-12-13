@@ -1688,6 +1688,30 @@ def report_revision_banners(document: Optional[Dict[str, Any]]) -> List[str]:
     return banners
 
 
+REPORT_SCOPE_KIND = "ordered_panel"
+
+
+def report_scope_lines(document: Optional[Dict[str, Any]]) -> List[str]:
+    """
+    The lines every PDF prints near the top when the server limited the report to the ordered panel (`report_scope`, written by
+    `report/final_render_cli.py` from what the clinical service sent; see `clinical/panel_scope.py` for the rule). `[]` for a
+    document without the block, so every other document renders exactly as before. Only the block's own fields are printed:
+    the test's name, its genes and the fixed statements the server built. None of them names or counts a finding left out.
+    """
+    block = (document or {}).get("report_scope")
+    if not isinstance(block, dict) or block.get("kind") != REPORT_SCOPE_KIND:
+        return []
+    lines: List[str] = []
+    if block.get("statement"):
+        lines.append(str(block["statement"]))
+    genes = block.get("genes")
+    if isinstance(genes, list) and genes:
+        lines.append("Genes in the ordered panel: " + ", ".join(str(g) for g in genes) + ".")
+    if block.get("layers_statement"):
+        lines.append(str(block["layers_statement"]))
+    return lines
+
+
 # ---------------------------------------------------------------------------
 # Shared run-level caveat helpers
 #

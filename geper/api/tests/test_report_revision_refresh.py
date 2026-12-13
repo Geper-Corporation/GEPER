@@ -41,6 +41,7 @@ from pypdf import PdfReader
 from api.tests import test_signoff_clinical_link as _base
 from tests.signing_helpers import sign as _signed_for_test
 from clinical.data_access import AuthenticationError, BrokenRevisionRecordError
+from clinical.tests.panel_fixture import record_panel
 from report import export_lims as lims
 from review import signoff as s
 from review.revision_status import RevisionStatusError, fetch_report_revision_status
@@ -182,6 +183,9 @@ def _second_organisation(dao, conn):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", now),
         )
+    # Owner rule (clinical/panel_scope.py): a report is limited to the ordered panel, so the fixture test records the genes
+    # of the synthetic run document (tests/test_signoff.py::_VARIANT_SPECS).
+    record_panel(conn, org_id, test_id, admin_id, genes=_base.FIXTURE_DOCUMENT_GENES)
     conn.commit()
     admin = dao.login("admin@org-b.test", org_id, "password")
     patient_id = dao.create_patient(admin, "Other Patient", datetime.date(1985, 1, 1), "M")

@@ -30,6 +30,7 @@ import pathlib
 import uuid
 
 import pytest
+from clinical.tests.panel_fixture import record_panel
 from clinical.tests.second_approver import second_approver
 
 from clinical.data_access import PORTAL_RELEASE_CONSUMER, AuthorizationError, DataAccess
@@ -76,6 +77,19 @@ def _document(assembly="GRCh38", variants=(("chr17", 7674220), ("chrX", 5000)), 
 
 
 _counter = iter(range(1, 10_000))
+
+
+@pytest.fixture(autouse=True)
+def _panel_names_the_marker(request):
+    """OWNER RULE (clinical/panel_scope.py): the clinician routes show only the ordered panel's variants, so each catalogue test's
+    panel also lists the gene these synthetic variants name."""
+    if "world" not in request.fixturenames:
+        return
+    world = request.getfixturevalue("world")
+    conn = request.getfixturevalue("conn")
+    for org in world.values():
+        record_panel(conn, org["org_id"], org["test_id"], org["staff"].user_id, (GENE_MARKER,))
+    conn.commit()
 
 
 def _drive(dao, org, patient_id, tmp_path, run_document, upto="released"):

@@ -11,7 +11,9 @@ it from the local `geper_results.json` it is about to render. A parity test pins
 
 What it ignores, and why: the fields the sign-off itself writes (`review_status`, `reviewed_by`, `reviewed_at`, `content_hash`, `content_hash_version`, `patient_meta_sha256`)
 and the clinician overrides layered on a variant (`overrides`, `clinician_override`), which the platform stores as reviewer
-claims rather than in the run document. Everything else (the engine's output) is hashed, in a canonical form (sorted keys,
+claims rather than in the run document. It also ignores `report_scope`, the ordered-panel scope the server's final render writes
+into the signed JSON (clinical/panel_scope.py): the server derives it from the ordered test, it is not engine output, and the
+stored run document never carries it. Everything else (the engine's output) is hashed, in a canonical form (sorted keys,
 compact separators, UTF-8).
 """
 
@@ -22,11 +24,19 @@ import hashlib
 import json
 from typing import Any, Dict, List
 
-_SIGNOFF_KEYS = ("review_status", "reviewed_by", "reviewed_at", "content_hash", "content_hash_version", "patient_meta_sha256")
+_SIGNOFF_KEYS = (
+    "review_status",
+    "reviewed_by",
+    "reviewed_at",
+    "content_hash",
+    "content_hash_version",
+    "patient_meta_sha256",
+    "report_scope",
+)
 
 
 def binding_document(document: Dict[str, Any]) -> Dict[str, Any]:
-    """A copy of `document` without the fields a sign-off or an override adds locally."""
+    """A copy of `document` without the fields a sign-off, an override or the final render's panel scope adds."""
     clean = copy.deepcopy(document)
     for key in _SIGNOFF_KEYS:
         clean.pop(key, None)

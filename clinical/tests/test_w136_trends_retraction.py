@@ -75,6 +75,8 @@ import pathlib
 import uuid
 
 import pytest
+
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE, org_user, record_panel
 from clinical.tests.second_approver import second_approver
 
 # Stage 3 follow-up: a patient sees a report only when it was released to the
@@ -120,6 +122,7 @@ RUN_DOCUMENT = {
             "ref": "A",
             "alt": "T",
             "candidate_interpretation": {"acmg": {"classification": CLASSIFICATION_MARKER}},
+            "interpretation_result": {"gene_symbol": FIXTURE_PANEL_GENE},  # in the ordered panel (owner rule)
         }
     ],
     "model_version": CLASSIFICATION_MARKER,
@@ -223,6 +226,7 @@ def _catalogue_test(conn, org_id):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", T0),
         )
+    record_panel(conn, org_id, test_id, org_user(conn, org_id), (FIXTURE_PANEL_GENE,))  # owner rule: a report is limited to the ordered panel
     conn.commit()
     return test_id
 

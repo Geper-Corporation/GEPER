@@ -103,6 +103,7 @@ def verify_reports(connection, org_id: Optional[uuid.UUID] = None) -> Dict[str, 
     """VF-23: the read-only bulk seal verification (see the module docstring). `connection` must see every organisation (the table owner)
     and should be in a read-only transaction; nothing is written here. Returns the machine-readable result."""
     from clinical.data_access import DataAccess, _claim_timestamp_utc
+    from clinical.panel_scope import scope_run_document
     from clinical.report_binding import document_binding_sha256
 
     dao = DataAccess.__new__(DataAccess)  # only its static hashing helpers and the pure zone search are used: no connection, no state
@@ -133,7 +134,7 @@ def verify_reports(connection, org_id: Optional[uuid.UUID] = None) -> Dict[str, 
         try:
             with connection.cursor() as cur:
                 cur.execute(
-                    "SELECT i.run_document FROM interpretations i JOIN reports r ON r.org_id = i.org_id AND r.interpretation_id = i.id "
+                    "SELECT i.run_document, i.id FROM interpretations i JOIN reports r ON r.org_id = i.org_id AND r.interpretation_id = i.id "
                     "WHERE r.org_id = %s AND r.id = %s",
                     (report_org, report_id),
                 )
@@ -145,6 +146,8 @@ def verify_reports(connection, org_id: Optional[uuid.UUID] = None) -> Dict[str, 
                 run_document = found[0]
                 if isinstance(run_document, (str, bytes)):
                     run_document = json.loads(run_document)
+                cur.execute(dao._INTERPRETATION_PANEL_SQL, (report_org, found[1]))
+                panel_row = cur.fetchone()
                 cur.execute(
                     'SELECT claim_type, variant_key, classification, reason, actor_id, "timestamp", evidence_json, supersedes '
                     'FROM reviewer_claims WHERE org_id = %s AND report_id = %s ORDER BY "timestamp", id',
@@ -194,7 +197,13 @@ def verify_reports(connection, org_id: Optional[uuid.UUID] = None) -> Dict[str, 
                 counts["presented_recorded"] += 1
                 pdoc, prj, pfp, psp, fdoc, frj, ffp, fsp = presented
                 broken = []
-                if document_binding_sha256(run_document) != pdoc:
+                # OWNER RULE (clinical/panel_scope.py): a sign-off binds the run document LIMITED TO THE ORDERED PANEL, which is the stored
+                # document itself when every variant is in the panel. A record made before the rule (the whole stored document) is
+                # accepted too: it is still the document the server held.
+                accepted = {document_binding_sha256(run_document)}
+                if panel_row is not None and list(panel_row[2] or []):
+                    accepted.add(document_binding_sha256(dict(scope_run_document(run_document, panel_row[2])[0])))
+                if pdoc not in accepted:
                     broken.append("the recorded document hash differs from the canonical hash of the stored run document")
                 if fdoc is not None and (pdoc, prj, pfp, psp) != (fdoc, frj, ffp, fsp):
                     broken.append("the recorded presented-artefact hashes differ from the final record")

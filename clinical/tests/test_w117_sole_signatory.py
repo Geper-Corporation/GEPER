@@ -42,6 +42,8 @@ import uuid
 
 import pytest
 
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE, record_panel
+
 from clinical.data_access import (
     AuthorizationError,
     BcryptHasher,
@@ -181,6 +183,7 @@ def _make_interpretation(dao, conn, session):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, f"Panel {test_id}", "GRCh38", "active", now),
         )
+    record_panel(conn, org_id, test_id, session.user_id)  # owner rule: a report is limited to the ordered panel
     conn.commit()
 
     patient_id = dao.create_patient(session, "Test", date(1990, 1, 1), "M", duplicate_decision=_TWIN_OK)
@@ -229,6 +232,7 @@ def _make_interpretation(dao, conn, session):
                             {
                                 "variant": {"chrom": "17", "pos": 43106534, "ref": "C", "alt": "A"},
                                 "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+                                "interpretation_result": {"gene_symbol": FIXTURE_PANEL_GENE},  # owner rule: in the ordered panel
                             }
                         ]
                     }

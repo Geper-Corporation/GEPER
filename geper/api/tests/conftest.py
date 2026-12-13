@@ -171,6 +171,12 @@ def vcf_root(tmp_path, monkeypatch):
     return root
 
 
+#: owner rule (clinical/panel_scope.py): a report is limited to the genes of the ordered panel. The tests these fixtures order
+#: list the genes their synthetic engines name on every variant -- e2e_engine.py ("SIMULATED-ENGINE") and standin_engine.py
+#: ("STANDIN") -- so the variants those engines write are in the ordered panel and reported, as for a real panel order.
+SYNTHETIC_ENGINE_PANEL = ("SIMULATED-ENGINE", "STANDIN")
+
+
 def place_vcf(root, org_id, text, name="input.vcf", sample=None):
     """Write a VCF into `org_id`'s directory under the approved root and return its path as a string.
 

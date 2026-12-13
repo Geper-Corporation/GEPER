@@ -45,6 +45,7 @@ import functools
 import hashlib
 import inspect
 import json
+import math
 import os
 import re
 import secrets
@@ -102,6 +103,23 @@ STAFF_REPORT_CLINICAL_ROLES = ("Interpreter", "Approver")
 # requests. Real patient data go only to GEPER's own Bij AI service (decision D7, docs/FOUNDER_ENGINEERING_DECISIONS.md).
 ANALYSIS_REQUEST_ROLES = ("Lab technician", "Interpreter")
 ANALYSIS_REQUEST_READ_ROLES = ("Lab technician", "Interpreter", "Approver", "Auditor")
+# Migration 0047 (Soma knowledge base, prototype): any staff member searches their organisation's APPROVED documents; an Administrator uploads a
+# document as a draft and an Approver (a second person, the clinical sign-off) approves it before anyone can find it
+KNOWLEDGE_SEARCH_ROLES = ("Orderer", "Lab technician", "Interpreter", "Approver", "Administrator", "Auditor")
+KNOWLEDGE_UPLOAD_ROLES = ("Administrator",)
+KNOWLEDGE_APPROVE_ROLES = ("Approver",)
+# the document list (every status, newest first) for the people who manage, approve and audit it; removal retires a document (no row is
+# ever deleted) and is the Administrator's, as uploading is
+KNOWLEDGE_LIST_ROLES = ("Administrator", "Approver", "Auditor")
+KNOWLEDGE_RETIRE_ROLES = ("Administrator",)
+KNOWLEDGE_DOCUMENT_STATUSES = ("draft", "approved", "retired")
+KNOWLEDGE_LIST_LIMIT = 200
+KNOWLEDGE_EMBEDDING_DIM = 1024  # BGE-M3, run on GEPER's own servers
+KNOWLEDGE_MAX_CHUNKS = 200  # the table's CHECK; a document of 200 chunks with embeddings fits the 4 MiB request ceiling
+KNOWLEDGE_CHUNK_MAX = 4000
+KNOWLEDGE_SEARCH_TEXT_MIN = 2
+KNOWLEDGE_SEARCH_TEXT_MAX = 500
+KNOWLEDGE_SEARCH_LIMIT_MAX = 10
 ANALYSIS_REQUEST_ASSEMBLIES = ("GRCh37", "GRCh38")
 ANALYSIS_REQUEST_VCF_PATH_MAX = 1024
 ANALYSIS_REQUEST_SAMPLE_REF_MAX = 256
@@ -129,6 +147,11 @@ STAFF_CAPABILITIES = {
     "patient_summary.seal": ("Approver",),
     "analysis.request": ANALYSIS_REQUEST_ROLES,
     "analysis.read": ANALYSIS_REQUEST_READ_ROLES,
+    "knowledge.search": KNOWLEDGE_SEARCH_ROLES,
+    "knowledge.upload": KNOWLEDGE_UPLOAD_ROLES,
+    "knowledge.approve": KNOWLEDGE_APPROVE_ROLES,
+    "knowledge.list": KNOWLEDGE_LIST_ROLES,
+    "knowledge.retire": KNOWLEDGE_RETIRE_ROLES,
     "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
     "user.roles.manage": ("Administrator",),
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
@@ -152,6 +175,11 @@ STAFF_CAPABILITY_GATES = {
     "patient_summary.seal": "seal_patient_summary",
     "analysis.request": "create_analysis_request",
     "analysis.read": "read_analysis_request",
+    "knowledge.search": "search_knowledge",
+    "knowledge.upload": "create_knowledge_document",
+    "knowledge.approve": "approve_knowledge_document",
+    "knowledge.list": "list_knowledge_documents",
+    "knowledge.retire": "retire_knowledge_document",
     "data_request.inbox": "get_data_principal_request_inbox",
     "user.roles.manage": "assign_role",
     "system.update_status.read": "read_system_update_status",
@@ -166,7 +194,7 @@ STAFF_PATIENT_NAME_MAX = 300  # AUTH-09
 # organisation. Letters, digits and . / - _, 1 to 64 characters, first one a letter or digit (the same form Soma accepts).
 PATIENT_MRN_ID_TYPE = "MRN"
 PATIENT_MRN_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9./_-]{0,63}$")
-PATIENT_DETAIL_CHANGE_REASON_MAX = 1000  # migration 0047: why a patient's details were corrected
+PATIENT_DETAIL_CHANGE_REASON_MAX = 1000  # migration 0048: why a patient's details were corrected
 # QA-BUG-001 (docs/qa/BUG_REPORT.md, approved requirement "reject `dob > today`"): a date of birth is never later than TODAY, where today is the
 # date of the service's injected clock (UTC); the system has no per-organisation timezone to read a local date from. The age bound below is
 # the report's "ideally also an upper age sanity bound": the longest verified human lifespan is 122 years, so a date more than 150 years back
@@ -883,6 +911,30 @@ class AnalysisRequestRefusedError(ValueError):
         super().__init__(message)
         self.code = code
 
+
+
+class KnowledgeRefusedError(ValueError):
+    """Migration 0047 (Soma knowledge base): a knowledge document or a search was refused. `code` is one of a closed set (the HTTP layer
+    returns it as a 400's `code`). The text is fixed and echoes nothing the caller sent."""
+
+    CODES = (
+        "title_refused",
+        "source_label_refused",
+        "version_label_refused",
+        "language_refused",
+        "chunks_refused",
+        "chunk_text_refused",
+        "heading_refused",
+        "embedding_refused",
+        "search_text_refused",
+        "limit_refused",
+        "status_refused",
+    )
+
+    def __init__(self, code: str, message: str):
+        assert code in self.CODES, code
+        super().__init__(message)
+        self.code = code
 
 
 QC_CORRECTION_REQUESTER_ROLE = "Lab technician"
@@ -2446,7 +2498,10 @@ ORG_SCOPED_TABLES = (
     "idempotency_keys",
     # Migration 0046 (staff UI route 4): every statement against it binds `org_id = %s`.
     "analysis_requests",
-    "patient_detail_changes",  # migration 0047: who changed a patient's name, date of birth or sex, and why
+    # Migration 0047 (Soma knowledge base): every statement against them binds `org_id = %s`.
+    "knowledge_documents",
+    "knowledge_chunks",
+    "patient_detail_changes",  # migration 0048: who changed a patient's name, date of birth or sex, and why
     # DBP-32 / migration 0013. `test_genes` gained `org_id` (backfilled from its parent test, NOT NULL, composite FK
     # (test_id, org_id) -> tests), so it is no longer exempt: the interlock above permits an exemption only where the
     # column does not exist. Every statement against it binds org_id: the INSERT in create_test writes it and the
@@ -7843,7 +7898,7 @@ class DataAccess:
         resource_id_param="patient_id",
         denied_on=(NotFoundError,),
         # AUTH-07: the audit row names the patient and WHICH fields changed, never their values; the values before and after, and the
-        # reason, are in `patient_detail_changes` (migration 0047). The reason's text is free text, so only whether one was given.
+        # reason, are in `patient_detail_changes` (migration 0048). The reason's text is free text, so only whether one was given.
         details_builder=lambda params, result: {
             "fields": sorted(k for k in ("name", "dob", "sex") if params.get(k) is not None),
             "reason_recorded": bool(str(params.get("reason") or "").strip()),
@@ -15020,6 +15075,201 @@ class DataAccess:
             ),
         )
         return changed is not None
+
+    # ─── Soma's knowledge base (migration 0047, prototype) ──────────────────────────────────────────────────────────────────────────────
+    # A hospital's own procedure documents, searched by Soma (soma-chatbot/soma/knowledge.py) for the signed-in staff member. The
+    # organisation is the session's; row-level security holds it too. Only APPROVED documents are ever searched. Embeddings are made by
+    # the caller on GEPER's own servers (BGE-M3 through Ollama) and arrive as numbers; this layer stores and compares them and never
+    # calls a model. NOT FOR PATIENT DATA: a document is procedure or reference text.
+
+    @staticmethod
+    def _knowledge_text_ok(value: Any, max_len: int, allow_none: bool = False) -> bool:
+        if value is None:
+            return allow_none
+        return isinstance(value, str) and bool(value.strip()) and len(value) <= max_len
+
+    @staticmethod
+    def _knowledge_vector(value: Any) -> Optional[str]:
+        """The pgvector literal for one embedding, or None when it is not KNOWLEDGE_EMBEDDING_DIM finite numbers."""
+        if not isinstance(value, (list, tuple)) or len(value) != KNOWLEDGE_EMBEDDING_DIM:
+            return None
+        out = []
+        for x in value:
+            if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+                return None
+            out.append(repr(float(x)))
+        return "[" + ",".join(out) + "]"
+
+    @auditable(
+        action="knowledge_document_uploaded",
+        resource_type="knowledge_document",
+        requires_session=True,
+        resource_id_from_result=lambda result: result["document_id"],
+        details_builder=lambda params, result: {"chunk_count": result["chunk_count"]} if result else {},
+    )
+    @transactional
+    def create_knowledge_document(
+        self, session: Session, title: Any, source_label: Any, version_label: Any, language: Any, chunks: Any
+    ) -> dict[str, Any]:
+        """Upload one knowledge document, as a DRAFT nobody can find until an Approver approves it. Administrator. `chunks` is a list of
+        {heading, text, embedding}; their order is their position. Refusals are KnowledgeRefusedError (its `code`)."""
+        self._require_any_role(session, KNOWLEDGE_UPLOAD_ROLES)
+        if not self._knowledge_text_ok(title, 300):
+            raise KnowledgeRefusedError("title_refused", "The title must be given, in at most 300 characters.")
+        if not self._knowledge_text_ok(source_label, 200):
+            raise KnowledgeRefusedError("source_label_refused", "The source must be given, in at most 200 characters.")
+        if not self._knowledge_text_ok(version_label, 100):
+            raise KnowledgeRefusedError("version_label_refused", "The version must be given, in at most 100 characters.")
+        if language not in ("en", "hi"):
+            raise KnowledgeRefusedError("language_refused", "The language must be en or hi.")
+        if not isinstance(chunks, (list, tuple)) or not 1 <= len(chunks) <= KNOWLEDGE_MAX_CHUNKS:
+            raise KnowledgeRefusedError("chunks_refused", "A document has between 1 and 200 chunks.")
+        rows = []
+        for chunk in chunks:
+            if not isinstance(chunk, dict):
+                raise KnowledgeRefusedError("chunks_refused", "Each chunk has a heading, a text and an embedding.")
+            if not self._knowledge_text_ok(chunk.get("text"), KNOWLEDGE_CHUNK_MAX):
+                raise KnowledgeRefusedError("chunk_text_refused", "Each chunk's text must be given, in at most 4000 characters.")
+            if not self._knowledge_text_ok(chunk.get("heading"), 500, allow_none=True):
+                raise KnowledgeRefusedError("heading_refused", "A chunk's heading is at most 500 characters.")
+            vector = self._knowledge_vector(chunk.get("embedding"))
+            if vector is None:
+                raise KnowledgeRefusedError("embedding_refused", "Each chunk's embedding must be 1024 finite numbers.")
+            rows.append((chunk.get("heading"), chunk["text"], vector))
+        now = self._clock.now()
+        created = self._query_one(
+            "INSERT INTO knowledge_documents (org_id, title, source_label, version_label, language, chunk_count, uploaded_by, uploaded_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING document_id",
+            (session.org_id, title, source_label, version_label, language, len(rows), session.user_id, now),
+        )
+        document_id = created[0]
+        for index, (heading, text, vector) in enumerate(rows):
+            self._execute(
+                "INSERT INTO knowledge_chunks (org_id, document_id, chunk_index, heading, body, embedding) "
+                "VALUES (%s, %s, %s, %s, %s, %s::vector)",
+                (session.org_id, document_id, index, heading, text, vector),
+            )
+        return {"document_id": document_id, "status": "draft", "chunk_count": len(rows)}
+
+    @auditable(
+        action="knowledge_document_approved",
+        resource_type="knowledge_document",
+        requires_session=True,
+        resource_id_param="document_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def approve_knowledge_document(self, session: Session, document_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """Approve a draft knowledge document so staff can find it. Approver. An already approved document stays as it was (its first
+        approval is the record). None for an unknown or another organisation's document, and for a retired one (a removed document is
+        not brought back by approving it: upload it again)."""
+        self._require_any_role(session, KNOWLEDGE_APPROVE_ROLES)
+        row = self._query_one(
+            "UPDATE knowledge_documents SET status = 'approved', approved_by = %s, approved_at = %s "
+            "WHERE org_id = %s AND document_id = %s AND status = 'draft' RETURNING document_id",
+            (session.user_id, self._clock.now(), session.org_id, document_id),
+        )
+        if row is None:
+            row = self._query_one(
+                "SELECT document_id FROM knowledge_documents WHERE org_id = %s AND document_id = %s AND status = 'approved'",
+                (session.org_id, document_id),
+            )
+            if row is None:
+                return None
+        return {"document_id": row[0], "status": "approved"}
+
+    @auditable(
+        action="knowledge_document_retired",
+        resource_type="knowledge_document",
+        requires_session=True,
+        resource_id_param="document_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def retire_knowledge_document(self, session: Session, document_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """Remove a knowledge document from search: it is retired (who and when are kept) and Soma stops finding it at once. Administrator.
+        Nothing is deleted, so the audit trail can still show what Soma could find on any day. A retired document stays retired (its first
+        retirement is the record). None for an unknown or another organisation's document."""
+        self._require_any_role(session, KNOWLEDGE_RETIRE_ROLES)
+        row = self._query_one(
+            "UPDATE knowledge_documents SET status = 'retired', retired_by = %s, retired_at = %s "
+            "WHERE org_id = %s AND document_id = %s AND status <> 'retired' RETURNING document_id",
+            (session.user_id, self._clock.now(), session.org_id, document_id),
+        )
+        if row is None:
+            row = self._query_one(
+                "SELECT document_id FROM knowledge_documents WHERE org_id = %s AND document_id = %s AND status = 'retired'",
+                (session.org_id, document_id),
+            )
+            if row is None:
+                return None
+        return {"document_id": row[0], "status": "retired"}
+
+    @auditable(action="knowledge_document_list", resource_type="knowledge_document", requires_session=True)
+    @transactional
+    def list_knowledge_documents(self, session: Session, status: Any = None) -> dict[str, Any]:
+        """The caller's organisation's knowledge documents, newest first, at most 200: each one's title, source, version, language, status,
+        chunk count and who uploaded, approved and retired it and when. Administrator, Approver or Auditor. `status` narrows the list to
+        draft, approved or retired. The passages themselves are not listed."""
+        self._require_any_role(session, KNOWLEDGE_LIST_ROLES)
+        if status is not None and (not isinstance(status, str) or status not in KNOWLEDGE_DOCUMENT_STATUSES):
+            raise KnowledgeRefusedError("status_refused", "The status must be draft, approved or retired.")
+        rows = self._query(
+            "SELECT document_id, title, source_label, version_label, language, status, chunk_count, uploaded_by, uploaded_at, "
+            "approved_by, approved_at, retired_by, retired_at FROM knowledge_documents "
+            "WHERE org_id = %s AND (%s::text IS NULL OR status = %s::text) ORDER BY uploaded_at DESC, document_id DESC LIMIT %s",
+            (session.org_id, status, status, KNOWLEDGE_LIST_LIMIT),
+        )
+        names = ("document_id", "title", "source_label", "version_label", "language", "status", "chunk_count", "uploaded_by", "uploaded_at",
+                 "approved_by", "approved_at", "retired_by", "retired_at")
+        return {"documents": [dict(zip(names, row)) for row in rows]}
+
+    @auditable(
+        action="knowledge_searched",
+        resource_type="knowledge_document",
+        requires_session=True,
+        # the search text is never recorded (it may carry what a staff member typed about a patient); only how many passages came back
+        details_builder=lambda params, result: {"result_count": len(result)} if result is not None else {},
+    )
+    @transactional
+    def search_knowledge(self, session: Session, search_text: Any, embedding: Any = None, limit: Any = 5) -> list[dict[str, Any]]:
+        """The passages of the caller's organisation's APPROVED knowledge documents that best match `search_text`: full-text and, when an
+        embedding is given, vector similarity, merged by reciprocal rank fusion (k = 60). Any staff role. Without an embedding the
+        search is full-text only. Full-text matches ANY of the words (staff ask in sentences), and the ranking puts passages with more of them first."""
+        self._require_any_role(session, KNOWLEDGE_SEARCH_ROLES)
+        if not isinstance(search_text, str) or not KNOWLEDGE_SEARCH_TEXT_MIN <= len(search_text.strip()) <= KNOWLEDGE_SEARCH_TEXT_MAX:
+            raise KnowledgeRefusedError("search_text_refused", "The search text must be between 2 and 500 characters.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= KNOWLEDGE_SEARCH_LIMIT_MAX:
+            raise KnowledgeRefusedError("limit_refused", "The limit must be between 1 and 10.")
+        vector = None
+        if embedding is not None:
+            vector = self._knowledge_vector(embedding)
+            if vector is None:
+                raise KnowledgeRefusedError("embedding_refused", "The embedding must be 1024 finite numbers.")
+        rows = self._query(
+            "WITH vec AS ("
+            " SELECT c.chunk_id, row_number() OVER (ORDER BY c.embedding <=> %s::vector, c.chunk_id) AS r"
+            " FROM knowledge_chunks c JOIN knowledge_documents d ON d.org_id = c.org_id AND d.document_id = c.document_id"
+            " WHERE c.org_id = %s AND d.status = 'approved' AND %s::vector IS NOT NULL"
+            " ORDER BY c.embedding <=> %s::vector, c.chunk_id LIMIT 40"
+            "), txt AS ("
+            " SELECT c.chunk_id, row_number() OVER (ORDER BY ts_rank_cd(c.body_tsv, q.query) DESC, c.chunk_id) AS r"
+            " FROM knowledge_chunks c JOIN knowledge_documents d ON d.org_id = c.org_id AND d.document_id = c.document_id"
+            " CROSS JOIN (SELECT replace(websearch_to_tsquery('simple'::regconfig, %s)::text, ' & ', ' | ')::tsquery AS query) q"
+            " WHERE c.org_id = %s AND d.status = 'approved' AND c.body_tsv @@ q.query"
+            " ORDER BY ts_rank_cd(c.body_tsv, q.query) DESC, c.chunk_id LIMIT 40"
+            "), fused AS ("
+            " SELECT u.chunk_id, sum(1.0 / (60 + u.r)) AS score FROM (SELECT chunk_id, r FROM vec UNION ALL SELECT chunk_id, r FROM txt) u"
+            " GROUP BY u.chunk_id"
+            ")"
+            " SELECT c.chunk_id, c.document_id, d.title, d.version_label, c.heading, c.body, f.score"
+            " FROM fused f JOIN knowledge_chunks c ON c.org_id = %s AND c.chunk_id = f.chunk_id"
+            " JOIN knowledge_documents d ON d.org_id = c.org_id AND d.document_id = c.document_id"
+            " ORDER BY f.score DESC, c.chunk_id LIMIT %s",
+            (vector, session.org_id, vector, vector, search_text, session.org_id, session.org_id, limit),
+        )
+        keys = ("chunk_id", "document_id", "title", "version_label", "heading", "text", "score")
+        return [dict(zip(keys, (*r[:6], float(r[6])))) for r in rows]
 
     @auditable(
         action="report_revision_read",

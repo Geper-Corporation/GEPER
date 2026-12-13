@@ -2,11 +2,18 @@
 # Run from the soma-chatbot folder:
 #   .\setup.ps1             Gemma 4 26B (soma\model.json)
 #   .\setup.ps1 -Fallback   Gemma 4 E4B, for a GPU too small for 26B
+#   .\setup.ps1 -Auto       picks for this machine (scripts\pick_model.py): E4B on a laptop without a 24 GB GPU
 
-param([switch]$Fallback)
+param([switch]$Fallback, [switch]$Auto)
 
 $ErrorActionPreference = "Stop"
 $Choice = Get-Content (Join-Path $PSScriptRoot "soma\model.json") -Raw | ConvertFrom-Json
+if ($Auto) {
+    $Picked = python (Join-Path $PSScriptRoot "scripts\pick_model.py")
+    if ($LASTEXITCODE -ne 0) { throw "Could not check this machine. Install Python 3.10+ or use -Fallback." }
+    Write-Host "Model choice for this machine: $Picked" -ForegroundColor Cyan
+    if ($Picked -like "fallback*") { $Fallback = $true }
+}
 $ModelSource = if ($Fallback) { $Choice.fallback_base_model } else { $Choice.base_model }
 $SomaModel = $Choice.alias
 $VenvPython = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"

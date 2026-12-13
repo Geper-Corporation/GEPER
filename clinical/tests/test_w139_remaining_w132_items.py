@@ -361,6 +361,12 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/admin/staff", None),
     ("GET", "/admin/activity", None),
     ("GET", "/admin/system/update-status", None),  # the admin version page: the offline update status (read-only)
+    # Soma's knowledge base (migration 0047, prototype): behind the same staff session dependency.
+    ("POST", "/knowledge/search", {"search_text": "tubes"}),
+    ("POST", "/knowledge/documents", {"title": "T", "source_label": "S", "version_label": "v1", "language": "en", "chunks": []}),
+    ("POST", f"/knowledge/documents/{_UNKNOWN_UUID}/approve", None),
+    ("GET", "/knowledge/documents", None),
+    ("POST", f"/knowledge/documents/{_UNKNOWN_UUID}/retire", None),
 )
 
 # The administrative paths whose role gate is NOT Administrator. The fixture
@@ -1845,9 +1851,9 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 132: 128 + the three read-only staff-screen routes (`/auth/me/roles`, `/review/reports`, `/clinic/orders/{id}/reports`) + the report document a sign-off reads (staff UI route 3).
         # 135: 132 + the three analysis-request routes (staff UI route 4, migration 0046).
         # 136: 135 + the admin version page (`GET /admin/system/update-status`, the offline update status).
-        # 137: 136 + the patient MRN route (`PUT /clinic/patients/{patient_id}/mrn`).
-        # 138: 137 + correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 138, "a staff route left the list without being probed"
+        # 142: 136 + the patient MRN route (`PUT /clinic/patients/{patient_id}/mrn`) + Soma's knowledge base (migration 0047: search, upload, approve, list, retire).
+        # 143: 142 + correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 143, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1882,7 +1888,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1104, observed  # 138 x 8 (+1 patient detail correction); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1144, observed  # 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 

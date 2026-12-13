@@ -1,4 +1,4 @@
--- clinical/migrations/0047_patient_detail_changes.sql
+-- clinical/migrations/0048_patient_detail_changes.sql
 --
 -- STAFF CORRECT A PATIENT'S DETAILS (name, date of birth, sex). One table, `patient_detail_changes`: each correction an Orderer makes is
 -- recorded with the details before and after, the reason given, who made it and when. The audit log names the patient and the fields that
@@ -7,7 +7,7 @@
 -- INSERT-ONLY: the request and background roles may read and insert, and no role may update or delete a row. The `patients` row itself is
 -- updated in place by `DataAccess.update_patient_details` (clinical_app already holds UPDATE on `patients`).
 --
--- ROLLBACK: clinical/migrations_rollback/0047_patient_detail_changes.rollback.sql (refuses while any change is recorded).
+-- ROLLBACK: clinical/migrations_rollback/0048_patient_detail_changes.rollback.sql (refuses while any change is recorded).
 --
 -- MIGRATION-ASSERT: to_regclass('patient_detail_changes') IS NOT NULL
 -- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'patient_detail_changes' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))

@@ -1,6 +1,6 @@
 """
 Staff correct a patient's details: `PATCH /clinic/patients/{patient_id}` with any of name, dob, sex and a reason. Orderer only; the earlier
-details, the reason, who and when are kept in `patient_detail_changes` (migration 0047); the audit row names the patient and the fields, never
+details, the reason, who and when are kept in `patient_detail_changes` (migration 0048); the audit row names the patient and the fields, never
 the values (AUTH-07). Over the REAL app and a REAL scratch PostgreSQL.
 """
 

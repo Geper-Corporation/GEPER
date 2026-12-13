@@ -90,7 +90,7 @@ class TestFreshApplyAndTheLedger:
         from clinical.tests.migration_db import connect, scratch_database
 
         with scratch_database("onb_fresh") as dsn, connect(dsn) as c:
-            assert migrate.migrate(c) == tuple(range(1, 48))  # 0047 (patient detail changes) follows 0046; 0046 (analysis requests, staff UI route 4) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0033 (BE-011 incident fields) and 0032 (BE-008 shared rate limits) follows 0031; 0028 (audit-log anchoring), 0029 (guardian consent), 0030 (request periods) and 0031 (breach ledger) follow 0027; 0025 (ONB-41 + ONB-51) is the 25th; 0026 (genomic result documents) the 26th; 0027 (DPDP Data Principal requests) the 27th; 0034-0037 (QA-OBS-004 client context, QA-BUG-010 failed QC final, QA-BUG-002 duplicate decisions, India DOB timezone) follow 0033; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
+            assert migrate.migrate(c) == tuple(range(1, 49))  # 0048 (patient detail changes) follows 0047; 0047 (knowledge base for Soma) follows 0046; 0046 (analysis requests, staff UI route 4) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0033 (BE-011 incident fields) and 0032 (BE-008 shared rate limits) follows 0031; 0028 (audit-log anchoring), 0029 (guardian consent), 0030 (request periods) and 0031 (breach ledger) follow 0027; 0025 (ONB-41 + ONB-51) is the 25th; 0026 (genomic result documents) the 26th; 0027 (DPDP Data Principal requests) the 27th; 0034-0037 (QA-OBS-004 client context, QA-BUG-010 failed QC final, QA-BUG-002 duplicate decisions, India DOB timezone) follow 0033; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
             c.commit()
             ledger = history(c)
             files = migrate.discover()
@@ -211,7 +211,7 @@ class TestUpgradeFromTheStateAfter0023:
         with scratch_database("onb_upgrade") as dsn, connect(dsn) as c:
             migrate.migrate(c, _upto(23))
             c.commit()
-            assert migrate.inspect_state(c).pending == (24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47)  # 0047 (patient detail changes) follows 0046; 0046 (analysis requests) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0040 (patient report summaries) follows 0039; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
+            assert migrate.inspect_state(c).pending == (24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48)  # 0048 (patient detail changes); 0047 (knowledge base); 0046 (analysis requests) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0040 (patient report summaries) follows 0039; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
             active, disabled = _world_at_0023(c)
             columns = _preexisting_columns(c)
             before = data_digest(c, columns)

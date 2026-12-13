@@ -6,6 +6,7 @@
 #
 #   deploy/prepare-model.sh            # Gemma 4 26B (the default in soma/model.json)
 #   deploy/prepare-model.sh --fallback # Gemma 4 E4B, for a GPU too small for 26B
+#   deploy/prepare-model.sh --auto     # picks for this machine (scripts/pick_model.py)
 #
 # It uses the same pinned Ollama image as docker-compose.hospital.yml, pulls the base model, builds
 # the soma-1:latest alias from it, and stops if Ollama does not list tool support for the result.
@@ -23,10 +24,15 @@ read_choice() {
 alias_name="$(read_choice alias)"
 version="$(read_choice ollama_version)"
 base="$(read_choice base_model)"
-if [[ "${1:-}" == "--fallback" ]]; then
+if [[ "${1:-}" == "--auto" ]]; then
+  echo "Model choice for this machine: $(python3 -I "$here/scripts/pick_model.py")"
+  if [[ "$(python3 -I "$here/scripts/pick_model.py" --quiet)" == "fallback" ]]; then
+    base="$(read_choice fallback_base_model)"
+  fi
+elif [[ "${1:-}" == "--fallback" ]]; then
   base="$(read_choice fallback_base_model)"
 elif [[ -n "${1:-}" ]]; then
-  echo "Unknown option: $1 (use --fallback or nothing)" >&2
+  echo "Unknown option: $1 (use --fallback, --auto or nothing)" >&2
   exit 2
 fi
 

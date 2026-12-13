@@ -29,6 +29,7 @@ import re
 import sqlite3
 import sys
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -301,13 +302,17 @@ class SomaMemory:
         self._conn = self._open()
 
     # ---- connection / migrations ----
+    # How long a starting SOMA keeps trying when another SOMA process holds the database lock while it opens. Turning on WAL
+    # and the first migration both need a write lock, and SQLite can answer "database is locked" at once (without waiting for the
+    # connection's busy timeout) when two processes open the same new file together. Without this retry the loser fell back to
+    # NON-PERSISTENT memory and lost its conversation at the next restart.
+    OPEN_RETRY_SECONDS = 30.0
+
     def _open(self):
         conn = None
         try:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = None
-            conn = self._connect(str(self.db_path))
-            self._migrate(conn)
+            conn = self._open_file_with_retry()
             try:  # conversation text may be sensitive: owner-only where the OS supports it
                 os.chmod(self.db_path, 0o600)
             except OSError:
@@ -327,6 +332,28 @@ class SomaMemory:
             conn = self._connect(":memory:")
             self._migrate(conn)
             return conn
+
+    def _open_file_with_retry(self):
+        """Connect to the file and migrate it, retrying a lock held by another opening process until OPEN_RETRY_SECONDS pass."""
+        deadline = time.monotonic() + self.OPEN_RETRY_SECONDS
+        delay = 0.05
+        while True:
+            conn = None
+            try:
+                conn = self._connect(str(self.db_path))
+                self._migrate(conn)
+                return conn
+            except sqlite3.OperationalError as error:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+                locked = "locked" in str(error).lower() or "busy" in str(error).lower()
+                if not locked or time.monotonic() >= deadline:
+                    raise
+                time.sleep(delay)
+                delay = min(delay * 2, 1.0)
 
     @staticmethod
     def _connect(target):

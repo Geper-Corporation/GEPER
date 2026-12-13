@@ -159,6 +159,20 @@ def run_preflight(conn: Any, *, workers: int = 1, extra_connections: int = 12, w
         res.add("extension.pgcrypto", PASS if (trusted and can_db_create) or sup else WARN,
                 f"pgcrypto available, not installed; trusted={trusted}, CREATE on database={can_db_create}: " +
                 ("a non-superuser with CREATE can install it" if trusted and can_db_create else "an administrator must run CREATE EXTENSION pgcrypto first"))
+    # Migration 0047 (Soma's knowledge base) needs pgvector 0.5 or later (HNSW). It is not a trusted extension, so the provider's admin role
+    # (or a DBA) runs `CREATE EXTENSION vector;` once before the migration.
+    cur.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+    vrow = cur.fetchone()
+    cur.execute("SELECT max(version) FROM pg_available_extension_versions WHERE name = 'vector'")
+    vavail = cur.fetchone()[0]
+    if vrow:
+        res.add("extension.vector", PASS, f"pgvector {vrow[0]} installed (migration 0047, Soma's knowledge base)")
+    elif vavail is None:
+        res.add("extension.vector", FAIL, "pgvector is not available on this service (migration 0047 needs it); ask the provider to allow-list `vector`")
+    else:
+        res.add("extension.vector", PASS if sup else WARN,
+                f"pgvector {vavail} available, not installed: " + ("this superuser can install it" if sup else
+                "an administrator must run CREATE EXTENSION vector first (pgvector is not a trusted extension)"))
     cur.execute("SELECT count(*) FROM pg_extension")
     res.add("extension.others", INFO, "no other extension is required by GEPER")
 

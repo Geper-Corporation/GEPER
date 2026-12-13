@@ -2588,6 +2588,7 @@ ORG_SCOPED_TABLES = (
     "support_tickets",
     "support_ticket_messages",
     "support_ticket_attachments",
+    "support_access_grants",
 )
 
 

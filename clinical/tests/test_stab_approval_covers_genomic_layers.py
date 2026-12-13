@@ -19,6 +19,7 @@ from clinical.tests.test_stab_rpt01_final_report import (  # noqa: F401  (fixtur
     conn,
     dao,
     interp_a,
+    interp_r,
     memory_store,
     org_a,
     session_a,
@@ -56,9 +57,9 @@ def _store(dao, conn, org_a, interp_a, layer, **overrides):
     return dao.record_genomic_result_documents(system, run_id, [_layer_document(layer, str(sample_id), **overrides)])
 
 
-def test_layers_stored_before_approval_are_sealed_and_rendered(dao, conn, world, seen, org_a, interp_a):
-    _store(dao, conn, org_a, interp_a, "mitochondrial")
-    _store(dao, conn, org_a, interp_a, "copy_number_variant")
+def test_layers_stored_before_approval_are_sealed_and_rendered(dao, conn, world, seen, org_a, interp_r):
+    _store(dao, conn, org_a, interp_r, "mitochondrial")
+    _store(dao, conn, org_a, interp_r, "copy_number_variant")
     report = _approved(dao, world)
     assert dao.verify_report_integrity(world["approver"], report) is True
     dao.finalise_report(world["approver"], report)
@@ -66,10 +67,10 @@ def test_layers_stored_before_approval_are_sealed_and_rendered(dao, conn, world,
     assert sorted(d["analysis_type"] for d in layers) == ["copy_number_variant", "mitochondrial"]
 
 
-def test_a_layer_stored_after_approval_does_not_break_the_seal_or_enter_the_report(dao, conn, world, seen, org_a, interp_a):
-    _store(dao, conn, org_a, interp_a, "mitochondrial")
+def test_a_layer_stored_after_approval_does_not_break_the_seal_or_enter_the_report(dao, conn, world, seen, org_a, interp_r):
+    _store(dao, conn, org_a, interp_r, "mitochondrial")
     report = _approved(dao, world)
-    _store(dao, conn, org_a, interp_a, "rna")
+    _store(dao, conn, org_a, interp_r, "rna")
     assert dao.verify_report_integrity(world["approver"], report) is True
     dao.finalise_report(world["approver"], report)
     assert [d["analysis_type"] for d in seen.calls[0]["genomic_layers"]] == ["mitochondrial"]

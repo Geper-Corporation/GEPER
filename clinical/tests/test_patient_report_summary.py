@@ -25,6 +25,7 @@ from clinical.tests.test_w136_trends_retraction import (  # noqa: F401
     THE_REFUSAL,
     _pipeline,
     _portal_login,
+    _sign_and_submit,
     _staff_login,
     client,
     clinical_dsn,
@@ -130,9 +131,14 @@ def _one(conn, sql, params=()):
 
 
 def _approved(dao, conn, org, vcf, patient="first_patient", states=(("small_variant", "negative"),)):
-    ids = _pipeline(dao, org, org[patient], vcf, "approved")
+    # The layer documents arrive BEFORE sign-off, as in the real flow: the summary describes the documents live at approval
+    # (QA round 1), so documents recorded afterwards are not part of the signed report or of its summary.
+    ids = _pipeline(dao, org, org[patient], vcf, "draft")
     conn.commit()
     _docs(dao, conn, org, ids, states)
+    _sign_and_submit(dao, org["staff"], ids["interpretation_id"], ids["report_id"])
+    dao.approve_report(second_approver(dao, org), ids["report_id"])
+    conn.commit()
     return ids
 
 

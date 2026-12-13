@@ -45,10 +45,24 @@ from review.signoff import ClinicianIdentity, find_variant, parse_variant_key, v
 FULL_PDF_COMPANION = "geper_report_full.pdf"
 
 
+def _parse_stored_variant_key(key: str):
+    """A stored disagreement names its variant either as `chrom:pos:ref>alt` (review API) or in the engine's
+    `chrom-pos-ref-alt` form (the sign-off tool converts to it before recording). Accept both."""
+    text = str(key)
+    dashed = text.split("-")
+    if ":" not in text and len(dashed) == 4:
+        chrom, pos_text, ref, alt = dashed
+        try:
+            return chrom, int(pos_text), ref, alt
+        except ValueError:
+            pass
+    return parse_variant_key(text)
+
+
 def apply_upheld_overrides(document: Dict[str, Any], overrides: list) -> None:
     """Layer each UPHELD disagreement on its variant exactly as `review.signoff.override` records it (oldest first)."""
     for item in overrides:
-        chrom, pos, ref, alt = parse_variant_key(item["variant_key"])
+        chrom, pos, ref, alt = _parse_stored_variant_key(item["variant_key"])
         variant_result = find_variant(document, chrom, pos, ref, alt)
         if variant_result is None:
             raise ValueError(

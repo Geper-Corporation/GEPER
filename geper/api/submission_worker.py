@@ -882,18 +882,204 @@ class InterpretationWorker:
             run_document_ref=results_path,
         )
 
-    def _adopt_existing_record(self, submission, link: "_ClinicalLink", output_dir: str) -> bool:
-        """If this run (same VCF bytes, same sample) is already recorded --
-        an earlier attempt committed and then lost its SQLite update, or the
-        row was re-queued after success -- complete the submission with that
-        record instead of running the engine again. True if adopted."""
+    # ── Adopting an existing record (QA-R3) ──────────────────────────────────
+    #
+    # uk_interp_submission allows ONE original interpretation per (VCF bytes, sample), so a run that finds one already recorded
+    # cannot record another. Adopting it is right only when it is THIS work's result: the same submission recovering from a
+    # crash or a re-queue, or another submission with the same result-affecting inputs. A submission whose inputs differ (a
+    # corrected assembly, phenotype, QC or ordered layers) must never be completed with the earlier result: it is REFUSED, with
+    # a clinical exception that sends a person to the existing interpretation (a change of inputs is a re-analysis, which staff
+    # order). Automatic re-analysis is a product decision this worker does not take.
+
+    ADOPTED = "adopted"
+    REFUSED = "refused"
+
+    @staticmethod
+    def _result_inputs(submission) -> dict:
+        """Everything a submission carries that changes the interpretation the engine and the analysis workflow produce for the
+        same VCF bytes and sample (normalised the way SubmissionStore stores them)."""
+        return {
+            "assembly": submission.assembly,
+            "hpo_terms": getattr(submission, "hpo_terms", None) or {},
+            "qc_metrics": getattr(submission, "qc_metrics", None) or {},
+            "analysis_inputs": getattr(submission, "analysis_inputs", None) or None,
+            "caller_manifest": getattr(submission, "caller_manifest", None) or None,
+        }
+
+    @classmethod
+    def _differing_inputs(cls, a, b) -> list:
+        left, right = cls._result_inputs(a), cls._result_inputs(b)
+        return [
+            name
+            for name in left
+            if json.dumps(left[name], sort_keys=True, default=str) != json.dumps(right[name], sort_keys=True, default=str)
+        ]
+
+    def _has_pending_record_note(self, other, vcf_hash: str) -> bool:
+        """True when `other`'s output directory holds a pending-record note (WRK-07) for these VCF bytes: that submission
+        reached the recording step for them and may have committed the record before it died."""
+        try:
+            with open(os.path.join(self.output_root, other.id, RECORD_PENDING_FILENAME), "r", encoding="utf-8") as fh:
+                marker = json.load(fh)
+        except (OSError, ValueError):
+            return False
+        return isinstance(marker, dict) and marker.get("submission_id") == other.id and marker.get("vcf_sha256") == vcf_hash
+
+    def _earlier_run_verdict(self, submission, link: "_ClinicalLink", found: dict) -> tuple:
+        """("same" | "different" | "unknown", detail) for a record this submission did not produce itself. The producer is the
+        submission the store says completed with it, else one that reached recording for these bytes and never completed."""
+        others = [
+            s
+            for s in self.store.get_submissions_for_sample(submission.org_id, submission.sample_id)
+            if s.id != submission.id
+        ]
+        producers = [s for s in others if s.interpretation_id and s.interpretation_id == str(found["interpretation_id"])]
+        if not producers:
+            producers = [s for s in others if not s.interpretation_id and self._has_pending_record_note(s, link.vcf_hash)]
+        if not producers:
+            return "unknown", ""
+        differing = sorted({name for s in producers for name in self._differing_inputs(submission, s)})
+        if differing:
+            return "different", ", ".join(differing)
+        return "same", ""
+
+    def _refuse_adoption(self, submission, link: "_ClinicalLink", output_dir: str, found: dict, why: str) -> None:
+        path = os.path.join(output_dir, RECORD_PENDING_FILENAME)
+        try:
+            if os.path.exists(path):
+                os.replace(path, path + ".refused")  # never recorded by this submission; never deleted
+        except OSError as exc:
+            logger.warning(f"[{submission.id}] could not set {RECORD_PENDING_FILENAME} aside: {exc}")
+        self._fail(
+            submission,
+            f"Sample {link.sample_id} already has a clinical interpretation ({found['interpretation_id']}) of these same VCF "
+            f"bytes, {why}. This submission was NOT completed with that result and nothing new was recorded: only one "
+            "original interpretation exists per VCF and sample, so a change of inputs needs a re-analysis of the existing "
+            "interpretation, ordered by staff.",
+            "manual_review_required",
+        )
+
+    @staticmethod
+    def _load_json_or_none(path: str):
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except (OSError, ValueError):
+            return None
+
+    def _ensure_ordered_layers(self, submission, link: "_ClinicalLink", output_dir: str, found: dict, state, results_path, resume: bool):
+        """
+        QA-R3 (crash after the record committed). record_pipeline_result commits BEFORE the analysis workflow runs and its
+        layer documents are stored, so a worker that died in between left a record without its layers, and adoption used to
+        complete it silently. When this submission produced the record itself (`resume`) and NO layer document is stored for its
+        run, the two skipped steps are run now from its saved output -- exactly what the original attempt would have done; they
+        never raise and open their own exceptions on failure. Afterwards, any layer the submission ordered that is still not
+        stored opens a clinical exception on the order (`bij_ai_error_other`, not retried automatically), so staff see it.
+        Never raises; the small-variant record stands either way.
+        """
+        if state is None:
+            return
+        stored = set(state.get("genomic_result_layers") or ())
+        resumed = False
+        if resume and not stored and results_path:
+            stale = os.path.join(output_dir, GENOMIC_RESULTS_DIRNAME)
+            if os.path.exists(stale):
+                aside = f"{stale}.stale-before-adoption-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
+                try:
+                    os.replace(stale, aside)
+                except OSError as exc:
+                    logger.warning(f"[{submission.id}] could not set the earlier {GENOMIC_RESULTS_DIRNAME}/ aside: {exc}")
+            logger.info(f"[{submission.id}] adopted record has no analysis-layer documents; running the skipped steps now")
+            self._run_analysis_workflow(submission, link, output_dir, results_path)
+            self._store_genomic_results(submission, link, output_dir, state["sequencing_run_id"])
+            resumed = True
+            try:
+                again = self.data_access.get_recorded_run_state(link.session, found["interpretation_id"])
+                stored = set((again or {}).get("genomic_result_layers") or ())
+            except Exception as exc:  # noqa: BLE001 -- cannot tell: reported as missing below
+                logger.error(f"[{submission.id}] could not re-read the stored layers: {exc}")
+        inputs = getattr(submission, "analysis_inputs", None)
+        ordered = inputs.get("ordered_layers") if isinstance(inputs, dict) else None
+        if ordered:
+            missing = sorted(set(ordered) - stored)
+        elif inputs and not stored:
+            missing = ["the laboratory's default layers"]
+        else:
+            missing = []
+        if not missing or not submission.order_id:
+            return
+        message = (
+            f"This submission was completed with clinical interpretation {found['interpretation_id']}, recorded by an earlier "
+            f"attempt that did not finish, but analysis-layer results it ordered are not stored for that run "
+            f"(missing: {', '.join(missing)}). "
+            + (
+                "Running the skipped analysis step again did not store them. "
+                if resumed
+                else "They could not be produced again from this submission's saved output. "
+            )
+            + "The small-variant record is unaffected; the missing layers must be run before the case is reported."
+        )
+        logger.error(f"[{submission.id}] {message}")
+        try:
+            record_failure_exception(
+                self.data_access,
+                link.session,
+                submission_id=submission.id,
+                order_id=submission.order_id,
+                reason_code="bij_ai_error_other",
+                error_message=message,
+            )
+        except Exception as record_exc:  # noqa: BLE001
+            logger.error(f"[{submission.id}] the order exception for the missing layers could not be written: {record_exc}")
+
+    def _adopt_existing_record(
+        self, submission, link: "_ClinicalLink", output_dir: str, *, concurrent_duplicate: bool = False
+    ) -> Optional[str]:
+        """If this run (same VCF bytes, same sample) is already recorded -- an earlier attempt committed and then lost its
+        SQLite update, or the row was re-queued after success -- complete the submission with that record instead of running
+        the engine again (ADOPTED). QA-R3: only when the record is this work's result; a record from DIFFERENT result-affecting
+        inputs, or one whose inputs cannot be confirmed, fails the submission for manual review instead (REFUSED). None when
+        there is no record. Both non-None values are truthy: the submission is finished either way.
+
+        `concurrent_duplicate`: called from _record_run after the database refused this attempt's own insert as a duplicate.
+        Another writer is recording the same run at this moment; a record of unknown provenance is adopted (as before), and the
+        layer documents are left to that writer."""
         found = self.data_access.find_interpretation_by_submission_key(link.session, link.submission_key)
         if found is None:
-            return False
+            return None
         results_path = os.path.join(output_dir, "geper_results.json")
-        self._complete(submission, link, output_dir, found, results_path if os.path.isfile(results_path) else None)
+        has_results = os.path.isfile(results_path)
+        state = self.data_access.get_recorded_run_state(link.session, found["interpretation_id"])
+        own_document = self._load_json_or_none(results_path) if has_results else None
+        self_produced = (
+            getattr(submission, "interpretation_id", None) == str(found["interpretation_id"])
+            or (state is not None and own_document is not None and own_document == state.get("run_document"))
+        )
+        if not self_produced:
+            verdict, detail = self._earlier_run_verdict(submission, link, found)
+            if verdict == "different":
+                self._refuse_adoption(
+                    submission, link, output_dir, found, f"recorded from different analysis inputs (differs in: {detail})"
+                )
+                return self.REFUSED
+            if verdict == "unknown" and not concurrent_duplicate:
+                self._refuse_adoption(
+                    submission, link, output_dir, found, "recorded by no submission whose inputs could be compared with this one's"
+                )
+                return self.REFUSED
+        if not concurrent_duplicate:
+            self._ensure_ordered_layers(
+                submission,
+                link,
+                output_dir,
+                found,
+                state,
+                results_path if (self_produced and has_results) else None,
+                resume=self_produced,
+            )
+        self._complete(submission, link, output_dir, found, results_path if has_results else None)
         self._clear_record_pending(output_dir)
-        return True
+        return self.ADOPTED
 
     def _write_record_pending(self, output_dir: str, submission, link: "_ClinicalLink", results_path: str) -> None:
         """WRK-07: note which validated output, for which VCF bytes, is about to be recorded. Never raises: failing to
@@ -976,7 +1162,7 @@ class InterpretationWorker:
             }
         except DuplicateInterpretationError:
             # A concurrent attempt recorded this run first; adopt it.
-            if self._adopt_existing_record(submission, link, output_dir):
+            if self._adopt_existing_record(submission, link, output_dir, concurrent_duplicate=True):
                 return True
             record = None
             failure = "the clinical record refused a duplicate it then could not find"
@@ -1217,9 +1403,10 @@ class InterpretationWorker:
                         vcf_hash=vcf_hash,
                         submission_key=interpretation_submission_key(vcf_hash, sample_id),
                     )
-                    if self._adopt_existing_record(submission, link, os.path.join(self.output_root, submission.id)):
+                    adopted = self._adopt_existing_record(submission, link, os.path.join(self.output_root, submission.id))
+                    if adopted == self.ADOPTED:
                         completed += 1
-                    else:
+                    elif adopted is None:
                         self._fail(
                             submission,
                             "Worker died mid-execution and no clinical record of this run exists; nothing was recorded, "

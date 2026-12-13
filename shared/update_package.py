@@ -713,8 +713,13 @@ class Host:
             shutil.copytree(package.path, tmp_dir, symlinks=True)
             # QA round 1: the copy is what gets installed, so the copy is what is verified; nothing can change between
             # this check and the switch below except under releases/, which only this locked process writes.
+            # QA round 2: and the copy must be the very package checked above (same signed manifest): otherwise an older, also
+            # genuinely signed package swapped into staged/ in between would be installed under this version's name, past the
+            # "never install an older release again" rule.
             try:
-                verify_package(tmp_dir, load_registry(self.root))
+                copied = verify_package(tmp_dir, load_registry(self.root))
+                if _canonical(copied.manifest) != _canonical(package.manifest):
+                    raise UpdateError(f"staged/{version} changed while it was being installed: stage it again")
             except UpdateError:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 raise

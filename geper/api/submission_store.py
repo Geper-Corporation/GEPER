@@ -511,6 +511,13 @@ class SubmissionStore:
             ).fetchall()
         return [self._row_to_submission(row) for row in rows]
 
+    def failure_code_of(self, submission_id: str) -> Optional[str]:
+        """The reason code of the submission's last failure or cancellation (None when it has none, or the id is unknown). The
+        status route reports it so a caller can tell a failure the service may retry from one it never will."""
+        with closing(self._connect()) as conn, conn:
+            row = conn.execute("SELECT failure_code FROM submissions WHERE id = ?", (submission_id,)).fetchone()
+        return row[0] if row else None
+
     def get_submissions_with_status(self, status: str, limit: int = 10) -> list[Submission]:
         """Oldest first. The worker also reads 'interrupted' rows at startup,
         to reconcile any whose clinical record was written before it died."""
@@ -530,6 +537,25 @@ class SubmissionStore:
             )
             rows = cursor.fetchall()
 
+        return [self._row_to_submission(row) for row in rows]
+
+    def get_submissions_for_sample(self, org_id: str, sample_id: str) -> list[Submission]:
+        """QA-R3: every submission of this organisation for one clinical sample, oldest first, whatever its status. The worker
+        reads it before adopting an existing clinical record, to find which submission produced that record and with which
+        inputs."""
+        with closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                """
+                SELECT id, org_id, order_id, submission_key, vcf_path, assembly, sample_ref,
+                       consent_ref, status, interpretation_id, run_document_ref,
+                       error_message, hpo_terms, qc_metrics, created_at, updated_at,
+                       sample_id, caller_manifest, analysis_inputs
+                FROM submissions
+                WHERE org_id = ? AND sample_id = ?
+                ORDER BY created_at ASC, id ASC
+                """,
+                (org_id, sample_id),
+            ).fetchall()
         return [self._row_to_submission(row) for row in rows]
 
     @staticmethod

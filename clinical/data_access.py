@@ -3218,6 +3218,7 @@ def auditable(
             # commits once. A refusal or failure rolls the act back FIRST and then records the denied/error row
             # separately, so a refused act leaves no partial write and still leaves its record.
             owns_tx = atomic_effective and not self._in_transaction
+            committed = False  # QA round 3: whether THIS call committed its act (runs the after-commit work queued inside it)
             if owns_tx:
                 self._in_transaction = True
             # AUTH-05: the role that SATISFIED this call's gate is what its audit row names. It is remembered per top-level call
@@ -3302,6 +3303,7 @@ def auditable(
                 # A NESTED atomic act leaves the outer transaction to its owner.
                 if not (atomic_effective and not owns_tx):
                     self._DataAccess__connection.commit()
+                    committed = True
                 return result
             except AuthorizationError as denial:
                 if owns_tx:
@@ -3388,6 +3390,8 @@ def auditable(
                 self._audit_depth = max(0, getattr(self, "_audit_depth", 1) - 1)
                 if owns_tx:
                     self._in_transaction = False
+                if not self._in_transaction:
+                    _finish_after_commit(self, committed)
 
         return wrapper
 
@@ -3481,11 +3485,13 @@ def transactional(func):
         if hasattr(self, "_in_transaction") and self._in_transaction:
             return func(self, *args, **kwargs)
         self._in_transaction = True
+        committed = False
         try:
             _apply_request_timeouts(self)
             _bind_org_context(self, args, kwargs)
             result = func(self, *args, **kwargs)
             self._DataAccess__connection.commit()
+            committed = True
             return result
         except (AuthenticationError, AuthorizationError, NotFoundError):
             # Expected exceptions: commit work done before the exception was raised
@@ -3498,8 +3504,40 @@ def transactional(func):
             raise
         finally:
             self._in_transaction = False
+            _finish_after_commit(self, committed)
 
     return wrapper
+
+
+def _defer_until_committed(self: Any, work: Any) -> None:
+    """QA round 3: queue `work` (a no-argument callable) to run once the transaction now open has COMMITTED, outside it. It is
+    dropped if that transaction does not commit its act (a refusal, an error, a rollback). For an act that must not touch the
+    outside world before its record is durable -- clearing a store legal hold is the case that needs it: the database must say
+    "released" first, or a failed commit leaves the record saying "in force" over bytes the store no longer protects."""
+    queue = getattr(self, "_after_commit_queue", None)
+    if queue is None:
+        queue = []
+        self._after_commit_queue = queue
+    queue.append(work)
+
+
+def _finish_after_commit(self: Any, committed: bool) -> None:
+    """Run (when the act committed) or drop (when it did not) the work `_defer_until_committed` queued. Called by the outermost
+    transaction owner only, after it has left its transaction, so each piece of work starts transactions of its own. A failure in
+    one is logged and does not raise: the act it follows is already committed, and saying otherwise to the caller would be false."""
+    queue = getattr(self, "_after_commit_queue", None)
+    if not queue:
+        return
+    self._after_commit_queue = []
+    if not committed:
+        return
+    for work in queue:
+        try:
+            work()
+        except Exception:  # noqa: BLE001 -- the committed act stands; the leftover is found and repaired (see the work's own docs)
+            import logging
+
+            logging.getLogger("clinical.data_access").warning("after-commit work failed", exc_info=True)
 
 
 _TRANSACTIONAL_CODE = transactional(lambda self: None).__code__
@@ -9592,14 +9630,30 @@ class DataAccess:
         "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
         "JOIN genomic_result_documents g ON g.org_id = v.org_id AND g.sequencing_run_id = v.sequencing_run_id "
         "WHERE rep.org_id = %s AND rep.id = %s "
-        "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id) "
+        # QA round 1: once the report is approved, the summary describes the documents the approval seal and the final PDF
+        # cover (live AT approved_at, as REPORT_GENOMIC_LAYERS_SQL), never a document recorded after sign-off.
+        "  AND (rep.approved_at IS NULL OR g.created_at <= rep.approved_at) "
+        "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id "
+        "                   AND (rep.approved_at IS NULL OR n.created_at <= rep.approved_at)) "
         "ORDER BY g.analysis_type"
     )
 
+    # QA round 1: the final PDF applies every UPHELD 'disagree' claim to the small-variant classifications (finalise_report);
+    # the summary's fixed sentences come from the engine's layer state and cannot say what the reviewer changed, so the
+    # small-variant line is withheld (shown as unavailable) rather than contradicting the signed report.
+    _REPORT_HAS_UPHELD_DISAGREEMENT_SQL = (
+        "SELECT 1 FROM reviewer_claims c "
+        "JOIN claim_resolutions r ON r.org_id = c.org_id AND r.claim_id = c.id AND r.action = 'resolved' "
+        "  AND r.outcome = 'claim_upheld' AND r.tombstoned_at IS NULL "
+        "WHERE c.org_id = %s AND c.report_id = %s AND c.claim_type = 'disagree' AND c.tombstoned_at IS NULL LIMIT 1"
+    )
+
     def _build_patient_summary_body(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
-        """The B1 body for one report, from its LIVE result documents' states only. ValueError when there is nothing to summarise."""
+        """The B1 body for one report, from its result documents' states (live at approval once approved) and the signed overrides.
+        ValueError when there is nothing to summarise."""
         rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
-        return _patient_summary.build_summary((r[0], r[1], r[2]) for r in rows)
+        withheld = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
+        return _patient_summary.build_summary(((r[0], r[1], r[2]) for r in rows), withheld=withheld)
 
     PATIENT_SUMMARY_READ_ROLES = ("Interpreter", "Approver")
 
@@ -14120,6 +14174,51 @@ class DataAccess:
             "vcf_id": vcf_id,
         }
 
+    @auditable(
+        action="interpretation_read",
+        resource_type="interpretation",
+        requires_session=True,
+        auditable=False,
+        reason="read is not a resource action",
+    )
+    @transactional
+    def get_recorded_run_state(self, session: Session, interpretation_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """
+        QA-R3. What a worker about to ADOPT an existing interpretation (find_interpretation_by_submission_key) must know
+        before it marks a submission complete with it: the run document that was recorded, the sequencing run it hangs off,
+        and which analysis layers have a live (not superseded) genomic result document for that run. None when the
+        interpretation is not in this organisation.
+
+        Read-only, System role only (the pipeline worker's principal, like record_pipeline_result). The run document is the
+        engine's result, so it is not offered to any human role through this path.
+        """
+        self._require_role(session, "System")
+        row = self._query_one(
+            "SELECT i.run_document, v.sequencing_run_id FROM interpretations i "
+            "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+            "WHERE i.org_id = %s AND i.id = %s",
+            (session.org_id, interpretation_id),
+        )
+        if row is None:
+            return None
+        run_document, sequencing_run_id = row
+        if isinstance(run_document, str):
+            run_document = json.loads(run_document)
+        layers = sorted(
+            r[0]
+            for r in self._query(
+                "SELECT g.analysis_type FROM genomic_result_documents g "
+                "WHERE g.org_id = %s AND g.sequencing_run_id = %s AND NOT EXISTS ("
+                "  SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id)",
+                (session.org_id, sequencing_run_id),
+            )
+        )
+        return {
+            "sequencing_run_id": sequencing_run_id,
+            "run_document": run_document,
+            "genomic_result_layers": layers,
+        }
+
     # ── Migration 0026: analysis-layer result documents (`geper-genomic-result/1`) ──────────────────────────────────────────
     #
     # ONE IMMUTABLE ROW PER (organisation, sequencing run, analysis layer); a re-analysis inserts a row that SUPERSEDES the
@@ -15073,25 +15172,41 @@ class DataAccess:
     )
     @transactional
     def list_dispatched_analysis_requests(
-        self, session: Session, limit: int = 50, stale_after_seconds: Optional[int] = None
+        self,
+        session: Session,
+        limit: int = 50,
+        stale_after_seconds: Optional[int] = None,
+        after: Optional[tuple[Any, uuid.UUID]] = None,
     ) -> list[dict[str, Any]]:
         """WORKER ONLY (system principal). The requests the service has accepted and not yet finished, oldest first.
 
         `last_error_code` is what the service last said went wrong while the request stays dispatched (`bij_ai_run_failed`: the
         service's run failed, and the service may still retry it). `stale` is true when nothing about the request has changed for
-        `stale_after_seconds` (never, when that is None): the sender then stops waiting and records it as failed."""
+        `stale_after_seconds` (never, when that is None): the sender then stops waiting and records it as failed.
+
+        One page of at most `limit` rows. `after` is the `cursor` of the last row of the previous page: the sender pages through
+        every dispatched request, so requests that sit unchanged at the front of the list can never hide newer ones."""
         self._require_role(session, "System")
         lim = max(1, min(int(limit), 500))
         stale_after = None if stale_after_seconds is None else max(1, int(stale_after_seconds))
+        after_at, after_id = after if after is not None else (None, None)
         rows = self._query(
             "SELECT request_id, submission_id, order_id, last_error_code, "
-            "(%s::int IS NOT NULL AND updated_at <= %s - make_interval(secs => %s::int)) "
+            "(%s::int IS NOT NULL AND updated_at <= %s - make_interval(secs => %s::int)), updated_at "
             "FROM analysis_requests WHERE org_id = %s AND status = 'dispatched' "
+            "AND (%s::timestamptz IS NULL OR (updated_at, request_id) > (%s::timestamptz, %s::uuid)) "
             "ORDER BY updated_at, request_id LIMIT %s",
-            (stale_after, self._clock.now(), stale_after, session.org_id, lim),
+            (stale_after, self._clock.now(), stale_after, session.org_id, after_at, after_at, after_id, lim),
         )
         return [
-            {"request_id": r[0], "submission_id": r[1], "order_id": r[2], "last_error_code": r[3], "stale": bool(r[4])}
+            {
+                "request_id": r[0],
+                "submission_id": r[1],
+                "order_id": r[2],
+                "last_error_code": r[3],
+                "stale": bool(r[4]),
+                "cursor": (r[5], r[0]),
+            }
             for r in rows
         ]
 
@@ -17689,6 +17804,66 @@ class DataAccess:
         if variant_key is None:
             raise ValueError(f"A '{claim_type}' claim is about one variant and must name it: variant_key is required.")
 
+    def _require_disagreement_target_in_document(self, session: Session, interpretation_id: Any, variant_key: str) -> None:
+        """
+        QA round 1: a 'disagree' claim must name, in the renderer's own `chrom:pos:ref>alt` grammar, a variant this
+        interpretation's document contains and that has a clinical report to override. Before this check a typo'd or
+        mis-formatted key was accepted, could be upheld and approved, and then the final renderer
+        (geper/report/final_render_cli.py::apply_upheld_overrides) refused it every time, leaving an approved report
+        that could never be finalised, released or returned. Matching mirrors review.signoff.find_variant exactly:
+        chromosome without an optional 'chr' prefix, exact position, ref and alt, case-insensitive.
+        """
+        # Two spellings reach here: the review API's `chrom:pos:ref>alt` and the sign-off tool's engine form
+        # `chrom-pos-ref-alt` (review.signoff converts before it records the claim). Both name the same variant.
+        text = str(variant_key)
+        dashed = text.split("-")
+        if ":" not in text and len(dashed) == 4:
+            chrom, pos_text, ref, alt = dashed
+        else:
+            parts = text.split(":")
+            if len(parts) != 3 or ">" not in parts[2]:
+                raise ValueError(
+                    f"variant_key {variant_key!r} must be 'chrom:pos:ref>alt' (e.g. '17:43106534:C>A') "
+                    "or 'chrom-pos-ref-alt' (e.g. '17-43106534-C-A')."
+                )
+            chrom, pos_text, ref_alt = parts
+            ref, _, alt = ref_alt.partition(">")
+        try:
+            pos = int(pos_text)
+        except ValueError:
+            raise ValueError(f"variant_key {variant_key!r}: {pos_text!r} is not a position.") from None
+        if not chrom or not ref or not alt:
+            raise ValueError(f"variant_key {variant_key!r} must be 'chrom:pos:ref>alt', e.g. '17:43106534:C>A'.")
+
+        def bare(value: str) -> str:
+            return (value[3:] if value.lower().startswith("chr") else value).upper()
+
+        row = self._query_one(
+            "SELECT run_document FROM interpretations WHERE org_id = %s AND id = %s",
+            (session.org_id, interpretation_id),
+        )
+        document = row[0] if row else None
+        variants = document.get("variants") if isinstance(document, dict) else None
+        for variant_result in variants if isinstance(variants, list) else []:
+            if not isinstance(variant_result, dict):
+                continue
+            variant = variant_result.get("variant") or {}
+            if (
+                bare(str(variant.get("chrom") or "")) == bare(chrom)
+                and variant.get("pos") == pos
+                and str(variant.get("ref") or "").upper() == ref.upper()
+                and str(variant.get("alt") or "").upper() == alt.upper()
+            ):
+                # by key presence, exactly as report.clinical_report_builder.candidate_interpretation_of resolves it
+                if "candidate_interpretation" in variant_result:
+                    classified = variant_result.get("candidate_interpretation")
+                else:
+                    classified = variant_result.get("clinical_report")
+                if not classified:
+                    raise ValueError(f"variant {variant_key} has no clinical classification to disagree with.")
+                return
+        raise ValueError(f"variant {variant_key} is not in this interpretation's results.")
+
     @staticmethod
     def _require_classification(classification: Optional[str], claim_type: str) -> None:
         """
@@ -18076,6 +18251,7 @@ class DataAccess:
         self._validate_claim_inputs(session, interpretation_id, report_id, actor_id, reason)
         self._require_variant_scope(variant_key, "disagree")
         self._require_classification(new_classification, "disagree")
+        self._require_disagreement_target_in_document(session, interpretation_id, variant_key)
         return self._insert_claim(
             session,
             interpretation_id,
@@ -19506,13 +19682,22 @@ class DataAccess:
         # second finds the first as the current amendment and chains OFF it, instead of both chaining off the same
         # predecessor (a fork). See retract_report for why NO KEY UPDATE.
         original = self._query_one(
-            "SELECT state, interpretation_id, retention_days FROM reports WHERE id = %s AND org_id = %s FOR NO KEY UPDATE",
+            "SELECT state, interpretation_id, retention_days, tombstoned_at FROM reports "
+            "WHERE id = %s AND org_id = %s FOR NO KEY UPDATE",
             (original_report_id, session.org_id),
         )
         if original is None:
             raise NotFoundError(f"Original report {original_report_id} not found")
 
-        state, interpretation_id, retention_days = original
+        state, interpretation_id, retention_days, tombstoned_at = original
+
+        # QA round 3: the retention purge takes this same row lock before it re-checks for a live amendment and tombstones the
+        # report, so the two take turns; an original it has ALREADY tombstoned is refused here (an amendment of a purged report
+        # would be a live descendant of nothing -- D6 run backwards).
+        if tombstoned_at is not None:
+            raise ValueError(
+                f"Original report {original_report_id} has been purged by retention; it can no longer be amended."
+            )
 
         if state not in ("approved", "released"):
             raise ValueError(
@@ -20845,11 +21030,17 @@ class DataAccess:
             raise ValueError("A legal hold needs a reason.")
         if not isinstance(scope, str) or not scope.strip():
             raise ValueError("A legal hold needs a stated scope.")
+        # The report's row lock: the same lock the retention purge takes on a candidate before it re-checks for a hold in force and
+        # tombstones it (QA round 3), so a hold and a purge of one report take turns instead of racing.
         found = self._query_one(
-            "SELECT 1 FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (session.org_id, report_id)
+            "SELECT tombstoned_at FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (session.org_id, report_id)
         )
         if found is None:
             raise NotFoundError(f"Report {report_id} not found")
+        if found[0] is not None:
+            # QA round 3: retention has already tombstoned it (and its final artefacts and release events with it); a hold placed
+            # now would suspend nothing and record a hold "in force" on a report that no longer exists.
+            raise LegalHoldError(f"Report {report_id} has been purged by retention; a legal hold can no longer be placed on it.")
         hold_id = uuid.uuid4()
         self._insert_hold_event(session, hold_id, report_id, "placed", reason, scope=scope, reference=reference)
         self._mirror_legal_hold_to_store(session, report_id, True)
@@ -20888,8 +21079,8 @@ class DataAccess:
     @transactional
     def review_legal_hold_release(self, session: Session, hold_id: uuid.UUID, authorise: bool, reason: str) -> None:
         """The authorised review of a pending release request, by a DIFFERENT Legal and Privacy person than the requester (the database
-        refuses the same person). Authorising releases the hold and, when no other hold on the report is in force, clears the store's
-        legal hold; declining leaves the hold in force."""
+        refuses the same person). Authorising releases the hold and, once that release has COMMITTED, clears the store's legal hold when no
+        other hold on the report is in force (sync_legal_hold_to_store; never before the commit); declining leaves the hold in force."""
         self._require_role(session, self.LEGAL_HOLD_ROLE)
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A review needs a reason.")
@@ -20905,8 +21096,47 @@ class DataAccess:
         if requester == session.user_id:
             raise LegalHoldError("A release must be reviewed by a different authorised person than the one who requested it.")
         self._insert_hold_event(session, hold_id, report_id, "released" if authorise else "release_declined", reason)
-        if authorise and not self._report_has_active_legal_hold(session, report_id):
-            self._mirror_legal_hold_to_store(session, report_id, False)
+        if authorise:
+            # QA round 3: the store's hold is cleared only AFTER this release (its event AND its audit row) has committed. Clearing
+            # it here, inside the transaction, left the store unprotected whenever the audit write or the commit then failed, while
+            # the database still said the hold was in force. Placing a hold stays store-first (place_legal_hold): that is the safe
+            # direction. If the clear after the commit fails (store down, process killed), the store keeps the hold over a report
+            # the database says is free -- safe, reported by reconcile_final_artifacts as `hold_mismatch`, and put right by
+            # sync_legal_hold_to_store (idempotent; re-run it).
+            _defer_until_committed(self, lambda: self._sync_legal_hold_to_store(session, report_id))
+
+    @auditable(
+        action="legal_hold_store_synced",
+        resource_type="report",
+        resource_id_param="report_id",
+        requires_session=True,
+        auditable=True,
+        reason="D-07: the store's legal hold on a report's final artefacts was set to match the hold state the database records",
+        details_builder=lambda params, result: {"report_id": str(params.get("report_id")), "store_hold": result},
+    )
+    @transactional
+    def sync_legal_hold_to_store(self, session: Session, report_id: uuid.UUID) -> bool:
+        """Set the store's legal hold on ONE report's final artefacts to what the database records: on when any hold on the report
+        is in force, off when none is. Idempotent. This is the repair for a `hold_mismatch` that reconcile_final_artifacts reports
+        -- in particular a store hold left ON after a release committed but its after-commit clear did not run (QA round 3).
+        Legal and Privacy only. Returns the hold state now in the store (False also when the report has no final artefacts)."""
+        self._require_role(session, self.LEGAL_HOLD_ROLE)
+        if self._query_one("SELECT 1 FROM reports WHERE org_id = %s AND id = %s", (session.org_id, report_id)) is None:
+            raise NotFoundError(f"Report {report_id} not found")
+        return self._sync_legal_hold_to_store(session, report_id)
+
+    @transactional
+    def _sync_legal_hold_to_store(self, session: Session, report_id: uuid.UUID) -> bool:
+        # Under the report's row lock (the lock place_legal_hold and review_legal_hold_release take), so a hold being placed
+        # concurrently either committed before this reads -- and is mirrored ON -- or waits and sets the store ON after this.
+        found = self._query_one(
+            "SELECT 1 FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (session.org_id, report_id)
+        )
+        if found is None:
+            return False  # nothing of this organisation's to mirror (the public entry point refuses an unknown id first)
+        held = self._report_has_active_legal_hold(session, report_id)
+        self._mirror_legal_hold_to_store(session, report_id, held)
+        return held and self._final_refs(session, report_id) is not None
 
     def _insert_hold_event(
         self,

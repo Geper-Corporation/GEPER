@@ -221,7 +221,18 @@ def _make_interpretation(dao, conn, session):
                 org_id,
                 interp_id,
                 vcf_id,
-                json.dumps({"variants": []}),
+                # QA round 1: a 'disagree' claim must name a variant this document holds, in the
+                # renderer's chrom:pos:ref>alt grammar, with a classification to disagree with.
+                json.dumps(
+                    {
+                        "variants": [
+                            {
+                                "variant": {"chrom": "17", "pos": 43106534, "ref": "C", "alt": "A"},
+                                "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+                            }
+                        ]
+                    }
+                ),
                 "sub-" + str(interp_id),
                 now,
                 session.user_id,
@@ -446,7 +457,7 @@ class TestTheWrappersAuditOnceAndOnlyOnce:
             signatory_a,
             interpretation_id=interp_a,
             report_id=report_a,
-            variant_key="17-43106534-C-A",
+            variant_key="17:43106534:C>A",
             new_classification="Likely Benign",
             reason="Population frequency too high for a pathogenic call.",
         )
@@ -505,13 +516,13 @@ class TestRecordDisagreementClaimWrapper:
             signatory_a,
             interpretation_id=interp_a,
             report_id=report_a,
-            variant_key="17-43106534-C-A",
+            variant_key="17:43106534:C>A",
             new_classification="Likely Benign",
             reason="Population frequency too high for a pathogenic call.",
         )
         kind, variant_key, classification, actor_id, _reason = _claim_rows(conn, report_a)[0]
         assert kind == "disagree"
-        assert variant_key == "17-43106534-C-A"
+        assert variant_key == "17:43106534:C>A"
         assert classification == "Likely Benign"
         assert actor_id == signatory_a.user_id
 
@@ -521,7 +532,7 @@ class TestRecordDisagreementClaimWrapper:
                 signatory_a,
                 interpretation_id=interp_a,
                 report_id=report_a,
-                variant_key="17-43106534-C-A",
+                variant_key="17:43106534:C>A",
                 new_classification="Likely Benign",
                 reason="   ",
             )
@@ -533,7 +544,7 @@ class TestRecordDisagreementClaimWrapper:
                 signatory_a,
                 interpretation_id=interp_a,
                 report_id=report_a,
-                variant_key="17-43106534-C-A",
+                variant_key="17:43106534:C>A",
                 new_classification=None,
                 reason="Disagreement without a call is not a call.",
             )

@@ -68,6 +68,34 @@ MAX_WAIT_ENV = "ANALYSIS_SENDER_MAX_WAIT_HOURS"
 DEFAULT_MAX_WAIT_SECONDS = 168 * 3600
 RUN_FAILED_CODE = "bij_ai_run_failed"
 _HTTP_TIMEOUT_SECONDS = 30
+# Dispatched requests are followed in pages of this size, at most this many pages per organisation per pass.
+_FOLLOW_PAGE = 100
+_FOLLOW_MAX_PAGES = 50
+
+
+def _is_final_service_failure(code: Any) -> bool:
+    """True for a service failure code that says the REQUEST itself is wrong (the VCF is missing, not this sample's, the wrong
+    build, outside the organisation's directory...): the clinical layer classes these as validation failures, which are never
+    retried automatically, so waiting on the same submission cannot help and only blocks a corrected request for the sample."""
+    if not isinstance(code, str) or not code:
+        return False
+    from clinical.models.exception import REASON_CODE_TO_CATEGORY, ExceptionCategory, ExceptionReasonCode
+
+    try:
+        return REASON_CODE_TO_CATEGORY.get(ExceptionReasonCode(code)) == ExceptionCategory.VALIDATION_FAILURE
+    except ValueError:
+        return False
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: following one would resend the organisation's API key, and patient data, to a host the D7 check
+    never saw, and turn a POST into a body-less GET. The 3xx answer comes back as an ordinary status (and is retried later)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
 _SYSTEM_SESSION_REUSE_SECONDS = 12 * 3600  # as exception_retry_worker (IDN-13)
 _DB_LOSS_LIMIT = 3
 
@@ -83,7 +111,7 @@ def urllib_transport(method: str, url: str, headers: Dict[str, str], body: Optio
     data = None if body is None else json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=data, method=method, headers={**headers, "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=_HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 -- scheme checked in parse_base_url
+        with _OPENER.open(request, timeout=_HTTP_TIMEOUT_SECONDS) as response:  # noqa: S310 -- scheme checked in parse_base_url
             status, raw = response.status, response.read()
     except urllib.error.HTTPError as exc:
         status, raw = exc.code, exc.read()
@@ -236,12 +264,18 @@ class AnalysisRequestSender:
                 session = self._session(org_id)
                 for request in self.data_access.claim_due_analysis_requests(session):
                     counts[self._send(session, key, request)] += 1
-                for request in self.data_access.list_dispatched_analysis_requests(
-                    session, stale_after_seconds=self.max_wait_seconds
-                ):
-                    outcome = self._follow(session, key, request)
-                    if outcome:
-                        counts[outcome] += 1
+                after = None
+                for _ in range(_FOLLOW_MAX_PAGES):
+                    page = self.data_access.list_dispatched_analysis_requests(
+                        session, limit=_FOLLOW_PAGE, stale_after_seconds=self.max_wait_seconds, after=after
+                    )
+                    for request in page:
+                        outcome = self._follow(session, key, request)
+                        if outcome:
+                            counts[outcome] += 1
+                    if len(page) < _FOLLOW_PAGE:
+                        break
+                    after = page[-1]["cursor"]
             except Exception as exc:
                 logger.error(f"Organisation {org_id}: sender pass failed ({type(exc).__name__})")
         return counts
@@ -312,6 +346,11 @@ class AnalysisRequestSender:
             self._exception(
                 session, request, "bij_ai_error_other", "The interpretation service gave no result for this request in time."
             )
+            return "failed"
+        if state == "failed" and _is_final_service_failure(answer.get("failure_code")):
+            # Final: the request itself is wrong (the service's own clinical exception already says why). Fail it, so staff can
+            # send a corrected request for the sample instead of waiting out the whole wait.
+            self._record(session, request_id, "failed", error_code=str(answer["failure_code"])[:64])
             return "failed"
         if state == "failed":
             # Not final: the service may retry this same submission. Note it once (re-noting would restart the wait every pass).

@@ -25,6 +25,7 @@ from clinical.data_access import (
 )
 from clinical.report_binding import binding_document, document_binding_sha256
 from clinical.tests.test_phase_6_approval_release import (  # noqa: F401  (fixtures)
+    _make_interpretation,
     conn,
     dao,
     interp_a,
@@ -34,6 +35,25 @@ from clinical.tests.test_phase_6_approval_release import (  # noqa: F401  (fixtu
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASIS = "Board-certified clinical geneticist, licence #W-001"
+
+
+# QA round 1: a 'disagree' claim must name, in the renderer's chrom:pos:ref>alt grammar, a variant the
+# interpretation's document holds with a classification to disagree with. `interp_a`'s document is empty
+# (the RPT-01 tests below pin its hash), so the RPT-06 disagreement tests use this interpretation instead.
+DISAGREEABLE_DOCUMENT = {
+    "variants": [
+        {
+            "variant": {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt},
+            "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+        }
+        for chrom, pos, ref, alt in (("17", 43106534, "C", "A"), ("17", 1, "A", "C"))
+    ]
+}
+
+
+@pytest.fixture
+def interp_v(dao, conn, session_a):
+    return _make_interpretation(dao, conn, session_a, run_document=DISAGREEABLE_DOCUMENT)
 
 
 def _user(dao, admin, org_id, email, *roles):
@@ -72,7 +92,7 @@ def _claim_ids(conn, report_id, claim_type="disagree"):
 
 def _submitted_with_disagreement(dao, conn, interpreter, interp):
     report_id = dao.create_report(interpreter, interp)
-    dao.record_disagreement_claim(interpreter, interp, report_id, "17-43106534-C-A", "Likely Benign", "frequency")
+    dao.record_disagreement_claim(interpreter, interp, report_id, "17:43106534:C>A", "Likely Benign", "frequency")
     dao.submit_for_review(interpreter, report_id)
     return report_id, _claim_ids(conn, report_id)[0]
 
@@ -87,8 +107,8 @@ def _submitted_clean(dao, interpreter, interp):
 # ── RPT-06 ──
 
 
-def test_an_open_disagreement_blocks_approval_and_changes_nothing(dao, conn, people, interp_a):
-    report_id, _claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_a)
+def test_an_open_disagreement_blocks_approval_and_changes_nothing(dao, conn, people, interp_v):
+    report_id, _claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_v)
     with pytest.raises(OpenDisagreementError, match="1 open clinical disagreement"):
         dao.approve_report(people["approver"], report_id)
     assert _state(conn, report_id) == "under_review"
@@ -97,9 +117,9 @@ def test_an_open_disagreement_blocks_approval_and_changes_nothing(dao, conn, peo
 
 
 def test_acknowledging_alone_does_not_unblock_and_resolving_needs_the_acknowledgement_first(
-    dao, conn, people, interp_a
+    dao, conn, people, interp_v
 ):
-    report_id, claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_a)
+    report_id, claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_v)
     with pytest.raises(ValueError, match="acknowledged before"):
         dao.resolve_disagreement(people["approver"], claim, "claim_rejected", "no")
     dao.acknowledge_disagreement(people["approver"], claim, "Read it.")
@@ -111,9 +131,9 @@ def test_acknowledging_alone_does_not_unblock_and_resolving_needs_the_acknowledg
 
 
 def test_acknowledged_and_resolved_then_a_separate_approver_can_approve_and_the_history_is_kept(
-    dao, conn, people, interp_a
+    dao, conn, people, interp_v
 ):
-    report_id, claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_a)
+    report_id, claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_v)
     dao.acknowledge_disagreement(people["approver"], claim, "Read the disagreement.")
     dao.resolve_disagreement(people["approver"], claim, "claim_rejected", "Frequency data do not support the change.")
     assert dao.list_open_disagreements(people["approver"], report_id) == []
@@ -126,10 +146,10 @@ def test_acknowledged_and_resolved_then_a_separate_approver_can_approve_and_the_
     assert _claim_ids(conn, report_id) == [claim], "the claim itself is never touched"
 
 
-def test_the_author_cannot_acknowledge_or_resolve_their_own_disagreement(dao, conn, people, interp_a):
+def test_the_author_cannot_acknowledge_or_resolve_their_own_disagreement(dao, conn, people, interp_v):
     both = people["both"]
-    report_id = dao.create_report(both, interp_a)
-    dao.record_disagreement_claim(both, interp_a, report_id, "17-1-A-C", "Likely Benign", "frequency")
+    report_id = dao.create_report(both, interp_v)
+    dao.record_disagreement_claim(both, interp_v, report_id, "17:1:A>C", "Likely Benign", "frequency")
     dao.submit_for_review(both, report_id)
     (claim,) = _claim_ids(conn, report_id)
     with pytest.raises(TwoPersonApprovalError):
@@ -138,8 +158,8 @@ def test_the_author_cannot_acknowledge_or_resolve_their_own_disagreement(dao, co
         dao.resolve_disagreement(both, claim, "claim_withdrawn", "mine")
 
 
-def test_the_roles_and_the_vocabulary_are_enforced(dao, conn, people, interp_a):
-    report_id, claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_a)
+def test_the_roles_and_the_vocabulary_are_enforced(dao, conn, people, interp_v):
+    report_id, claim = _submitted_with_disagreement(dao, conn, people["interpreter"], interp_v)
     with pytest.raises(AuthorizationError):
         dao.acknowledge_disagreement(people["interpreter"], claim, "x")
     with pytest.raises(AuthorizationError):

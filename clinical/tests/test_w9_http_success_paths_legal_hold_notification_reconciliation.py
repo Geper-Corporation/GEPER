@@ -507,22 +507,19 @@ class TestReviewTheReleaseOfAHold:
         assert no_decision.status_code == 422
         assert _status(client, world, held["report"])[0] == "release_requested"
 
-    def test_a_store_that_cannot_clear_the_flag_is_a_503_and_the_hold_stays_in_force(
+    def test_a_store_that_cannot_clear_the_flag_keeps_it_on_after_the_release_has_committed(
         self, client, world, legal, held, fake
     ):
+        """QA round 3: the store's hold is cleared only AFTER the release commits (never before: a failed audit write or commit
+        would otherwise leave the record saying "in force" over unprotected bytes). A store that cannot clear it then leaves the
+        flag ON -- the safe direction -- and the release stands; reconcile_final_artifacts reports the mismatch and
+        sync_legal_hold_to_store repairs it (test_qa_r3_legal_hold_release_after_commit.py)."""
         assert _request_release(client, _as(client, legal["legal1_a"]), held["hold"]).status_code == 204
         fake.fail_next = ArtifactStoreUnavailable("the store went away")
         response = _review_release(client, _as(client, legal["legal2_a"]), held["hold"], True)
-        assert response.status_code == 503
-        assert response.json() == {
-            "detail": "the hold could not be cleared in the artefact store (ArtifactStoreUnavailable); it stays in force",
-            "code": "final_artifact_store_unavailable",
-        }
-        assert _status(client, world, held["report"]) == ("release_requested", ["placed", "release_requested"])
+        assert response.status_code == 204
+        assert _status(client, world, held["report"]) == ("lifted", ["placed", "release_requested", "released"])
         assert _store_flags(fake, held["report"]) == [True, True, True]
-        assert (
-            _review_release(client, _as(client, legal["legal2_a"]), held["hold"], True).status_code == 204
-        )  # the retry
 
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════

@@ -15,9 +15,13 @@ backups are their decisions; a backup next to its own key protects nothing). It 
 the manifest holds a short fingerprint so a restore can say "this is the wrong key" instead of "corrupt". Generate one with `python -m clinical.backup_tool genkey
 --out FILE` (mode 0600, refuses to overwrite).
 
-THE FORMAT. Authenticated AES-256-GCM in 1 MiB chunks. Each chunk's nonce is a random 4-byte prefix plus an 8-byte counter, and its authenticated data binds the file
+THE FORMAT. Authenticated AES-256-GCM in 1 MiB chunks. Each file has its own AES key, derived with HKDF-SHA256 from the backup key and a random 32-byte salt kept in
+the file header, and each chunk's nonce is a 4-byte zero prefix plus an 8-byte counter; its authenticated data binds the file
 header, the chunk number and a final-chunk flag, so a flipped byte, a reordered chunk, a dropped chunk or a TRUNCATED file all fail authentication, not just a wrong key.
 (The older rehearsal in `test_india_backup_restore.py` used unauthenticated CBC and needed a separate hash to detect tampering; this does not.)
+QA round 1: the first format (GEPBK1) used the backup key directly with only a random 4-byte nonce prefix per file, so across many backups two files could share
+a prefix (birthday bound: about 1 in 5 over five years of hourly backups) and reuse every (key, nonce) pair, which breaks GCM's confidentiality and integrity.
+GEPBK2 files never share a key. GEPBK1 files are still read, so existing backups restore.
 
 WHAT THIS DOES NOT DECIDE OR DO. It does not schedule itself, copy anything off the host, rotate or expire files, hold the key, or know the recovery-point and
 recovery-time objectives: those are the operator's, and `docs/india_readiness/34_BACKUP_AND_RECOVERY_OPTIONS.md` lists the options and what is still pending. A backup
@@ -42,12 +46,17 @@ import tempfile
 from typing import BinaryIO, Dict, Iterator, Optional, Sequence
 
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 KEY_FILE_ENV = "GEPER_BACKUP_KEY_FILE"
-MAGIC = b"GEPBK1\n"
+MAGIC = b"GEPBK2\n"
+LEGACY_MAGIC = b"GEPBK1\n"  # read only: the format written before QA round 1
 CHUNK_BYTES = 1024 * 1024
 _NONCE_PREFIX = 4
+_SALT = 32
+_FILE_KEY_INFO = b"geper-backup-file-key-v2"
 _TAG = 16
 SUFFIX = ".gepbk"
 MANIFEST_SUFFIX = ".manifest.json"
@@ -98,11 +107,18 @@ def fingerprint(key: bytes) -> str:
 # the stream ----------------------------------------------------------------------------------------------------------------------------------------
 
 
-def _header(prefix: bytes, key_fp: str) -> bytes:
-    return MAGIC + prefix + bytes.fromhex(key_fp)  # 7 + 4 + 8 bytes
+def _header(salt: bytes, key_fp: str) -> bytes:
+    return MAGIC + salt + bytes.fromhex(key_fp)  # 7 + 32 + 8 bytes
 
 
-_HEADER_LEN = len(MAGIC) + _NONCE_PREFIX + 8
+_HEADER_LEN = len(MAGIC) + _SALT + 8
+_LEGACY_HEADER_LEN = len(LEGACY_MAGIC) + _NONCE_PREFIX + 8
+_ZERO_PREFIX = bytes(_NONCE_PREFIX)
+
+
+def _file_key(key: bytes, salt: bytes) -> bytes:
+    """The AES key of ONE backup file: never the backup key itself, so no two files ever share a (key, nonce) pair."""
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=_FILE_KEY_INFO).derive(key)
 
 
 def _aad(header: bytes, index: int, final: bool) -> bytes:
@@ -115,9 +131,10 @@ def _nonce(prefix: bytes, index: int) -> bytes:
 
 def encrypt_stream(source: BinaryIO, sink: BinaryIO, key: bytes) -> Dict[str, object]:
     """Reads `source` to the end, writes the encrypted stream to `sink`. Returns {plaintext_bytes, chunks, ciphertext_sha256}."""
-    prefix = secrets.token_bytes(_NONCE_PREFIX)
-    header = _header(prefix, fingerprint(key))
-    aead = AESGCM(key)
+    salt = secrets.token_bytes(_SALT)
+    header = _header(salt, fingerprint(key))
+    aead = AESGCM(_file_key(key, salt))
+    prefix = _ZERO_PREFIX
     digest = hashlib.sha256()
     sink.write(header)
     digest.update(header)
@@ -140,13 +157,25 @@ def encrypt_stream(source: BinaryIO, sink: BinaryIO, key: bytes) -> Dict[str, ob
 
 def decrypt_stream(source: BinaryIO, key: bytes) -> Iterator[bytes]:
     """Yields plaintext chunks, authenticating each. Raises BackupError on a wrong key, a damaged, reordered, extended or TRUNCATED stream."""
-    header = source.read(_HEADER_LEN)
-    if len(header) != _HEADER_LEN or not header.startswith(MAGIC):
+    magic = source.read(len(MAGIC))
+    if magic == MAGIC:
+        header = magic + source.read(_HEADER_LEN - len(magic))
+        if len(header) != _HEADER_LEN:
+            raise BackupError("not a GEPER backup file (bad header)")
+        salt, key_fp = header[len(MAGIC) : len(MAGIC) + _SALT], header[len(MAGIC) + _SALT :]
+        prefix = _ZERO_PREFIX
+        file_key = _file_key(key, salt)
+    elif magic == LEGACY_MAGIC:
+        header = magic + source.read(_LEGACY_HEADER_LEN - len(magic))
+        if len(header) != _LEGACY_HEADER_LEN:
+            raise BackupError("not a GEPER backup file (bad header)")
+        prefix, key_fp = header[len(MAGIC) : len(MAGIC) + _NONCE_PREFIX], header[len(MAGIC) + _NONCE_PREFIX :]
+        file_key = key
+    else:
         raise BackupError("not a GEPER backup file (bad header)")
-    prefix = header[len(MAGIC) : len(MAGIC) + _NONCE_PREFIX]
-    if header[len(MAGIC) + _NONCE_PREFIX :].hex() != fingerprint(key):
+    if key_fp.hex() != fingerprint(key):
         raise BackupError("this is not the key the backup was made with (key fingerprint differs)")
-    aead = AESGCM(key)
+    aead = AESGCM(file_key)
     index = 0
     pending = source.read(4)
     if len(pending) != 4:
@@ -204,7 +233,7 @@ def create_backup(database: str, out_dir: pathlib.Path, key: bytes, now: Optiona
             facts = encrypt_stream(src, sink, key)
     os.chmod(target, 0o600)
     manifest = {
-        "format": "gepbk1",
+        "format": MAGIC.strip().decode().lower(),  # gepbk2: matches the file header
         "created_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "file": target.name,
         "key_fingerprint": fingerprint(key),

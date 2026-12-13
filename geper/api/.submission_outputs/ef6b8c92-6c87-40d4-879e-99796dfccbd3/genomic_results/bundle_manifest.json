@@ -1,0 +1,97 @@
+{
+  "assembly": "GRCh38",
+  "engine": {
+    "name": "geper-analysis-workflow",
+    "version": "1"
+  },
+  "files": [
+    {
+      "name": "small_variant.json",
+      "role": "layer_document",
+      "sha256": "8e658aa00a52895189fd72e0628b3b73d72186240a6307db2570992e61fb02ee",
+      "size_bytes": 7362
+    },
+    {
+      "name": "copy_number_variant.json",
+      "role": "layer_document",
+      "sha256": "b9dfb06365141c77a3ad8d418570859c8828853f3de7fc1578fdad112a71ff6a",
+      "size_bytes": 1109
+    },
+    {
+      "name": "structural_variant.json",
+      "role": "layer_document",
+      "sha256": "9cb09cdcca57ab0dc9c03df69a7c17f66abfa0295f88962dc7bd572a446a360c",
+      "size_bytes": 1107
+    },
+    {
+      "name": "mitochondrial.json",
+      "role": "layer_document",
+      "sha256": "b222c2e2590e62c0b6f85617f1b6a9ec7c01c4c3de4ffc5b30d1d29aad29d7e6",
+      "size_bytes": 1097
+    },
+    {
+      "name": "repeat_expansion.json",
+      "role": "layer_document",
+      "sha256": "4c72941eadafb741e8b9cc6be8ba3e768ff8253b0e284ca5f93a02e65b695345",
+      "size_bytes": 1103
+    },
+    {
+      "name": "rna.json",
+      "role": "layer_document",
+      "sha256": "e49861912ed6dacd01b5f92d307a4459340e82af95f1add6af2f6befcb8b22a5",
+      "size_bytes": 1077
+    },
+    {
+      "name": "methylation.json",
+      "role": "layer_document",
+      "sha256": "64d610f466a7fc35c9e03bfdabc16cad9d689bfa902f9561b84fd9d6ea0bb7d0",
+      "size_bytes": 1093
+    },
+    {
+      "name": "roh.json",
+      "role": "layer_document",
+      "sha256": "e7e35d44fbf694057445c6c88187580143248c9288f1c05357a94b120891f51f",
+      "size_bytes": 1077
+    },
+    {
+      "name": "aneuploidy.json",
+      "role": "layer_document",
+      "sha256": "bdd1663ec04fbc9c6b3244bd9145a6da10d9479a55171b27773228e4edd97e67",
+      "size_bytes": 1091
+    },
+    {
+      "name": "unified_report.json",
+      "role": "unified_report",
+      "sha256": "1712f402c23a8c86f433ea6504d63602e3815d6150dfc5292ffdaa75d78e0d81",
+      "size_bytes": 19151
+    },
+    {
+      "name": "clinician_report.md",
+      "role": "clinician_report",
+      "sha256": "54ffe09f9c81aa85ea7eafc9cfd88c6adef42f07a753dc8b98d69bb0b0413578",
+      "size_bytes": 4592
+    },
+    {
+      "name": "patient_report.md",
+      "role": "patient_report",
+      "sha256": "0aaa6b0f336dacf391ca0c8b4f9f42b974f99f258241e6c546549a405db1a1f3",
+      "size_bytes": 147
+    }
+  ],
+  "run_id": "ef6b8c92-6c87-40d4-879e-99796dfccbd3",
+  "sample_id": "64756f88-413f-4f16-8e62-a3dfdab38288",
+  "sample_qc_verdict": null,
+  "schema_version": "geper-genomic-results-bundle/1",
+  "section_states": {
+    "aneuploidy": "not_tested",
+    "copy_number_variant": "not_tested",
+    "methylation": "not_tested",
+    "mitochondrial": "not_tested",
+    "repeat_expansion": "not_tested",
+    "rna": "not_tested",
+    "roh": "not_tested",
+    "small_variant": "unavailable",
+    "structural_variant": "not_tested"
+  },
+  "supplementary_problems": []
+}

@@ -1,0 +1,41 @@
+{
+  "analysed_scope": [],
+  "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:repeat_expansion",
+  "analysis_type": "repeat_expansion",
+  "assembly": null,
+  "completion": {
+    "status": "not_attested"
+  },
+  "digest_sha256": "8ddbbb36ca83f70a06b9ef8b0c466396559dd1010ddfaa96f0cde577a05d546a",
+  "engine": null,
+  "findings": [],
+  "inputs": [],
+  "limitations": [],
+  "not_tested_reason": "not ordered for this sample",
+  "performed": false,
+  "provenance": [],
+  "qc": {
+    "metrics": [],
+    "verdict": "not_assessed"
+  },
+  "record_counts": {
+    "detected": 0,
+    "invalid": 0,
+    "uncertain": 0,
+    "unsupported": 0
+  },
+  "reference": null,
+  "run_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676",
+  "sample_id": "4e923140-3cbd-414a-b424-b3d8737f578c",
+  "schema_version": "geper-genomic-result/1",
+  "section_state": "not_tested",
+  "section_state_reasons": [
+    "not_performed"
+  ],
+  "unanalysed_scope": [],
+  "validation_status": {
+    "implementation_state": "partially_implemented",
+    "registry_schema": "geper-analysis-registry/1",
+    "validation_state": "technically_tested"
+  }
+}

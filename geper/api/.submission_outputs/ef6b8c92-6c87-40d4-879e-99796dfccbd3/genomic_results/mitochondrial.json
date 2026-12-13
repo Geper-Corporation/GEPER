@@ -1,0 +1,41 @@
+{
+  "analysed_scope": [],
+  "analysis_id": "ef6b8c92-6c87-40d4-879e-99796dfccbd3:mitochondrial",
+  "analysis_type": "mitochondrial",
+  "assembly": null,
+  "completion": {
+    "status": "not_attested"
+  },
+  "digest_sha256": "592a09bd13fec7b510e2ef63fd6d16eb33b4cc89a2cc8654ddd2cafdbf587bfc",
+  "engine": null,
+  "findings": [],
+  "inputs": [],
+  "limitations": [],
+  "not_tested_reason": "not ordered for this sample",
+  "performed": false,
+  "provenance": [],
+  "qc": {
+    "metrics": [],
+    "verdict": "not_assessed"
+  },
+  "record_counts": {
+    "detected": 0,
+    "invalid": 0,
+    "uncertain": 0,
+    "unsupported": 0
+  },
+  "reference": null,
+  "run_id": "ef6b8c92-6c87-40d4-879e-99796dfccbd3",
+  "sample_id": "64756f88-413f-4f16-8e62-a3dfdab38288",
+  "schema_version": "geper-genomic-result/1",
+  "section_state": "not_tested",
+  "section_state_reasons": [
+    "not_performed"
+  ],
+  "unanalysed_scope": [],
+  "validation_status": {
+    "implementation_state": "partially_implemented",
+    "registry_schema": "geper-analysis-registry/1",
+    "validation_state": "technically_tested"
+  }
+}

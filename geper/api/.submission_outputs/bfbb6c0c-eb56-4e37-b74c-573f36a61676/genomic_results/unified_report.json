@@ -1,0 +1,564 @@
+{
+  "clinician_report": {
+    "audience": "clinician",
+    "sections": [
+      {
+        "analysed_scope": [
+          {
+            "description": "SNV, indel and MNV records present in the supplied VCF; regions without calls are not distinguished from regions without coverage.",
+            "id": "GRCh38:small_variant_records_in_input_vcf",
+            "kind": "genome"
+          }
+        ],
+        "analysis_type": "small_variant",
+        "audience": "clinician",
+        "engine": {
+          "adapter": {
+            "name": "geper.engines.small_variant",
+            "version": "1.0.0"
+          },
+          "name": "geper small-variant pipeline (geper/pipeline/orchestrator.py)",
+          "ruleset_version": "geper/pipeline/acmg_rules.py ACMGRuleEngine @ standin",
+          "version": "standin"
+        },
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [
+          {
+            "sources": [
+              "limitations[0]"
+            ],
+            "text": "Not validated: no analytical or clinical validation study exists for this layer. Engineering tests show the code behaves as written, not that its results are correct for patients."
+          },
+          {
+            "sources": [
+              "limitations[1]"
+            ],
+            "text": "Structural variants, repeat expansions, deep-intronic/regulatory variants and low-level mosaicism are not excluded."
+          },
+          {
+            "sources": [
+              "limitations[2]"
+            ],
+            "text": "Mosaic variants below the FreeBayes --min-alternate-fraction (0.2) are not called."
+          },
+          {
+            "sources": [
+              "limitations[3]"
+            ],
+            "text": "The run recorded no QC assessment; QC is not assessed (the adapter applies no thresholds)."
+          },
+          {
+            "sources": [
+              "limitations[4]"
+            ],
+            "text": "1 call(s) without FILTER=PASS are reported as uncertain calls; their interpretation is never promoted to a positive section state."
+          }
+        ],
+        "missing_evidence": [
+          {
+            "sources": [
+              "unanalysed_scope[0]"
+            ],
+            "text": "Not analysed: structural_variants (Structural variants and copy-number changes are not called by the small-variant pipeline.)."
+          },
+          {
+            "sources": [
+              "unanalysed_scope[1]"
+            ],
+            "text": "Not analysed: repeat_expansions (Repeat expansions are not genotyped by the small-variant pipeline.)."
+          },
+          {
+            "sources": [
+              "unanalysed_scope[2]"
+            ],
+            "text": "Not analysed: deep_intronic_and_regulatory (Deep-intronic and regulatory variants are not interpreted beyond splice prediction.)."
+          },
+          {
+            "sources": [
+              "unanalysed_scope[3]"
+            ],
+            "text": "Not analysed: low_level_mosaicism (Low-level mosaic variants below the caller's alternate-fraction floor are not called (kim_pipeline FreeBayes --min-alternate-fraction; see docs/engines/ADDITIONAL_CAPABILITIES.md).)."
+          },
+          {
+            "sources": [
+              "unanalysed_scope[4]"
+            ],
+            "text": "Not analysed: uncalled_regions (Regions without a variant call are not distinguished from regions without coverage; per-region callability was not assessed.)."
+          }
+        ],
+        "presented_state": "unavailable",
+        "qc": [
+          {
+            "comparison": ">=",
+            "name": "mean_coverage_depth",
+            "threshold": null,
+            "threshold_source": null,
+            "value": null,
+            "verdict": "not_assessed"
+          },
+          {
+            "comparison": ">=",
+            "name": "bases_at_20x",
+            "threshold": null,
+            "threshold_source": null,
+            "value": null,
+            "verdict": "not_assessed"
+          },
+          {
+            "comparison": ">=",
+            "name": "q30_score",
+            "threshold": null,
+            "threshold_source": null,
+            "value": null,
+            "verdict": "not_assessed"
+          },
+          {
+            "comparison": ">=",
+            "name": "existing_pathway_agreement",
+            "threshold": 1,
+            "threshold_source": "geper/engines/small_variant/adapter.py: derive_section_state must equal small_variant_section_state(findings category, negative outcome) and the recorded class counts must equal the findings; any disagreement fails closed",
+            "value": 1,
+            "verdict": "pass"
+          }
+        ],
+        "reference": {
+          "assembly": "GRCh38",
+          "name": "GRCh38 (declared by the run; FASTA identity not recorded)",
+          "version": "GRCh38"
+        },
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "No conclusion may be drawn from this layer (see reasons). This is not a negative result."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: quality control was not assessed; a quality-control threshold was not configured (mean_coverage_depth); a quality-control measurement was not assessed (mean_coverage_depth); a quality-control threshold was not configured (bases_at_20x); a quality-control measurement was not assessed (bases_at_20x); a quality-control threshold was not configured (q30_score); a quality-control measurement was not assessed (q30_score); the analysis was not confirmed as complete."
+          }
+        ],
+        "title": "Small variants (SNV/indel)",
+        "validation_status": {
+          "implementation_state": "implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "copy_number_variant",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "Copy-number variants",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "structural_variant",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "Structural variants",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "mitochondrial",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "Mitochondrial DNA",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "repeat_expansion",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "Repeat expansions",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "rna",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "RNA analysis",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "methylation",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "DNA methylation",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "roh",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "Runs of homozygosity (research use only)",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      },
+      {
+        "analysed_scope": [],
+        "analysis_type": "aneuploidy",
+        "audience": "clinician",
+        "engine": null,
+        "explainer": "bij-explainer/1",
+        "findings": [],
+        "limitations": [],
+        "missing_evidence": [],
+        "presented_state": "not_tested",
+        "qc": [],
+        "reference": null,
+        "references": [],
+        "registry_status_now": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        },
+        "research_use_only": false,
+        "result_supplied": true,
+        "summary": [
+          {
+            "sources": [
+              "section_state"
+            ],
+            "text": "This layer was not tested for this sample."
+          },
+          {
+            "sources": [
+              "section_state_reasons"
+            ],
+            "text": "Reasons: this test was not performed."
+          }
+        ],
+        "title": "Whole-chromosome copy-number screen (research use only)",
+        "validation_status": {
+          "implementation_state": "partially_implemented",
+          "registry_schema": "geper-analysis-registry/1",
+          "validation_state": "technically_tested"
+        }
+      }
+    ],
+    "sign_off_required": true
+  },
+  "patient_report": {
+    "audience": "patient",
+    "clinician_followup": [],
+    "released": false,
+    "sections": [],
+    "withheld_notice": "Your results are not available yet. They will be shared with you after your clinician has reviewed and released them."
+  },
+  "review": {
+    "reviewer": null,
+    "signed_at": null,
+    "status": "draft"
+  },
+  "sample_id": "4e923140-3cbd-414a-b424-b3d8737f578c",
+  "sample_qc": {
+    "blocking_reasons": [],
+    "verdict": "not_supplied"
+  },
+  "schema_version": "geper-unified-report/1",
+  "source_documents": [
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:small_variant",
+      "analysis_type": "small_variant",
+      "digest_sha256": "75d7e28bcaf57b23042bb70f93ca3788e2754fdbb6cf8d6b1c84af8de8c35c6b",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:copy_number_variant",
+      "analysis_type": "copy_number_variant",
+      "digest_sha256": "bb96e411a5f4da3829008583674293f47188ad558383199e9aa9cb5b03adb0f0",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:structural_variant",
+      "analysis_type": "structural_variant",
+      "digest_sha256": "cda70c28f3dfabc3be18ef8ebd2dde45ee928c07e216ce9fe6cb1fc6f94cb57f",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:mitochondrial",
+      "analysis_type": "mitochondrial",
+      "digest_sha256": "5a394c32b8294866f684cc411f1dbbc2d0e21c5f0111d8dcb53a7af091b96219",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:repeat_expansion",
+      "analysis_type": "repeat_expansion",
+      "digest_sha256": "8ddbbb36ca83f70a06b9ef8b0c466396559dd1010ddfaa96f0cde577a05d546a",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:rna",
+      "analysis_type": "rna",
+      "digest_sha256": "46599afaad4c770ef3fa3098484ce755548a6aabb22faf493b13dcfef0635e4d",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:methylation",
+      "analysis_type": "methylation",
+      "digest_sha256": "add6a99f8271195869b12ae4941ea10d07a9c8aea698f6213e3b753e2be765fd",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:roh",
+      "analysis_type": "roh",
+      "digest_sha256": "2e1286724b17310e18b5c56a8f46badc205ad21a76d596a84831a1c269ffc790",
+      "valid": true
+    },
+    {
+      "analysis_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676:aneuploidy",
+      "analysis_type": "aneuploidy",
+      "digest_sha256": "a2fb06d29ece37804f3c6c3c218fc57347175af9d63c66dd1e87abfbc63479a4",
+      "valid": true
+    }
+  ]
+}

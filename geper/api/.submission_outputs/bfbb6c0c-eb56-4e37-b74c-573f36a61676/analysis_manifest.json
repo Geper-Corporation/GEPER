@@ -1,0 +1,20 @@
+{
+  "assembly": "GRCh38",
+  "layers": {
+    "small_variant": {
+      "results": "/home/claude/wt-worker-adopt-and-layers/geper/api/.submission_outputs/bfbb6c0c-eb56-4e37-b74c-573f36a61676/geper_results.json",
+      "vcf": "/tmp/pytest-of-root/pytest-76/test_a_crashed_earlier_submiss0/vcf-root/41002e41-1a28-4c7b-8060-6536b022d9c9/input.vcf"
+    }
+  },
+  "ordered_layers": [
+    "small_variant"
+  ],
+  "reference": {
+    "name": "GRCh38",
+    "version": "GRCh38"
+  },
+  "run_id": "bfbb6c0c-eb56-4e37-b74c-573f36a61676",
+  "sample_id": "4e923140-3cbd-414a-b424-b3d8737f578c",
+  "schema_version": "geper-analysis-manifest/1",
+  "supplementary": {}
+}

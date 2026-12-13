@@ -74,6 +74,7 @@ class FakeClinical:
 
     def __init__(self):
         self.recorded = []
+        self.run_documents = {}
         self.exceptions = []
 
     def _create_system_session(self, org_id, job_key=None):  # job_key: DATA-11 final closure (worker jobs)
@@ -94,6 +95,17 @@ class FakeClinical:
                 return {"interpretation_id": rec.interpretation_id, "report_id": rec.report_id, "vcf_id": rec.vcf_id}
         return None
 
+    def get_recorded_run_state(self, session, interpretation_id):
+        # QA-R3: the worker reads this before adopting a record (no layer documents are stored by this fake).
+        for rec in self.recorded:
+            if rec.interpretation_id == interpretation_id:
+                return {
+                    "sequencing_run_id": rec.sequencing_run_id,
+                    "run_document": self.run_documents.get(rec.interpretation_id),
+                    "genomic_result_layers": [],
+                }
+        return None
+
     def record_pipeline_result(self, session, sample_id, vcf_path, expected_vcf_hash, run_document):
         rec = RecordedPipelineResult(
             interpretation_id=uuid.uuid4(),
@@ -103,6 +115,7 @@ class FakeClinical:
             submission_key=interpretation_submission_key(expected_vcf_hash, sample_id),
         )
         self.recorded.append(rec)
+        self.run_documents[rec.interpretation_id] = run_document
         return rec
 
     def create_or_reopen_exception(self, session, order_id, category, reason_code, *rest):

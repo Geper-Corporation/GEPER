@@ -1,0 +1,217 @@
+{
+  "analysed_scope": [
+    {
+      "description": "SNV, indel and MNV records present in the supplied VCF; regions without calls are not distinguished from regions without coverage.",
+      "id": "GRCh38:small_variant_records_in_input_vcf",
+      "kind": "genome"
+    }
+  ],
+  "analysis_id": "ef6b8c92-6c87-40d4-879e-99796dfccbd3:small_variant",
+  "analysis_type": "small_variant",
+  "assembly": "GRCh38",
+  "completion": {
+    "reasons": [
+      "caller_completion_not_attested",
+      "run_status:None"
+    ],
+    "status": "not_attested"
+  },
+  "digest_sha256": "84009e286885af0f116822042ac6943aa56d69112feff8df41450f273471d008",
+  "engine": {
+    "adapter": {
+      "name": "geper.engines.small_variant",
+      "version": "1.0.0"
+    },
+    "name": "geper small-variant pipeline (geper/pipeline/orchestrator.py)",
+    "ruleset_version": "geper/pipeline/acmg_rules.py ACMGRuleEngine @ standin",
+    "version": "standin"
+  },
+  "findings": [
+    {
+      "call_status": "uncertain",
+      "call_status_basis": "VCF FILTER=None (only PASS is a detected call)",
+      "evidence": [],
+      "finding_id": "1:1000:A>T",
+      "interpretation": {
+        "acmg_engine_error": null,
+        "category": "unclassified",
+        "classification": null,
+        "criteria_met": [],
+        "criteria_not_evaluated": [],
+        "criteria_not_met": [],
+        "interpretation_outcome": null,
+        "net_points": null,
+        "review_required_reasons": [],
+        "ruleset": "geper/pipeline/acmg_rules.py ACMGRuleEngine",
+        "scheme": "ACMG/AMP 2015 (Richards et al.), points combination (Tavtigian et al.)",
+        "source_field": "variants[].interpretation.acmg_evaluation.classification"
+      },
+      "locus": {
+        "alt": "T",
+        "assembly": "GRCh38",
+        "chrom": "1",
+        "compartment": "nuclear",
+        "gene": "STANDIN",
+        "pos": 1000,
+        "ref": "A"
+      },
+      "raw_record": {
+        "alt": "T",
+        "chrom": "1",
+        "filter": null,
+        "id": null,
+        "pos": 1000,
+        "qual": null,
+        "ref": "A",
+        "variant_type": null
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "name": "input.vcf",
+      "role": "variant_calls_vcf",
+      "sha256": "8c67011193bd394266d8547a3be1ee373ff66bd287631463672c77a73e245633",
+      "sha256_agreeing_sources": [
+        "computed_from_vcf"
+      ],
+      "sha256_source": "computed_from_vcf",
+      "size_bytes": 155
+    },
+    {
+      "name": "geper_results.json",
+      "role": "interpretation_results",
+      "sha256": "900a630371df248838f3aaa1b47ae5b011f981d2fea56cfda6ed9d800def17f5",
+      "size_bytes": 646
+    }
+  ],
+  "limitations": [
+    "Not validated: no analytical or clinical validation study exists for this layer. Engineering tests show the code behaves as written, not that its results are correct for patients.",
+    "Structural variants, repeat expansions, deep-intronic/regulatory variants and low-level mosaicism are not excluded.",
+    "Mosaic variants below the FreeBayes --min-alternate-fraction (0.2) are not called.",
+    "The run recorded no QC assessment; QC is not assessed (the adapter applies no thresholds).",
+    "1 call(s) without FILTER=PASS are reported as uncertain calls; their interpretation is never promoted to a positive section state."
+  ],
+  "not_tested_reason": null,
+  "performed": true,
+  "provenance": [],
+  "qc": {
+    "metrics": [
+      {
+        "comparison": ">=",
+        "name": "mean_coverage_depth",
+        "status": "not_recorded_by_the_run",
+        "threshold": null,
+        "threshold_source": null,
+        "value": null,
+        "verdict": "not_assessed"
+      },
+      {
+        "comparison": ">=",
+        "name": "bases_at_20x",
+        "status": "not_recorded_by_the_run",
+        "threshold": null,
+        "threshold_source": null,
+        "value": null,
+        "verdict": "not_assessed"
+      },
+      {
+        "comparison": ">=",
+        "name": "q30_score",
+        "status": "not_recorded_by_the_run",
+        "threshold": null,
+        "threshold_source": null,
+        "value": null,
+        "verdict": "not_assessed"
+      },
+      {
+        "comparison": ">=",
+        "disagreements": [],
+        "existing_pathway": {
+          "findings_category": null,
+          "negative_result_outcome": null,
+          "reasons": [
+            "unknown_findings_category:None"
+          ],
+          "section_state": "unavailable"
+        },
+        "name": "existing_pathway_agreement",
+        "shared_derivation": {
+          "reasons": [
+            "qc_not_assessed",
+            "qc_threshold_not_configured:mean_coverage_depth",
+            "qc_metric_not_assessed:mean_coverage_depth",
+            "qc_threshold_not_configured:bases_at_20x",
+            "qc_metric_not_assessed:bases_at_20x",
+            "qc_threshold_not_configured:q30_score",
+            "qc_metric_not_assessed:q30_score",
+            "completion_not_attested"
+          ],
+          "section_state": "unavailable"
+        },
+        "threshold": 1,
+        "threshold_source": "geper/engines/small_variant/adapter.py: derive_section_state must equal small_variant_section_state(findings category, negative outcome) and the recorded class counts must equal the findings; any disagreement fails closed",
+        "value": 1,
+        "verdict": "pass"
+      }
+    ],
+    "verdict": "not_assessed"
+  },
+  "record_counts": {
+    "detected": 0,
+    "invalid": 0,
+    "uncertain": 1,
+    "unsupported": 0
+  },
+  "reference": {
+    "assembly": "GRCh38",
+    "name": "GRCh38 (declared by the run; FASTA identity not recorded)",
+    "version": "GRCh38"
+  },
+  "run_id": "ef6b8c92-6c87-40d4-879e-99796dfccbd3",
+  "sample_id": "64756f88-413f-4f16-8e62-a3dfdab38288",
+  "schema_version": "geper-genomic-result/1",
+  "section_state": "unavailable",
+  "section_state_reasons": [
+    "qc_not_assessed",
+    "qc_threshold_not_configured:mean_coverage_depth",
+    "qc_metric_not_assessed:mean_coverage_depth",
+    "qc_threshold_not_configured:bases_at_20x",
+    "qc_metric_not_assessed:bases_at_20x",
+    "qc_threshold_not_configured:q30_score",
+    "qc_metric_not_assessed:q30_score",
+    "completion_not_attested"
+  ],
+  "unanalysed_scope": [
+    {
+      "id": "structural_variants",
+      "kind": "genome",
+      "reason": "Structural variants and copy-number changes are not called by the small-variant pipeline."
+    },
+    {
+      "id": "repeat_expansions",
+      "kind": "genome",
+      "reason": "Repeat expansions are not genotyped by the small-variant pipeline."
+    },
+    {
+      "id": "deep_intronic_and_regulatory",
+      "kind": "genome",
+      "reason": "Deep-intronic and regulatory variants are not interpreted beyond splice prediction."
+    },
+    {
+      "id": "low_level_mosaicism",
+      "kind": "genome",
+      "reason": "Low-level mosaic variants below the caller's alternate-fraction floor are not called (kim_pipeline FreeBayes --min-alternate-fraction; see docs/engines/ADDITIONAL_CAPABILITIES.md)."
+    },
+    {
+      "id": "uncalled_regions",
+      "kind": "genome",
+      "reason": "Regions without a variant call are not distinguished from regions without coverage; per-region callability was not assessed."
+    }
+  ],
+  "validation_status": {
+    "implementation_state": "implemented",
+    "registry_schema": "geper-analysis-registry/1",
+    "validation_state": "technically_tested"
+  }
+}

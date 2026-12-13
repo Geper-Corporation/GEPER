@@ -32,6 +32,7 @@ released one, over HTTP, and the FOURTH prefix this service serves.
     POST /review/retractions/{id}/review-assignment Approver, Administrator   assign_retraction_review
     POST /review/retractions/{id}/review-completion Approver (the assigned reviewer)  complete_retraction_review
     POST /review/reports/{report_id}/release        Approver     release_report  (to the patient portal)
+    POST /review/reports/{report_id}/amendment      Approver     create_amendment (a corrected report: a new draft that replaces this one)
     GET  /review/reports/{report_id}                Interpreter, Approver, Auditor, Administrator   read_report_status
     GET  /review/reports/{report_id}/revision       (same roles)                                    read_report_revision
     GET  /review/reports/{report_id}/signoff-state  (same roles)                                    read_signoff_state
@@ -344,6 +345,18 @@ class ReturnRequest(BaseModel):
 
     reason: str
     required_corrections: str
+
+
+class AmendmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str
+
+
+class AmendmentCreated(BaseModel):
+    original_report_id: str
+    amendment_report_id: str
+    state: str
 
 
 class NoteRequest(BaseModel):
@@ -807,6 +820,40 @@ def record_retraction_notification_event(
     except ValueError as exc:
         raise _bad_request(exc)
     return RecordedId(id=str(event_id))
+
+
+@router.post(
+    "/reports/{report_id}/amendment",
+    status_code=status.HTTP_201_CREATED,
+    response_model=AmendmentCreated,
+    summary="Start a corrected (amended) report for an approved or released report (Approver; reason required)",
+    responses={
+        **_COMMON,
+        400: {"model": ErrorResponse, "description": "Not approved or released, a missing reason, or amended by another request at the same moment"},
+    },
+)
+def create_amendment(
+    report_id: str,
+    body: AmendmentRequest,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> AmendmentCreated:
+    """`DataAccess.create_amendment`, and nothing else.
+
+    The original report is never changed. The amendment is a NEW report in `draft`, on the same interpretation, and goes through the
+    same sign-off as any report: an Interpreter records a claim on it and submits it (`/concurrence` or `/disagreement`, then
+    `/submission`), an Approver approves it (`/approval`) and releases it (`/release`). A second amendment of the same original chains
+    off the current one. The ordering clinician's notice is recorded here (`amendment_notifications`) and shown to them on `GET /clinic/corrected-reports` once the correction is released (founder decision D8); nothing is sent outside GEPER."""
+    target = _target(report_id)
+    try:
+        amendment_report_id, _notification_id = dao.create_amendment(session, target, body.reason)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except ValueError as exc:
+        raise _bad_request(exc)
+    return AmendmentCreated(original_report_id=str(target), amendment_report_id=str(amendment_report_id), state="draft")
 
 
 @router.post(

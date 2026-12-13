@@ -672,6 +672,7 @@ class TestTheReviewRoutesAreRegisteredOnceBehindTheStaffSession:
         "/review/reports/{report_id}/submission": ("POST",),
         "/review/reports/{report_id}/approval": ("POST",),
         "/review/reports/{report_id}/release": ("POST",),
+        "/review/reports/{report_id}/amendment": ("POST",),
         "/review/reports/{report_id}/return": ("POST",),
         "/review/reports/{report_id}/disagreements": ("GET",),
         "/review/reports/{report_id}/review-history": ("GET",),
@@ -766,8 +767,8 @@ class TestTheReviewRoutesAreRegisteredOnceBehindTheStaffSession:
             )
         ]
         assert (
-            len(handlers) == 55
-        )  # 55: 54 + the report document a sign-off reads (staff UI route 3); 54: 53 + the staff report list (one read); 53: 51 + the staff cancel-request inbox (one read); 52: 50 + the two option-B1 patient-summary routes (migration 0040: preview, seal); 50: 48 + the two BE-011 read routes (due-soon, evidence-bundle); five writes and the three reads, plus the overnight-sprint routes (RPT-06/21/11/01, RPT-04, RPT-01) and RPT-13's audit read, plus the report-render gate and the three DPDP Data Principal request routes (migration 0027)
+            len(handlers) == 56
+        )  # 56: 55 + the corrected-report route (amendment); 55: 54 + the report document a sign-off reads (staff UI route 3); 54: 53 + the staff report list (one read); 53: 51 + the staff cancel-request inbox (one read); 52: 50 + the two option-B1 patient-summary routes (migration 0040: preview, seal); 50: 48 + the two BE-011 read routes (due-soon, evidence-bundle); five writes and the three reads, plus the overnight-sprint routes (RPT-06/21/11/01, RPT-04, RPT-01) and RPT-13's audit read, plus the report-render gate and the three DPDP Data Principal request routes (migration 0027)
         for handler in handlers:
             calls = [
                 n

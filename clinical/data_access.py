@@ -14154,6 +14154,51 @@ class DataAccess:
             "vcf_id": vcf_id,
         }
 
+    @auditable(
+        action="interpretation_read",
+        resource_type="interpretation",
+        requires_session=True,
+        auditable=False,
+        reason="read is not a resource action",
+    )
+    @transactional
+    def get_recorded_run_state(self, session: Session, interpretation_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """
+        QA-R3. What a worker about to ADOPT an existing interpretation (find_interpretation_by_submission_key) must know
+        before it marks a submission complete with it: the run document that was recorded, the sequencing run it hangs off,
+        and which analysis layers have a live (not superseded) genomic result document for that run. None when the
+        interpretation is not in this organisation.
+
+        Read-only, System role only (the pipeline worker's principal, like record_pipeline_result). The run document is the
+        engine's result, so it is not offered to any human role through this path.
+        """
+        self._require_role(session, "System")
+        row = self._query_one(
+            "SELECT i.run_document, v.sequencing_run_id FROM interpretations i "
+            "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+            "WHERE i.org_id = %s AND i.id = %s",
+            (session.org_id, interpretation_id),
+        )
+        if row is None:
+            return None
+        run_document, sequencing_run_id = row
+        if isinstance(run_document, str):
+            run_document = json.loads(run_document)
+        layers = sorted(
+            r[0]
+            for r in self._query(
+                "SELECT g.analysis_type FROM genomic_result_documents g "
+                "WHERE g.org_id = %s AND g.sequencing_run_id = %s AND NOT EXISTS ("
+                "  SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id)",
+                (session.org_id, sequencing_run_id),
+            )
+        )
+        return {
+            "sequencing_run_id": sequencing_run_id,
+            "run_document": run_document,
+            "genomic_result_layers": layers,
+        }
+
     # ── Migration 0026: analysis-layer result documents (`geper-genomic-result/1`) ──────────────────────────────────────────
     #
     # ONE IMMUTABLE ROW PER (organisation, sequencing run, analysis layer); a re-analysis inserts a row that SUPERSEDES the

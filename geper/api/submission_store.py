@@ -532,6 +532,25 @@ class SubmissionStore:
 
         return [self._row_to_submission(row) for row in rows]
 
+    def get_submissions_for_sample(self, org_id: str, sample_id: str) -> list[Submission]:
+        """QA-R3: every submission of this organisation for one clinical sample, oldest first, whatever its status. The worker
+        reads it before adopting an existing clinical record, to find which submission produced that record and with which
+        inputs."""
+        with closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                """
+                SELECT id, org_id, order_id, submission_key, vcf_path, assembly, sample_ref,
+                       consent_ref, status, interpretation_id, run_document_ref,
+                       error_message, hpo_terms, qc_metrics, created_at, updated_at,
+                       sample_id, caller_manifest, analysis_inputs
+                FROM submissions
+                WHERE org_id = ? AND sample_id = ?
+                ORDER BY created_at ASC, id ASC
+                """,
+                (org_id, sample_id),
+            ).fetchall()
+        return [self._row_to_submission(row) for row in rows]
+
     @staticmethod
     def _row_to_submission(row) -> Submission:
         return Submission(

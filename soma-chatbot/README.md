@@ -184,6 +184,27 @@ Set `SOMA_REQUIRE_GEPER_SESSION=0` only for a single-user computer, where Soma's
 
 The voice services read only local files (`HF_HUB_OFFLINE=1`). Plan on a GPU with about 20 GB for Gemma 4 26B plus its context cache, or about 10 GB for E4B, plus about 8 GB for speech-to-text and the voice together. Ollama is pinned to the release in `soma/model.json`. After the stack starts, run `python scripts/check_model.py --url http://ollama:11434` from the soma-web container; staff should not use a model that fails it. Chatterbox is MIT licensed and adds an inaudible watermark to every reply it speaks. Only use a voice sample from someone who has agreed to have their voice cloned.
 
+## Hospital knowledge base (prototype)
+
+Staff can ask Soma about the hospital's own procedures (sample labelling, tubes, transport, contacts). Soma's `search_knowledge_base` tool searches the hospital's documents in GEPER and cites the passages it used as [K1], [K2] ...; a citation that the search did not return is removed, and a Sources list is added. The tool is offered in hospital mode too, because it only talks to the local Ollama and to GEPER.
+
+- Search uses the staff member's own GEPER session, from the chat request's `Authorization: Bearer` header, for that request only. GEPER decides the hospital from that session. The token is never logged, stored or put in a prompt.
+- GEPER searches only documents that an Approver has approved. Uploads start as drafts.
+- `SOMA_GEPER_URL` must be set; without it, or without a sign-in, Soma says the knowledge base is not connected.
+- `SOMA_EMBED_MODEL` (default `bge-m3`, 1024 numbers per embedding) runs in the same Ollama: `ollama pull bge-m3`. If embedding fails, the search falls back to GEPER's full-text search.
+
+To upload a document (as an Administrator), put your GEPER session token in `SOMA_GEPER_TOKEN` (used by the ingest script only, never on the command line) and run:
+
+```powershell
+python scripts/ingest_knowledge.py my-sop.md --title "Sample labelling SOP" --source-label "Lab SOP binder" --version-label "v3" --language en
+```
+
+`--dry-run` only chunks and prints counts, with no network call. `knowledge/synthetic/` holds made-up test documents; they are not real hospital procedures.
+
+`scripts/knowledge_admin.py list | approve <id> | retire <id>` lists the hospital's documents, approves a draft (an Approver's token) or removes a document from search (an Administrator's token; GEPER keeps the record, nothing is deleted).
+
+Trying it yourself: [docs/LAPTOP_AND_CLOUD_GPU.md](docs/LAPTOP_AND_CLOUD_GPU.md) covers a 16 GB laptop (Gemma 4 E4B, picked by `setup.ps1 -Auto`), the one end-to-end check (`scripts/check_everything.py`), the 20-question English and Hindi evaluation (`scripts/run_eval.py`), and renting a GPU in AWS Mumbai for a few hours to test 26B and the voice.
+
 ## Settings
 
 | Variable | Default |

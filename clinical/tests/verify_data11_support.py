@@ -151,6 +151,9 @@ def _value(ty: str) -> Any:
         return "{" + str(uuid.uuid4()) + "}"  # MIGRATION 0036: patient_duplicate_decisions.matched_patient_ids (at least one matched patient)
     if ty == "text[]":
         return "{}"  # MIGRATION 0029: guardian_consent_policy_versions.accepted_methods (an empty list: fail closed)
+    if ty.startswith("vector("):  # MIGRATION 0047: knowledge_chunks.embedding (pgvector); a unit vector of the declared dimension
+        dim = int(ty[7:-1])
+        return "[" + ",".join(["1"] + ["0"] * (dim - 1)) + "]"
     raise AssertionError(f"verify_data11_support cannot synthesise a value of type {ty}: extend _value()")
 
 
@@ -211,6 +214,9 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "report_legal_hold_events": {"event": "released"},
     # MIGRATION 0046 (staff UI route 4): an analysis request's VCF path is absolute (the generated text is not)
     "analysis_requests": {"vcf_path": "/srv/synthetic/seed.vcf"},
+    # MIGRATION 0047 (Soma knowledge base): bounded counts and positions the generic integer counter can run past
+    "knowledge_documents": {"language": "en", "chunk_count": 1},
+    "knowledge_chunks": {"chunk_index": 0},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

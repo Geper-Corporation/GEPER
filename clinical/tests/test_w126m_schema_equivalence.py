@@ -100,11 +100,12 @@ _CATALOG_QUERIES = {
         ORDER BY sequence_name
     """,
     "functions": """
-        SELECT p.proname, pg_get_functiondef(p.oid)
+        -- an aggregate (pgvector's avg and sum over vectors, migration 0047) has no CREATE FUNCTION text, so it is compared by its signature
+        SELECT p.proname, CASE WHEN p.prokind = 'a' THEN p.oid::regprocedure::text ELSE pg_get_functiondef(p.oid) END
         FROM pg_proc p
         JOIN pg_namespace ns ON ns.oid = p.pronamespace
         WHERE ns.nspname = 'public'
-        ORDER BY p.proname
+        ORDER BY p.proname, 2  -- overloads share a name (pgvector has many), so the definition breaks the tie
     """,
     "triggers": """
         SELECT cl.relname, tg.tgname, pg_get_triggerdef(tg.oid)

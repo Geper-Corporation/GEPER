@@ -15,3 +15,4 @@ soma_github_evidence_cache.json
 *.wav
 !voice_services/voices/soma-male.wav
 tests
+knowledge

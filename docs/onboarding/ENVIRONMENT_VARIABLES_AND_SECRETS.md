@@ -106,7 +106,7 @@ Scope: the clinical Python package (`clinical/`), its three Compose files' clini
 | `CLINICAL_SECRETS_DIR` | `:488-521` | `./secrets` | where the secret files live; keep it outside the checkout for anything real. The test guard refuses a secret-named file inside the checkout it mounts |
 | `CLINICAL_API_PORT` | `:226` | `8000` | host port of the tenant API, `127.0.0.1` only |
 | `CLINICAL_PLATFORM_PORT` | `:326` | `8001` | host port of the platform service, `127.0.0.1` only |
-| `CLINICAL_IMAGE`, `CLINICAL_TEST_IMAGE`, `CLINICAL_POSTGRES_IMAGE` | `:44,98,379,407,439` | `geper-clinical:slim`, `geper-clinical:slim-test`, `postgres:16@sha256:f1c3376c...` | images; the database image is pinned by digest |
+| `CLINICAL_IMAGE`, `CLINICAL_TEST_IMAGE`, `CLINICAL_POSTGRES_IMAGE` | `:44,98,379,407,439` | `geper-clinical:slim`, `geper-clinical:slim-test`, `pgvector/pgvector:0.8.1-pg16@sha256:33198da2...` | images; the database image is pinned by digest (PostgreSQL 16 with pgvector, migration 0047) |
 | `CLINICAL_DB_NAME` | `:100` | `clinical` | bundled database name (`POSTGRES_DB`) |
 | `CLINICAL_DB_MEM_LIMIT`, `CLINICAL_DB_CPUS` | `:104-106` | `2g`, `1.0` | unmeasured starting points |
 | `CLINICAL_API_MEM_LIMIT`, `CLINICAL_API_CPUS` | `:188-190` | `1g`, `1.0` | unmeasured starting points |

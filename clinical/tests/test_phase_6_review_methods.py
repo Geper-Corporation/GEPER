@@ -24,6 +24,8 @@ import uuid
 
 import pytest
 
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE, record_panel
+
 from clinical.data_access import DataAccess, BcryptHasher, SystemClock, NotFoundError
 
 DSN = os.getenv("CLINICAL_TEST_DSN")
@@ -127,6 +129,7 @@ def _make_interpretation(dao, conn, session):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", now),
         )
+    record_panel(conn, org_id, test_id, session.user_id)  # owner rule: a report is limited to the ordered panel
     conn.commit()
 
     patient_id = dao.create_patient(session, "Test", date(1990, 1, 1), "M", duplicate_decision=_TWIN_OK)
@@ -175,6 +178,7 @@ def _make_interpretation(dao, conn, session):
                             {
                                 "variant": {"chrom": "chr1", "pos": 1000, "ref": "A", "alt": "T"},
                                 "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+                                "interpretation_result": {"gene_symbol": FIXTURE_PANEL_GENE},  # owner rule: in the ordered panel
                             }
                         ]
                     }

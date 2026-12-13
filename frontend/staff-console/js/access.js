@@ -12,7 +12,11 @@ export const SECTIONS = Object.freeze([
   { id: "exceptions", label: "Exceptions", roles: ["administrator", "orderer", "lab_technician", "interpreter", "approver", "auditor"] },
   { id: "knowledge", label: "Knowledge", any: ["knowledge.search", "knowledge.list"] },
   { id: "soma", label: "Soma assistant", any: ["knowledge.search"], href: "/soma", external: true },
-  // Administration (14) and Audit (15) follow in a later release, by the owner's choice of 13 Dec 2026.
+  { id: "retractions", label: "Retractions", any: ["report.approve"], roles: ["legal_and_privacy"] },
+  { id: "documents", label: "Procedure documents", any: ["knowledge.upload", "knowledge.approve", "knowledge.retire"] },
+  { id: "admin", label: "Administration", roles: ["administrator"] },
+  { id: "audit", label: "Audit and compliance", roles: ["auditor", "legal_and_privacy", "administrator"] },
+  { id: "support", label: "GEPER support", roles: ["administrator"] },
 ]);
 
 function norm(s) {

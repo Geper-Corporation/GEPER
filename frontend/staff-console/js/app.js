@@ -10,6 +10,8 @@ import * as clinic from "./clinic.js";
 import * as lab from "./lab.js";
 import * as review from "./review.js";
 import * as misc from "./misc.js";
+import * as admin from "./admin.js";
+import * as compliance from "./compliance.js";
 import { verifyBinding, overridesByVariant } from "./report.js";
 
 const state = { me: null, identity: null, flash: null, pending: null, returnTo: null, doc: null };
@@ -81,7 +83,13 @@ async function loadMe() {
 // ---------- Screens ----------
 
 const screens = {
-  async signin() { mount(signin.credentialsHtml({ email: state.pending && state.pending.email })); },
+  async signin() {
+    // Ask the server first: outside the hospital's allowed networks sign-in is refused anyway,
+    // so say so plainly instead of offering a form that can't work.
+    const net = await api.get("/auth/staff-network").catch((e) => (e instanceof ApiError && e.status === 403 ? { allowed: false, code: e.code } : null));
+    if (net && net.allowed === false) return mount(signin.networkBlockedHtml(net.code));
+    mount(signin.credentialsHtml({ email: state.pending && state.pending.email }));
+  },
   async enrol() { mount(signin.enrolStartHtml({ email: state.pending && state.pending.email })); },
   async password() { mount(signin.passwordChangeHtml()); },
 
@@ -532,6 +540,16 @@ async function afterSignIn() {
   if (who !== "ok") return go("#/signin");
   const back = state.returnTo; state.returnTo = null;
   go(back || "#/");
+}
+
+// Screens, forms and buttons from the administration and compliance modules plug in here.
+// Each module's register(ctx) returns { screens, handlers, actions } keyed like the maps above.
+const moduleCtx = { api, state, mount, flash, go, render, soft, need, msg, ApiError };
+for (const m of [admin, compliance]) {
+  const r = m.register(moduleCtx) || {};
+  for (const [k, v] of Object.entries(r.screens || {})) { if (screens[k]) throw new Error(`screen ${k} defined twice`); screens[k] = v; }
+  for (const [k, v] of Object.entries(r.handlers || {})) { if (handlers[k]) throw new Error(`form ${k} defined twice`); handlers[k] = v; }
+  for (const [k, v] of Object.entries(r.actions || {})) { if (actions[k]) throw new Error(`action ${k} defined twice`); actions[k] = v; }
 }
 
 function showError(target, e) {

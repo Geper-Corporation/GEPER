@@ -112,3 +112,13 @@ textarea { min-height: 4.5rem; }
 .auth-card { max-width: 28rem; margin: 2rem auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem; }
 .report-state { margin-left: .5rem; }
 @media print { .topbar, .page-actions, form, .tabs { display: none; } }
+
+/* Hospital monitors only: the console needs a workstation-sized screen. */
+.workstation-only { display: none; }
+body { min-width: 1024px; }
+@media (max-width: 1023px) {
+  body { min-width: 0; }
+  body > .skip-link, body > header, body > main { display: none !important; }
+  .workstation-only { display: block; max-width: 32rem; margin: 3rem auto; padding: 0 1.25rem; }
+  .workstation-title { font-size: 1.375rem; font-weight: 600; margin: 0 0 0.5rem; }
+}

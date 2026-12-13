@@ -81,6 +81,13 @@ class GeperClient:
         # A local server must never be reached through a system proxy.
         self._http.trust_env = not is_loopback(self.base_url)
         self._token = None
+        self._adopted = False
+
+    def adopt(self, token):
+        """Use a GEPER session that the staff app signed in. Soma never ends it (logout only forgets it)."""
+        self._http.cookies.clear()
+        self._token = token
+        self._adopted = True
 
     @property
     def logged_in(self):
@@ -152,7 +159,7 @@ class GeperClient:
         """
         token, self._token = self._token, None
         self._http.cookies.clear()
-        if not token:
+        if not token or self._adopted:
             return False
         try:
             response = self._http.request(

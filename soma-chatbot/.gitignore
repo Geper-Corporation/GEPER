@@ -60,3 +60,6 @@ soma_github_evidence_cache.json
 # Recorded voice samples and model checkpoints for the voice services
 voice/
 *.wav
+# PROTOTYPE ONLY: Soma's default voice, the founder's own recording, kept in git by their choice (remove it from history before
+# this repository is shared more widely or goes to production)
+!voice_services/voices/soma-male.wav

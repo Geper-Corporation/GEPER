@@ -247,6 +247,7 @@ from clinical.data_access import (
     GuardianConsentError,
     GuardianConsentRequired,
     NotFoundError,
+    PatientMrnInUseError,
     PossibleDuplicatePatientError,
     Session,
 )
@@ -843,6 +844,17 @@ class PatientView(BaseModel):
     sex: str
     created_at: str
     disabled: bool
+    mrn: Optional[str] = None  # the hospital's own record number, when one is recorded
+
+
+class PatientMrnBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mrn: str
+
+
+class PatientMrnSet(BaseModel):
+    patient_id: str
+    mrn: str
 
 
 class PatientPage(BaseModel):
@@ -917,6 +929,7 @@ def _patient_view(row):
         sex=row["sex"],
         created_at=_iso(row["created_at"]),
         disabled=bool(row["disabled"]),
+        mrn=row.get("mrn"),
     )
 
 
@@ -961,16 +974,18 @@ def list_patients(
     disabled: Optional[str] = None,
     limit: Optional[str] = None,
     offset: Optional[str] = None,
+    mrn: Optional[str] = None,
     session: Session = Depends(_get_session),
     dao: DataAccess = Depends(_get_data_access),
 ) -> PatientPage:
     """
     `DataAccess.list_patients`, and nothing else. `q` is a case-insensitive contains match on the NAME only
     (2 to 100 characters; `%` and `_` are literal). `disabled=true|false` filters; the default includes both.
-    `limit` is a whole number 1 to 200 (default 50); `offset` is 0 or more. Newest first.
+    `mrn` is an exact match on the hospital record number. `limit` is a whole number 1 to 200 (default 50);
+    `offset` is 0 or more. Newest first.
     """
     try:
-        page = dao.list_patients(session, q=q, sex=sex, disabled=disabled, limit=limit, offset=offset)
+        page = dao.list_patients(session, q=q, sex=sex, disabled=disabled, limit=limit, offset=offset, mrn=mrn)
     except AuthorizationError:
         raise _forbidden()
     except ValueError as exc:
@@ -1000,6 +1015,39 @@ def get_patient(
     if row is None:
         raise _not_found()
     return _patient_view(row)
+
+
+@router.put(
+    "/patients/{patient_id}/mrn",
+    response_model=PatientMrnSet,
+    summary="Record or change a patient's hospital record number (MRN) (Orderer; audited)",
+    responses={
+        400: {"model": ErrorResponse, "description": "The MRN is not 1 to 64 letters, digits or . / - _"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
+        409: {"model": ErrorResponse, "description": "The MRN is already recorded for another patient in this organisation"},
+    },
+)
+def set_patient_mrn(
+    patient_id: str,
+    body: PatientMrnBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PatientMrnSet:
+    """`DataAccess.set_patient_mrn`, and nothing else. One MRN per patient and one patient per MRN in the organisation."""
+    target = _target(patient_id)
+    try:
+        result = dao.set_patient_mrn(session, target, body.mrn)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except PatientMrnInUseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return PatientMrnSet(patient_id=str(result["patient_id"]), mrn=result["mrn"])
 
 
 @router.get(

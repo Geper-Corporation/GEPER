@@ -424,6 +424,8 @@ NO_RESOURCE_ID = {
     "list_invitations",
     "read_organisation_profile",
     "list_staff_directory",
+    # D8 (corrected reports): the ordering doctor's list of corrected-report notices is a page of rows, a result set, not an identifier.
+    "list_corrected_report_notices",
 }
 
 

@@ -1359,6 +1359,74 @@ def _build_qc_flowables(qc_metrics: Dict[str, Dict[str, Any]], styles: Dict[str,
 # this module and in report/clinical_report_builder.py.
 
 
+# ---------------------------------------------------------------------------
+# Clinician overrides vs the engine's own summary (owner's rule)
+# ---------------------------------------------------------------------------
+#
+# Once a doctor's UPHELD override changes a variant's classification
+# (`report/final_render_cli.py::apply_upheld_overrides`), the engine's own
+# run-level headline and summary rows -- the negative-result block ("none
+# met the criteria for reporting", ...) and the findings-classification
+# disclosure (engine counts by class, the engine's VUS list) -- were
+# computed from the ENGINE's classes and can contradict the doctor's call.
+# Both signed PDFs (this module and report/summary_short.py) drop them
+# then: a shorter report is preferred to a contradictory one. The override
+# itself and the variant table (showing the effective classification)
+# still print. A document with no such override renders exactly as before.
+
+OVERRIDE_SUPPRESSION_NOTE = (
+    "A clinician override changed the classification of at least one variant in this report, so the "
+    "automated engine's run-level summary is not shown. The clinician's classification shown for each "
+    "variant is the signed result."
+)
+
+OVERRIDDEN_EXECUTIVE_SUMMARY_NOTE = (
+    "The automated interpretive summary for this variant is not shown because a clinician override "
+    "changed its classification; see the clinician override recorded for this finding."
+)
+
+
+def classification_changing_override(variant_result: Any) -> Optional[Dict[str, Any]]:
+    """The clinician override on this variant when it CHANGES the classification, else None.
+    An override whose new class equals the engine's own changes nothing, so it does not count."""
+    if not isinstance(variant_result, dict):
+        return None
+    clinical = candidate_interpretation_of(variant_result) or {}
+    acmg = clinical.get("acmg_classification") if isinstance(clinical, dict) else None
+    return _changing_override_of_acmg(acmg)
+
+
+def _changing_override_of_acmg(acmg: Any) -> Optional[Dict[str, Any]]:
+    override = acmg.get("clinician_override") if isinstance(acmg, dict) else None
+    if not isinstance(override, dict) or not override.get("new_classification"):
+        return None
+    original = override.get("original_classification") or acmg.get("classification") or "Not classified"
+    if str(override["new_classification"]).strip() == str(original).strip():
+        return None
+    return override
+
+
+def engine_summary_suppressed(variants: List[Dict[str, Any]]) -> bool:
+    """True when the engine's run-level headline/summary rows must be left out of the signed PDFs:
+    some variant in the document carries a clinician override that changed its classification.
+    The one check both `generate_pdf` and `report/summary_short.py::generate_short_pdf` use."""
+    return any(classification_changing_override(vr) for vr in variants or [])
+
+
+def classification_cell_text(acmg: Optional[Dict[str, Any]]) -> str:
+    """Escaped markup for a variant table's Classification cell, shared by both PDFs. Normally the engine's
+    class (+ net points); when a clinician override changed it, the EFFECTIVE (overridden) class, labelled,
+    with the engine's own class kept beside it so nothing is silently substituted."""
+    acmg = acmg or {}
+    engine_text = esc(acmg.get("classification") or "Not classified")  # RPT-18
+    points = acmg_net_points_parts(acmg)
+    override = _changing_override_of_acmg(acmg)
+    if override is not None:
+        net = f", net {points[0]}" if points is not None else ""
+        return f"<b>{esc(override['new_classification'])}</b> (clinician override)<br/>GEPER: {engine_text}{net}"
+    return f"{engine_text}<br/>net {points[0]}" if points is not None else engine_text
+
+
 def _normalize_evidence_text(item: Any) -> str:
     """Same `dict-or-plain-string` normalization `report/report_generator.py`'s
     Markdown renderer already applies to `supporting_evidence` entries."""
@@ -1482,15 +1550,14 @@ def _build_clinician_summary_table(variants: List[Dict[str, Any]], styles: Dict[
         gene_line = f"{locus}<br/><b>{esc(gene)}</b>" if gene else locus
 
         acmg = (clinical or {}).get("acmg_classification") or {}
-        classification = esc(acmg.get("classification") or "Not classified")  # RPT-18
         # Report review round 10: net Tavtigian points inline, right on
         # the front-page dashboard row -- a reviewer skimming this table
         # can see why without opening the detailed finding section.
         # Absent (no second line) only for BA1's stand-alone-benign
-        # short-circuit or an unclassified variant.
-        points = acmg_net_points_parts(acmg)
-        if points is not None:
-            classification = f"{classification}<br/>net {points[0]}"
+        # short-circuit or an unclassified variant. A classification-
+        # changing clinician override shows the EFFECTIVE class here,
+        # labelled, with GEPER's own beside it (`classification_cell_text`).
+        classification = classification_cell_text(acmg)
 
         # No percentage in this front-page table (C2, report review
         # round 2): "Pathogenic / Low (25%)" reads as doubt about the
@@ -1822,7 +1889,8 @@ def _build_clinician_summary_flowables(
     qc_caveat = qc_unresolved_caveat_text(document)
     if qc_caveat:
         attention_lines.append(esc(qc_caveat))
-    findings_caveat = findings_disclosure_text(document)
+    # Engine counts-by-class / VUS list: left out once a clinician override changed a class (owner's rule).
+    findings_caveat = None if engine_summary_suppressed(variants) else findings_disclosure_text(document)
     if findings_caveat:
         attention_lines.append(esc(findings_caveat))
 
@@ -2106,7 +2174,13 @@ def _build_variant_section(idx: int, variant_result: Dict[str, Any], styles: Dic
         )
         return flow
 
-    flow.append(Paragraph(esc(clinical["executive_summary"]), styles["BodyText"]))
+    # The engine's executive summary states the ENGINE's class in prose; when a
+    # clinician override changed it, that paragraph would contradict the signed
+    # call, so it is withheld (owner's rule -- see OVERRIDE_SUPPRESSION_NOTE).
+    if classification_changing_override(variant_result):
+        flow.append(Paragraph(esc(OVERRIDDEN_EXECUTIVE_SUMMARY_NOTE), styles["Footnote"]))
+    else:
+        flow.append(Paragraph(esc(clinical["executive_summary"]), styles["BodyText"]))
 
     acmg = clinical.get("acmg_classification") or {}
     if acmg.get("classification"):
@@ -3099,12 +3173,18 @@ def generate_pdf(
     # this exists to prevent silently misreading.
     # A zero-variant run that went through the negative-result pathway states WHAT it may and may not say, on the signed
     # report itself: headline, outcome, reasons, the not-a-clearance statement and the limitations.
-    for kind, text in negative_result_lines(document):
-        if kind == "heading":
-            story.append(Paragraph(esc(text), styles["SectionHeading"]))
-        else:
-            story.append(Paragraph(esc(text), styles["PositioningBanner" if kind == "flag" else "BodyText"]))
+    # Owner's rule: once a clinician override changed a variant's classification, the engine's own
+    # headline/summary (computed from the ENGINE's classes) is not printed -- one note says why instead.
+    if engine_summary_suppressed(variants):
+        story.append(Paragraph(esc(OVERRIDE_SUPPRESSION_NOTE), styles["PositioningBanner"]))
         story.append(Spacer(1, 2 * mm))
+    else:
+        for kind, text in negative_result_lines(document):
+            if kind == "heading":
+                story.append(Paragraph(esc(text), styles["SectionHeading"]))
+            else:
+                story.append(Paragraph(esc(text), styles["PositioningBanner" if kind == "flag" else "BodyText"]))
+            story.append(Spacer(1, 2 * mm))
     story.append(Paragraph(ACMG_METHODOLOGY_STATEMENT, styles["Footnote"]))
     story.append(Spacer(1, 3 * mm))
     story.extend(_build_clinician_summary_flowables(document, variants, sample_id, resolved_run_id, assembly, styles))

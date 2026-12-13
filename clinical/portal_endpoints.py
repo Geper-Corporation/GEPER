@@ -122,6 +122,7 @@ from clinical.data_access import (
     DataAccess,
     NotFoundError,
     PatientSession,
+    portal_report_is_replaced,
     portal_report_is_withdrawn,
 )
 from clinical.endpoints import _anonymous_refusal, _clear_session_cookie, _credential, _get_data_access
@@ -428,6 +429,49 @@ def _withdrawn_item(item: dict) -> PortalWithdrawnReportItem:
     )
 
 
+# Replaced-report rule (founder decision). What a patient is shown IN PLACE OF a report that a corrected version has replaced. Fixed
+# texts, the same for every replaced report, built from nothing of the report, the correction or its reason. The second is used when
+# the corrected version is not yet released to the patient, so no link can be given.
+PORTAL_REPORT_REPLACED_NOTICE = (
+    "This report has been replaced by a corrected version from the laboratory and is no longer current. Please do not rely on it; "
+    "use the corrected version instead. Contact the laboratory or your clinician for more information."
+)
+PORTAL_REPORT_REPLACED_PENDING_NOTICE = (
+    "This report has been replaced by a corrected version from the laboratory and is no longer current. Please do not rely on it. "
+    "The corrected version is not yet available to you here; contact the laboratory or your clinician for more information."
+)
+
+
+class PortalReplacedReportItem(BaseModel):
+    """
+    Replaced-report rule, built the way `PortalWithdrawnReportItem` is. The whole of what a patient is told about a report that an
+    approved corrected version (an amendment) has REPLACED, on the list and on the single read alike. The original stays in the
+    record and stays listed, marked replaced; it is not served as a current report and its summary is not served.
+
+    `replaced_by_report_id` is the corrected version's id, which the patient can open at `/portal/me/reports/{id}`, and it is given
+    ONLY when that version is released to this patient and not withdrawn; otherwise it is None and `notice` says the corrected
+    version is not yet available. No order id, no classification, finding, hash, approver or amendment reason.
+    """
+
+    status: Literal["replaced"] = "replaced"
+    report_id: str
+    released_at: str
+    replaced_at: Optional[str] = None
+    replaced_by_report_id: Optional[str] = None
+    notice: str = PORTAL_REPORT_REPLACED_NOTICE
+
+
+def _replaced_item(item: dict) -> PortalReplacedReportItem:
+    replaced_by = item["replaced_by_report_id"]
+    return PortalReplacedReportItem(
+        report_id=str(item["report_id"]),
+        released_at=item["released_at"].isoformat(),
+        replaced_at=item["replaced_at"].isoformat() if item["replaced_at"] else None,
+        replaced_by_report_id=str(replaced_by) if replaced_by else None,
+        notice=PORTAL_REPORT_REPLACED_NOTICE if replaced_by else PORTAL_REPORT_REPLACED_PENDING_NOTICE,
+    )
+
+
 class PortalTrendPoint(BaseModel):
     """
     One point in the patient's own report series (w136).
@@ -611,17 +655,19 @@ def list_my_tests(
 
 @router.get(
     "/me/reports",
-    response_model=List[Union[PortalReportItem, PortalWithdrawnReportItem]],
-    summary="The authenticated patient's own RELEASED reports (a withdrawn report is a notice item)",
+    response_model=List[Union[PortalReportItem, PortalWithdrawnReportItem, PortalReplacedReportItem]],
+    summary="The authenticated patient's own RELEASED reports (a withdrawn or replaced report is a notice item)",
 )
 def list_my_reports(
     request: Request,
     patient_session: PatientSession = Depends(_get_patient_session),
     dao: DataAccess = Depends(_get_data_access),
-) -> List[Union[PortalReportItem, PortalWithdrawnReportItem]]:
+) -> List[Union[PortalReportItem, PortalWithdrawnReportItem, PortalReplacedReportItem]]:
     """
     DATA-16 / RPT-19: a report that has been WITHDRAWN (retracted) is listed as a `PortalWithdrawnReportItem` -- the fixed notice and
-    the report id and two dates, nothing else. Every other report is exactly the `PortalReportItem` it always was.
+    the report id and two dates, nothing else. A report REPLACED by an approved corrected version is listed as a
+    `PortalReplacedReportItem` (the replaced notice, and the corrected version's id once it is released to the patient). Every other
+    report is exactly the `PortalReportItem` it always was.
 
     NO IDENTIFIER OF ANY KIND. Same shape as `list_my_tests`, same reason: a
     caller has no way to name a patient, so an invented one is ignored by
@@ -644,6 +690,8 @@ def list_my_reports(
     return [
         _withdrawn_item(r)
         if portal_report_is_withdrawn(r)
+        else _replaced_item(r)
+        if portal_report_is_replaced(r)
         else PortalReportItem(
             report_id=str(r["report_id"]),
             order_id=str(r["order_id"]),
@@ -661,11 +709,14 @@ def list_my_reports(
 @router.get(
     "/me/reports/{report_id}",
     response_model=PortalReportItem,
-    summary="One RELEASED report of the authenticated patient's own (410 with the withdrawal notice once it is withdrawn)",
+    summary="One RELEASED report of the authenticated patient's own (410 with the withdrawal or replaced notice once it is withdrawn or replaced)",
     responses={
         410: {
-            "model": PortalWithdrawnReportItem,
-            "description": "The report has been withdrawn and is no longer valid: the fixed notice, and nothing of the report",
+            "model": Union[PortalWithdrawnReportItem, PortalReplacedReportItem],
+            "description": (
+                "The report has been withdrawn and is no longer valid (the withdrawal notice), or it has been replaced by a corrected "
+                "version (the replaced notice, with the corrected version's id once it is released to the patient); nothing of the report"
+            ),
         }
     },
 )
@@ -720,6 +771,11 @@ def get_my_report(
         # by the data layer. It is reachable only for the caller's OWN report: every other id is the anonymous refusal above.
         return JSONResponse(status_code=status.HTTP_410_GONE, content=_withdrawn_item(report).model_dump(mode="json"))
 
+    if portal_report_is_replaced(report):
+        # Replaced-report rule, the same way: 410 GONE with the replaced notice item the list carries, pointing at the corrected
+        # version when the patient may open it. The original stays in the record; it is just not served as the current report.
+        return JSONResponse(status_code=status.HTTP_410_GONE, content=_replaced_item(report).model_dump(mode="json"))
+
     return PortalReportItem(
         report_id=str(report["report_id"]),
         order_id=str(report["order_id"]),
@@ -740,7 +796,8 @@ def get_my_report_summary(
     dao: DataAccess = Depends(_get_data_access),
 ) -> PortalReportSummary:
     """Option B1. `report_id` is a resource identifier parsed here (as `get_my_report`), never an identity; the patient comes from the session alone.
-    Switch off, unknown, foreign, unreleased, withdrawn, retracted, never sealed, hash mismatch: ONE answer, the anonymous refusal."""
+    Switch off, unknown, foreign, unreleased, withdrawn, replaced, retracted, never sealed, hash mismatch: ONE answer, the anonymous
+    refusal. A replaced report's summary is refused so the summary a patient reads is always the current (corrected) version's own."""
     try:
         wanted = uuid.UUID(report_id)
     except ValueError:

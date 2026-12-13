@@ -608,6 +608,9 @@ class TestTheRouteCensus:
             # into `tests`, a table with no `DataAccess` writer of any kind.
             # When that unblocks, `/clinic` is where it belongs.
             ("/clinic/patients", ("POST",)),
+            # D8: the ordering clinician's corrected-report notices.
+            ("/clinic/corrected-reports", ("GET",)),
+            ("/clinic/corrected-reports/{notification_id}/read", ("POST",)),
             ("/clinic/patients/{patient_id}/consents", ("POST",)),
             ("/clinic/consents/{consent_id}/withdrawal", ("POST",)),
             # Genome Analysis, Phase 1. Two READ-ONLY staff routes on
@@ -673,6 +676,7 @@ class TestTheRouteCensus:
             ("/review/reports/{report_id}/submission", ("POST",)),
             ("/review/reports/{report_id}/approval", ("POST",)),
             ("/review/reports/{report_id}/release", ("POST",)),
+            ("/review/reports/{report_id}/amendment", ("POST",)),  # a corrected report (opens a new draft; the original is never changed)
             # INDIA-READINESS / unified report integration (doc 07, U-1..U-4): what a renderer must ask first. Status only, no content.
             ("/review/reports/{report_id}/render-gate", ("GET",)),
             # Overnight sprint, founder decisions RPT-06 / RPT-21 / RPT-11 / RPT-01: the Approver's return, the
@@ -875,7 +879,8 @@ class TestTheRouteCensus:
         # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`, the offline update status; founder decision 2026-12-12).
         # 178: 172 + 1 for the patient MRN (`PUT /clinic/patients/{patient_id}/mrn`) + 5 for Soma's knowledge base (migration 0047: search, upload, approve, the document list and removal by retiring).
         # 179: 178 + 1 for correcting a patient's details (`PATCH /clinic/patients/{patient_id}`, migration 0048).
-        assert len(census) == 179, census
+        # 182: 179 + the corrected-report route (`POST /review/reports/{report_id}/amendment`) + the two notice routes (D8).
+        assert len(census) == 182, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

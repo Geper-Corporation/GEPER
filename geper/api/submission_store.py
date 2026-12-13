@@ -511,6 +511,13 @@ class SubmissionStore:
             ).fetchall()
         return [self._row_to_submission(row) for row in rows]
 
+    def failure_code_of(self, submission_id: str) -> Optional[str]:
+        """The reason code of the submission's last failure or cancellation (None when it has none, or the id is unknown). The
+        status route reports it so a caller can tell a failure the service may retry from one it never will."""
+        with closing(self._connect()) as conn, conn:
+            row = conn.execute("SELECT failure_code FROM submissions WHERE id = ?", (submission_id,)).fetchone()
+        return row[0] if row else None
+
     def get_submissions_with_status(self, status: str, limit: int = 10) -> list[Submission]:
         """Oldest first. The worker also reads 'interrupted' rows at startup,
         to reconcile any whose clinical record was written before it died."""

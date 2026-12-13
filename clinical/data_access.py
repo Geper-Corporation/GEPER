@@ -15068,25 +15068,41 @@ class DataAccess:
     )
     @transactional
     def list_dispatched_analysis_requests(
-        self, session: Session, limit: int = 50, stale_after_seconds: Optional[int] = None
+        self,
+        session: Session,
+        limit: int = 50,
+        stale_after_seconds: Optional[int] = None,
+        after: Optional[tuple[Any, uuid.UUID]] = None,
     ) -> list[dict[str, Any]]:
         """WORKER ONLY (system principal). The requests the service has accepted and not yet finished, oldest first.
 
         `last_error_code` is what the service last said went wrong while the request stays dispatched (`bij_ai_run_failed`: the
         service's run failed, and the service may still retry it). `stale` is true when nothing about the request has changed for
-        `stale_after_seconds` (never, when that is None): the sender then stops waiting and records it as failed."""
+        `stale_after_seconds` (never, when that is None): the sender then stops waiting and records it as failed.
+
+        One page of at most `limit` rows. `after` is the `cursor` of the last row of the previous page: the sender pages through
+        every dispatched request, so requests that sit unchanged at the front of the list can never hide newer ones."""
         self._require_role(session, "System")
         lim = max(1, min(int(limit), 500))
         stale_after = None if stale_after_seconds is None else max(1, int(stale_after_seconds))
+        after_at, after_id = after if after is not None else (None, None)
         rows = self._query(
             "SELECT request_id, submission_id, order_id, last_error_code, "
-            "(%s::int IS NOT NULL AND updated_at <= %s - make_interval(secs => %s::int)) "
+            "(%s::int IS NOT NULL AND updated_at <= %s - make_interval(secs => %s::int)), updated_at "
             "FROM analysis_requests WHERE org_id = %s AND status = 'dispatched' "
+            "AND (%s::timestamptz IS NULL OR (updated_at, request_id) > (%s::timestamptz, %s::uuid)) "
             "ORDER BY updated_at, request_id LIMIT %s",
-            (stale_after, self._clock.now(), stale_after, session.org_id, lim),
+            (stale_after, self._clock.now(), stale_after, session.org_id, after_at, after_at, after_id, lim),
         )
         return [
-            {"request_id": r[0], "submission_id": r[1], "order_id": r[2], "last_error_code": r[3], "stale": bool(r[4])}
+            {
+                "request_id": r[0],
+                "submission_id": r[1],
+                "order_id": r[2],
+                "last_error_code": r[3],
+                "stale": bool(r[4]),
+                "cursor": (r[5], r[0]),
+            }
             for r in rows
         ]
 

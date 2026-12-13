@@ -573,7 +573,9 @@ GET /interpretations/{submission_id}
   → { "id": "...",
       "status": "queued|running|complete|failed",
       "interpretation_id": "...",            when complete
-      "error_message": "..." }               when failed
+      "error_message": "...",                when failed
+      "failure_code": "..." }                when failed or cancelled: the clinical
+                                             reason code (e.g. vcf_sample_mismatch)
 
   404 for an unknown id and for another organisation's id alike, so a key
   cannot probe another tenant's ids.

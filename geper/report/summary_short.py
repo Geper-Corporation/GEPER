@@ -75,7 +75,6 @@ from report.clinical_report_builder import (
     ISO_RESEARCH_ELEMENT,
     RESEARCH_USE_DISCLAIMER,
     _consent_field,
-    acmg_net_points_parts,
     _consent_timestamp,
     _consent_value_label,
     _offline_sources_caveat_text,
@@ -103,6 +102,11 @@ from report.summary import (
     _load_cropped_logo_image,
     _parse_patient_meta,
     _resolve_logo_path,
+    OVERRIDDEN_EXECUTIVE_SUMMARY_NOTE,
+    OVERRIDE_SUPPRESSION_NOTE,
+    classification_cell_text,
+    classification_changing_override,
+    engine_summary_suppressed,
 )
 from utils.logger import get_logger
 from utils.timezone_utils import format_ist, format_ist_from_iso
@@ -253,17 +257,12 @@ def _variant_gene(variant_result: Dict[str, Any]) -> Optional[str]:
 
 
 def _classification_text(clinical: Optional[Dict[str, Any]]) -> str:
-    acmg = (clinical or {}).get("acmg_classification") or {}
-    text = acmg.get("classification") or "Not classified"
-    # Report review round 10: net Tavtigian points inline -- same
-    # rendering the full report's Clinician Summary table uses (see
-    # `report/summary.py::_build_clinician_summary_table`), so the two
-    # documents never disagree. Absent only for BA1's stand-alone-
-    # benign short-circuit or an unclassified variant.
-    points = acmg_net_points_parts(acmg)
-    if points is not None:
-        text = f"{text}<br/>net {points[0]}"
-    return text
+    # Report review round 10: net Tavtigian points inline -- the SAME
+    # helper the full report's Clinician Summary table uses (see
+    # `report/summary.py::classification_cell_text`), so the two
+    # documents never disagree, including on a classification-changing
+    # clinician override (effective class shown, labelled, GEPER's beside it).
+    return classification_cell_text((clinical or {}).get("acmg_classification") or {})
 
 
 def _confidence_text(clinical: Optional[Dict[str, Any]]) -> str:
@@ -627,7 +626,12 @@ def _build_variant_block(idx: int, variant_result: Dict[str, Any], styles: Dict[
         )
 
     flow.append(Spacer(1, 1.5 * mm))
-    flow.append(Paragraph(esc(_short_interpretation(clinical)), styles["BodyText"]))
+    if classification_changing_override(variant_result):
+        # The excerpt is the ENGINE's executive summary, which states the engine's class -- withheld once a
+        # clinician override changed it (owner's rule; same as the full report).
+        flow.append(Paragraph(esc(OVERRIDDEN_EXECUTIVE_SUMMARY_NOTE), styles["Footnote"]))
+    else:
+        flow.append(Paragraph(esc(_short_interpretation(clinical)), styles["BodyText"]))
 
     # Clinician override (geper/review/signoff.py's "override" command) --
     # layered on top of, never substituting for, GEPER's own
@@ -859,6 +863,12 @@ def generate_short_pdf(
         story.append(Spacer(1, 2 * mm))
 
     story.append(Paragraph("Result", styles["SectionHeading"]))
+    # Owner's rule: a classification-changing clinician override drops the engine's own headline/summary
+    # rows (negative-result block, findings-classification counts) -- same single check as the full report.
+    suppress_engine_summary = engine_summary_suppressed(variants)
+    if suppress_engine_summary:
+        story.append(Paragraph("! " + esc(OVERRIDE_SUPPRESSION_NOTE), styles["Flag"]))
+        story.append(Spacer(1, 1.5 * mm))
     if variants:
         # Same methodology disclosure the full report states up front
         # (C0, report review round 2) -- this condensed report omits
@@ -879,7 +889,7 @@ def generate_short_pdf(
             story.append(KeepTogether(_build_variant_block(idx, variant_result, styles)))
     else:
         story.append(Paragraph("No variants were analysed in this run; no findings are reported.", styles["BodyText"]))
-        for kind, text in negative_result_lines(document):
+        for kind, text in [] if suppress_engine_summary else negative_result_lines(document):
             if kind == "heading":
                 story.append(Paragraph(esc(text), styles["SectionHeading"]))
             else:
@@ -898,7 +908,7 @@ def generate_short_pdf(
     if qc_caveat:
         story.append(Paragraph("! " + esc(qc_caveat), styles["Flag"]))
         story.append(Spacer(1, 1.5 * mm))
-    findings_caveat = findings_disclosure_text(document)
+    findings_caveat = None if suppress_engine_summary else findings_disclosure_text(document)
     if findings_caveat:
         story.append(Paragraph("! " + esc(findings_caveat), styles["Flag"]))
         story.append(Spacer(1, 1.5 * mm))

@@ -219,6 +219,9 @@ WHAT IS DELIBERATELY NOT HERE, AND WHY — each is a card, not an oversight.
   (`verify_report_integrity`). Approver-gated, complete, zero production
   callers. Both act on an APPROVED report, and nothing in production approves
   one except the review CLI. Out of this wave's two wired stages; carded.
+  LATER: `/review/reports/{id}/approval` now approves over HTTP, so that reason
+  lapsed, and `create_amendment` is wired as `POST /review/reports/{id}/amendment`
+  in clinical/review_endpoints.py (the corrected-report route).
 """
 
 from __future__ import annotations

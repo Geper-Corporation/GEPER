@@ -127,7 +127,8 @@ class TestStructure:
         # 148: 147 + 1 for the admin version page (`read_system_update_status` on `admin_endpoints.py`).
         # 149: 148 + 1 for the patient MRN (`set_patient_mrn` on `clinic_endpoints.py`).
         # 150: 149 + 1 for correcting a patient's details (`update_patient_details` on `clinic_endpoints.py`).
-        assert count == 150, f"the census of route handlers changed: {count} (was 150)"
+        # 153: 150 + the corrected-report route (`create_amendment`) + the two notice routes on `clinic_endpoints.py` (D8).
+        assert count == 153, f"the census of route handlers changed: {count} (was 153)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

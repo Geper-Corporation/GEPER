@@ -9724,7 +9724,7 @@ class DataAccess:
 
     # QA round 1: the final PDF applies every UPHELD 'disagree' claim to the small-variant classifications (finalise_report);
     # the summary's fixed sentences come from the engine's layer state and cannot say what the reviewer changed, so the
-    # small-variant line is withheld (shown as unavailable) rather than contradicting the signed report.
+    # small-variant line tells the patient their doctor is reviewing it (owner rule) rather than contradicting the signed report.
     _REPORT_HAS_UPHELD_DISAGREEMENT_SQL = (
         "SELECT 1 FROM reviewer_claims c "
         "JOIN claim_resolutions r ON r.org_id = c.org_id AND r.claim_id = c.id AND r.action = 'resolved' "
@@ -9736,8 +9736,8 @@ class DataAccess:
         """The B1 body for one report, from its result documents' states (live at approval once approved) and the signed overrides.
         ValueError when there is nothing to summarise."""
         rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
-        withheld = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
-        return _patient_summary.build_summary(((r[0], r[1], r[2]) for r in rows), withheld=withheld)
+        under_review = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
+        return _patient_summary.build_summary(((r[0], r[1], r[2]) for r in rows), under_doctor_review=under_review)
 
     PATIENT_SUMMARY_READ_ROLES = ("Interpreter", "Approver")
 

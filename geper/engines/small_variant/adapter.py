@@ -324,6 +324,18 @@ def _record_counts(not_analysed: Any) -> Tuple[int, int, List[str]]:
     return 0, 1, ["vcf_records_not_analysed_malformed"]
 
 
+def _not_assessed_count(summary: Any) -> Tuple[int, List[str]]:
+    """(count, problems) from geper/pipeline/vcf_parser.py::not_assessed_summary: no-call genotypes and FILTER-failed records."""
+    if summary is None:
+        return 0, []
+    if not isinstance(summary, Mapping):
+        return 0, ["vcf_calls_not_assessed_malformed"]
+    total = summary.get("total")
+    if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+        return 0, ["vcf_calls_not_assessed_malformed"]
+    return total, []
+
+
 def _negative_block(doc: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
     block = doc.get("negative_result")
     return block if isinstance(block, Mapping) else None
@@ -614,6 +626,16 @@ def adapt_results(
         )
 
     unsupported, invalid, count_problems = _record_counts(results.get("vcf_records_not_analysed"))
+    # RULE: calls the sequencer could not make (no-call GT, FILTER not PASS) were not analysed. They are valid VCF records
+    # the pipeline did not assess, so they count as unsupported: the section can then never be negative.
+    not_assessed, not_assessed_problems = _not_assessed_count(results.get("vcf_calls_not_assessed"))
+    count_problems = list(count_problems) + not_assessed_problems
+    unsupported += not_assessed
+    if not_assessed:
+        limitations.append(
+            f"{not_assessed} call(s) were not assessed (no-call genotype or failed FILTER); they are not findings and are "
+            "never read as negative. See vcf_calls_not_assessed in the results."
+        )
     detected = sum(1 for f in findings if f["call_status"] == gr.CALL_DETECTED)
     record_counts = {
         gr.CALL_DETECTED: detected,
@@ -639,6 +661,14 @@ def adapt_results(
         }
     ]
     unanalysed_scope = [{"kind": "genome", "id": i, "reason": r} for i, r in UNANALYSED_SCOPE]
+    if not_assessed:
+        unanalysed_scope.append(
+            {
+                "kind": "genome",
+                "id": "vcf_calls_not_assessed",
+                "reason": f"{not_assessed} call(s) the sequencer could not make (no-call genotype or failed FILTER).",
+            }
+        )
     if unsupported or invalid:
         unanalysed_scope.append(
             {

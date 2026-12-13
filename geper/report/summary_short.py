@@ -80,6 +80,7 @@ from report.clinical_report_builder import (
     _consent_value_label,
     _offline_sources_caveat_text,
     unanalysed_records_caveat_text,
+    zygosity_text,
     _variant_hgvs_or_locus,
     _variant_reviewer_flags,
     DATA_ATTRIBUTION_HEADING,
@@ -103,11 +104,16 @@ from report.summary import (
     _load_cropped_logo_image,
     _parse_patient_meta,
     _resolve_logo_path,
+    build_not_assessed_flowables,
 )
 from utils.logger import get_logger
 from utils.timezone_utils import format_ist, format_ist_from_iso
 
 logger = get_logger(__name__)
+
+# The short report lists at most this many not-assessed calls; the full report and the JSON list all of them (up to the
+# parser's own cap, which the caveat sentence states when reached).
+SHORT_NOT_ASSESSED_ROWS = 25
 
 _NAVY = colors.HexColor("#1a3c5e")
 _GRID = colors.HexColor("#cccccc")
@@ -612,6 +618,9 @@ def _build_variant_block(idx: int, variant_result: Dict[str, Any], styles: Dict[
         for err in stage_errors:
             flow.append(Paragraph(f"Warning: {esc(err)}", styles["StatusError"]))
 
+    # Zygosity from GT (after the stage-error lines, which stay directly under the result strip).
+    flow.append(Paragraph(f"Zygosity: {esc(zygosity_text(variant_result))}", styles["BodyText"]))
+
     # Round 14, B2: per-finding, not report-level -- see
     # report/report_generator.py's identical placement/reasoning. Uses
     # the SHORT disclaimer text (no criterion counts) for this report's
@@ -894,6 +903,12 @@ def generate_short_pdf(
     if unanalysed_caveat:
         story.append(Paragraph("! " + esc(unanalysed_caveat), styles["Flag"]))
         story.append(Spacer(1, 1.5 * mm))
+    # RULE: calls the sequencer could not make, listed so the gap is never read as clear.
+    story.extend(
+        build_not_assessed_flowables(
+            document, styles, limit=SHORT_NOT_ASSESSED_ROWS, more_note="The full report lists the rest."
+        )
+    )
     qc_caveat = qc_unresolved_caveat_text(document)
     if qc_caveat:
         story.append(Paragraph("! " + esc(qc_caveat), styles["Flag"]))

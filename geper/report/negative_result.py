@@ -206,6 +206,7 @@ def classify_outcome(
     run_status: Optional[Mapping[str, Any]] = None,
     records_not_analysed: Optional[Mapping[str, Any]] = None,
     reportable_count: int = 0,
+    calls_not_assessed: Optional[Mapping[str, Any]] = None,
     caller_attestation: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Deterministic outcome and its reason codes. Any unknown fact pushes towards ``analysis_incomplete``/``qc_failed``."""
@@ -224,6 +225,9 @@ def classify_outcome(
         incomplete.extend(f"run_degraded:{r}" for r in (run_status.get("reasons") or ["unspecified"]))
     if isinstance(records_not_analysed, Mapping) and records_not_analysed:
         incomplete.append("vcf_records_not_analysed")
+    # RULE: a call the sequencer could not make (no-call GT, FILTER not PASS) is "not assessed", never a negative.
+    if isinstance(calls_not_assessed, Mapping) and calls_not_assessed.get("total"):
+        incomplete.append("vcf_calls_not_assessed")
     if vcf_record_count < 0 or not isinstance(vcf_record_count, int):
         incomplete.append("record_count_invalid")
 
@@ -269,6 +273,7 @@ def build_negative_result_document(
     run_status: Optional[Mapping[str, Any]] = None,
     records_not_analysed: Optional[Mapping[str, Any]] = None,
     variants: Optional[List[Mapping[str, Any]]] = None,
+    calls_not_assessed: Optional[Mapping[str, Any]] = None,
     provenance: Optional[List[Any]] = None,
     run_fingerprint: Optional[Mapping[str, Any]] = None,
     caller_attestation: Optional[Mapping[str, Any]] = None,
@@ -283,6 +288,7 @@ def build_negative_result_document(
         run_status=run_status,
         records_not_analysed=records_not_analysed,
         reportable_count=reportable_variant_count(variants),
+        calls_not_assessed=calls_not_assessed,
         caller_attestation=caller_attestation,
     )
     outcome = verdict["outcome"]
@@ -327,6 +333,7 @@ def build_negative_result_document(
         },
         "run_status": dict(run_status) if isinstance(run_status, Mapping) else None,
         "vcf_records_not_analysed": dict(records_not_analysed) if isinstance(records_not_analysed, Mapping) else None,
+        "vcf_calls_not_assessed": dict(calls_not_assessed) if isinstance(calls_not_assessed, Mapping) else None,
         "provenance": list(provenance or []),
         "run_fingerprint": dict(run_fingerprint) if isinstance(run_fingerprint, Mapping) else None,
         "review_status": "draft",
@@ -367,6 +374,9 @@ def render_markdown(document: Mapping[str, Any]) -> str:
         threshold = "not configured" if m["threshold"] is None else m["threshold"]
         lines.append(f"| {key} | {m['status']} | {value} | {threshold} | {m['verdict']} |")
     lines += ["", "### Limitations", ""] + [f"- {item}" for item in neg["limitations"]] + [""]
+    from report.clinical_report_builder import not_assessed_markdown_lines
+
+    lines += not_assessed_markdown_lines(dict(document))
     prov = document.get("provenance") or []
     lines += ["### Provenance", "", f"{len(prov)} data-source record(s) captured in the JSON document.", ""]
     # chr(10), not a newline literal: the PDF renderers import this module and the glyph-coverage test scans their literals

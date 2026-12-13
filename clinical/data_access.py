@@ -12468,9 +12468,11 @@ class DataAccess:
         # INDIA-READINESS / DPDP s.9: a portal credential for a MINOR sits under a guardian's authority (any scope); see `_guardian_gate`
         self._guardian_gate(session.org_id, patient_id, None, now)
         self._execute(
+            # AUTH-14: a password an Administrator chose is a hand-over password; the patient must replace it
+            # before anything else, exactly as create_staff_user and reset_patient_password already require.
             "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, password_hash, "
-            "                            password_changed_at, enrolled_by, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "                            password_changed_at, password_reset_required, enrolled_by, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s)",
             (
                 patient_login_id,
                 patient_id,

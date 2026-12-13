@@ -15092,6 +15092,23 @@ class DataAccess:
         )
 
     def _support_view(self, session: Session, ticket_id: uuid.UUID) -> dict[str, Any]:
+        """One ticket as the hospital sees it (a READ: an unknown ticket is `NotFoundError`)."""
+        view = self._support_view_or_none(session, ticket_id)
+        if view is None:
+            raise NotFoundError()
+        return view
+
+    def _support_view_after_write(self, session: Session, ticket_id: uuid.UUID) -> dict[str, Any]:
+        """
+        The ticket this transaction has just written, as the hospital sees it. It cannot be missing, so absence is a defect (RuntimeError,
+        which rolls the transaction back), never a refusal that `transactional` would commit after the write.
+        """
+        view = self._support_view_or_none(session, ticket_id)
+        if view is None:
+            raise RuntimeError("support ticket written in this transaction is not readable")
+        return view
+
+    def _support_view_or_none(self, session: Session, ticket_id: uuid.UUID) -> Optional[dict[str, Any]]:
         """One ticket as the hospital sees it. A GEPER author is shown as `GEPER support` and the operator's display name, never by id."""
         from clinical import support_tickets as st
 
@@ -15101,7 +15118,7 @@ class DataAccess:
             (session.org_id, ticket_id),
         )
         if row is None:
-            raise NotFoundError()
+            return None
         attachment = self._query_one(
             "SELECT file_name, content_type, size_bytes, uploaded_at FROM support_ticket_attachments WHERE org_id = %s AND ticket_id = %s",
             (session.org_id, ticket_id),
@@ -15288,7 +15305,7 @@ class DataAccess:
                 "uploaded_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                 (session.org_id, ticket_id, file[0], file[1], len(file[2]), file[2], session.user_id, now),
             )
-        return self._support_view(session, ticket_id)
+        return self._support_view_after_write(session, ticket_id)
 
     @auditable(
         action="support_ticket_read",
@@ -15362,7 +15379,7 @@ class DataAccess:
             self._execute(
                 "UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s", (now, session.org_id, target)
             )
-        return self._support_view(session, target)
+        return self._support_view_after_write(session, target)
 
     @auditable(
         action="support_ticket_closed",
@@ -15383,7 +15400,7 @@ class DataAccess:
         if current == "closed":
             raise SupportTicketError(st.ALREADY_CLOSED)
         self._support_status_change(session, target, current, "closed", self._clock.now())
-        return self._support_view(session, target)
+        return self._support_view_after_write(session, target)
 
     @auditable(
         action="support_ticket_reopened",
@@ -15410,7 +15427,7 @@ class DataAccess:
         if now > changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS):
             raise SupportTicketError(st.REOPEN_WINDOW_PASSED)
         self._support_status_change(session, target, current, "open", now)
-        return self._support_view(session, target)
+        return self._support_view_after_write(session, target)
 
     # Read methods (org-isolated, non-auditable)
 

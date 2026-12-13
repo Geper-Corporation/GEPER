@@ -574,7 +574,7 @@ def staff_network_status(verdict: Optional[str] = Depends(_staff_network_verdict
     is one boolean: no organisation, range, address or reason. It does not promise that sign-in will succeed: after the credentials, the
     person's own organisation's list decides.
     """
-    return JSONResponse(status_code=200, content={"allowed": verdict is None}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(status_code=200, content={"allowed": verdict is None})
 
 
 @router.post(

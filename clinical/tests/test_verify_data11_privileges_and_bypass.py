@@ -271,7 +271,8 @@ class TestTheExecuteMatrixIsExact:
                 c.close()
         trigger_functions = 2  # call_sets_require_redaction_audit (earlier) and 0024's sessions_require_active_organisation: a trigger function cannot be called directly
         # six roles (0024 added clinical_platform) x 80 functions (WP1b: one more; 0025: eleven more); every (role, function) pair that is not a grant, minus the trigger functions, is called and refused; 0032 (BE-008) adds rate_limit_hit (87); 0037 adds platform_set_organisation_timezone (88)
-        assert refused == called == 7 * 102 - sum(len(v) for v in EXPECTED_EXECUTE.values()) - 7 * trigger_functions
+        # 0050 (support tickets) adds eight platform definer functions (110)
+        assert refused == called == 7 * 110 - sum(len(v) for v in EXPECTED_EXECUTE.values()) - 7 * trigger_functions
 
 
 class TestTheDefinerFunctionsAreHardened:

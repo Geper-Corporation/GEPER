@@ -356,7 +356,9 @@ class TestRollbackThenReapply:
             for role in ("clinical_web", "clinical_worker"):
                 assert not c.execute("SELECT has_table_privilege(%s, 'organisations', 'INSERT')", (role,)).fetchone()[0]
             # 0044 (hospital directory) references `platform_operators`, so it is rolled back before 0024
-            c.execute((ROLLBACK.parent / "0045_record_provenance.rollback.sql").read_text(encoding="utf-8"))  # 0045 is the newest
+            # 0050 (support tickets) references `platform_operators` too, so it goes first
+            c.execute((ROLLBACK.parent / "0050_support_tickets.rollback.sql").read_text(encoding="utf-8"))
+            c.execute((ROLLBACK.parent / "0045_record_provenance.rollback.sql").read_text(encoding="utf-8"))
             c.execute((ROLLBACK.parent / "0044_hospital_directory.rollback.sql").read_text(encoding="utf-8"))
             c.execute(ROLLBACK.read_text(encoding="utf-8"))
             c.commit()

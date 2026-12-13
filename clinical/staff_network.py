@@ -27,7 +27,7 @@ WHERE IT IS ENFORCED (no middleware; AUTH-11 pins `app.user_middleware == []`):
 The patient portal, the platform plane and the probes are not touched.
 
 THE PIN. `STAFF_NETWORK_GATE_ENFORCED` is a module constant that NO environment variable reads, in the manner of
-`password_policy.PASSWORD_POLICY_ENFORCED` and `data_access._STAFF_MFA_MANDATORY`: production always enforces. The clinical test
+`password_policy.PASSWORD_POLICY_ENFORCED` and the mandatory staff second factor in `data_access`: production always enforces. The clinical test
 suite pins it off per test (its TestClient's peer is the string "testclient", which is no address) and the tests of this feature
 turn it back on with the `staff_network_gate` marker. There is deliberately no deployment switch to turn the gate off; a developer
 running the API on a laptop sets `CLINICAL_STAFF_SETUP_NETWORKS=127.0.0.1/32` instead.

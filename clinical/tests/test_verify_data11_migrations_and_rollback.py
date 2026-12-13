@@ -300,7 +300,10 @@ class TestDataSurvivesAndTheRollbackRestoresTheCatalogue:
             migrate.migrate(c)
             c.commit()
             assert not c.execute("SELECT has_table_privilege('clinical_app', 'samples', 'SELECT')").fetchone()[0]
-            c.execute((ROLLBACKS / "0045_record_provenance.rollback.sql").read_text(encoding="utf-8"))  # 0045 is the newest
+            c.execute(
+                (ROLLBACKS / "0050_support_tickets.rollback.sql").read_text(encoding="utf-8")
+            )  # 0050 references `platform_operators` (0024): it is rolled back first
+            c.execute((ROLLBACKS / "0045_record_provenance.rollback.sql").read_text(encoding="utf-8"))
             c.execute(
                 (ROLLBACKS / "0044_hospital_directory.rollback.sql").read_text(encoding="utf-8")
             )  # 0044 references `platform_operators` (0024): it is rolled back before 0024

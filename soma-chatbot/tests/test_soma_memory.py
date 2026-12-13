@@ -22,6 +22,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -241,6 +242,38 @@ class TestHardening(unittest.TestCase):
         m = sm.SomaMemory(self.db)
         total = sum(len(m.conversation_messages(c["id"])) for c in m.list_conversations(50))
         self.assertEqual(total, 8 * 25)
+
+    def test_a_lock_held_by_another_opening_process_is_waited_for_not_degraded(self):
+        # SQLite can answer "database is locked" at once, without the busy timeout, when several SOMA processes open the same new
+        # file together (seen on CI: one of eight fell back to in-memory storage). Opening must retry that, not degrade.
+        import sqlite3
+        real_connect, calls = sm.SomaMemory._connect, []
+
+        def flaky_connect(target):
+            calls.append(target)
+            if len(calls) <= 2:
+                raise sqlite3.OperationalError("database is locked")
+            return real_connect(target)
+
+        with mock.patch.object(sm.SomaMemory, "_connect", staticmethod(flaky_connect)):
+            m = sm.SomaMemory(self.db)
+        self.assertFalse(m.degraded)
+        self.assertEqual(len(calls), 3)
+        m.add_message(m.new_conversation(), "user", "still here")
+        self.assertEqual(len(sm.SomaMemory(self.db).list_conversations(5)), 1)
+
+    def test_a_lock_that_never_clears_still_degrades_after_the_retry_window(self):
+        import sqlite3
+
+        def always_locked(target):
+            if target == ":memory:":
+                return sqlite3.connect(":memory:", check_same_thread=False)
+            raise sqlite3.OperationalError("database is locked")
+
+        with mock.patch.object(sm.SomaMemory, "_connect", staticmethod(always_locked)), \
+                mock.patch.object(sm.SomaMemory, "OPEN_RETRY_SECONDS", 0.2):
+            m = sm.SomaMemory(self.db)
+        self.assertTrue(m.degraded)
 
     # -- 2. patient information ------------------------------------------
     def test_patient_identifiers_never_stored_or_promoted(self):

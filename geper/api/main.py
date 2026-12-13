@@ -444,6 +444,9 @@ class InterpretationStatusResponse(BaseModel):
     status: str
     interpretation_id: Optional[str] = None
     error_message: Optional[str] = None
+    # The clinical reason code of a failed or cancelled run (e.g. `vcf_sample_mismatch`), so a caller can tell a failure the
+    # service retries by itself from one that needs a corrected request. None while the run has not failed.
+    failure_code: Optional[str] = None
 
 
 class StructureAnnotationResponse(BaseModel):
@@ -757,4 +760,5 @@ def get_interpretation_status(
         status=submission.status,
         interpretation_id=submission.interpretation_id,
         error_message=submission.error_message,
+        failure_code=store.failure_code_of(submission.id) if submission.status in ("failed", "cancelled") else None,
     )

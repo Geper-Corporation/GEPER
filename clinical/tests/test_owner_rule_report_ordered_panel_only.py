@@ -295,3 +295,33 @@ def test_the_panel_scope_the_final_render_writes_does_not_change_the_binding():
     signed["report_scope"] = panel_scope.report_scope_block("t-1", "Cardiomyopathy panel", list(CARDIAC))
     assert document_binding_sha256(signed) == document_binding_sha256(document)
     assert tool_binding_sha256(signed) == tool_binding_sha256(document) == document_binding_sha256(document)
+
+
+def test_the_sign_off_tool_limits_a_document_to_the_panel_exactly_as_the_server_does():
+    """`geper/review/report_panel_scope.py` is the sign-off tool's copy of `scope_run_document` (the tool never imports this
+    package): the approval it sends binds only when both give the same document."""
+    import importlib.util
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location(
+        "tool_report_panel_scope", pathlib.Path(__file__).resolve().parents[2] / "geper" / "review" / "report_panel_scope.py"
+    )
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    assert tool.DERIVED_RUN_BLOCKS == panel_scope.DERIVED_RUN_BLOCKS
+    documents = [
+        MIXED_DOCUMENT,
+        PANEL_ONLY_DOCUMENT,
+        {"variants": []},
+        {"assembly": "GRCh38"},
+        {"variants": [{"variant": {"gene": "myh7"}}, {"interpretation": {"gene": "BRCA1"}}, {}], "variant_count": 3},
+        dict(MIXED_DOCUMENT, negative_result={"outcome": "no_reportable_variants"}),
+    ]
+    for document in documents:
+        for genes in (CARDIAC, ("brca1",), ("MYH7", " ", "TNNT2")):
+            expected, removed = panel_scope.scope_run_document(document, genes)
+            got, tool_removed = tool.scope_run_document(document, genes)
+            assert (got, tool_removed) == (expected, removed)
+            assert document_binding_sha256(dict(got)) == document_binding_sha256(dict(expected))
+    with pytest.raises(ValueError):
+        tool.scope_run_document(MIXED_DOCUMENT, ())

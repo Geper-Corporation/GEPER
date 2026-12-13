@@ -186,6 +186,7 @@ from report.report_generator import ReportGenerator
 from report.summary import generate_pdf
 from report.summary_short import generate_short_pdf
 from review import manifest_signing as _signing
+from review import report_panel_scope as _panel_scope
 from review import revocation as _revocation
 from review.clinical_http import HttpClinicalDataAccess
 from review.report_binding import document_binding_sha256
@@ -1822,6 +1823,13 @@ def _record_clinical_signoff(
                 "been changed."
             )
         claims_digest = for_signing["claims_digest"]
+        # OWNER RULE (a report is limited to the ordered panel): the server binds the approval to the stored document LIMITED TO
+        # THE ORDERED PANEL, so the local document is limited the same way before it is hashed. The server still compares the
+        # hash, so any other difference is refused as before. The signed files published afterwards are the server's own.
+        scope = for_signing.get("report_scope")
+        genes = scope.get("genes") if isinstance(scope, dict) else None
+        if document is not None and genes:
+            document = dict(_panel_scope.scope_run_document(document, genes)[0])
 
     if document is not None:
         dao.approve_report(
@@ -2265,6 +2273,25 @@ def finalise(
 # ---------------------------------------------------------------------------
 
 
+
+def _presented_document_sha256(document: Dict[str, Any], manifest: Dict[str, Any]) -> str:
+    """The binding hash of the signed results JSON, as the server's document for the report.
+
+    OWNER RULE (a report is limited to the ordered panel): when a variant outside the panel was left out, the server binds the
+    panel-limited document, which has no `findings_classification` (it described every variant), and the final renderer then
+    writes one recomputed from the panel's variants into the signed JSON. So the signed JSON is hashed as it is, and, only when it
+    carries the panel scope, also without the derived run-level blocks; the one that equals the document hash recorded at
+    sign-off is sent. The server compares it again with its own document, so nothing here can make a different document match.
+    """
+    as_is = document_binding_sha256(document)
+    recorded = ((manifest.get("clinical") or {}).get("final_report") or {}).get("document_sha256")
+    if recorded and as_is != recorded and isinstance(document.get("report_scope"), dict):
+        without = {k: v for k, v in document.items() if k not in _panel_scope.DERIVED_RUN_BLOCKS}
+        if document_binding_sha256(without) == recorded:
+            return recorded
+    return as_is
+
+
 def record_presented_artifacts(
     output_dir: str,
     clinical_credentials: Optional[ClinicalCredentials] = None,
@@ -2316,7 +2343,7 @@ def record_presented_artifacts(
         record_id = dao.record_presented_artifacts(
             session,
             report_id,
-            document_sha256=document_binding_sha256(document),
+            document_sha256=_presented_document_sha256(document, manifest),
             results_json_sha256=on_disk["results_json_sha256"],
             full_pdf_sha256=on_disk["pdf_sha256"],
             short_pdf_sha256=on_disk["short_pdf_sha256"],

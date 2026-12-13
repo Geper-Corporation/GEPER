@@ -168,7 +168,8 @@ def test_zero_alt_depth_with_real_coverage_is_a_real_zero_not_an_absence(tmp_pat
     measured fraction of zero, and must survive as one. A `0.0 or 'n/a'`
     idiom anywhere on this path would erase it.
     """
-    (variant,) = _parse(tmp_path, _HEADER_ONE_SAMPLE, "1\t100\t.\tA\tG\t50\tPASS\t.\tGT:AD\t0/0:48,0")
+    # AD only: a 0/0 genotype now means the sample does not carry G, so the record would not become a variant at all.
+    (variant,) = _parse(tmp_path, _HEADER_ONE_SAMPLE, "1\t100\t.\tA\tG\t50\tPASS\t.\tAD\t48,0")
     state = _fractions(variant)["NA12878"]
 
     assert state["status"] == StageStatus.FOUND.value

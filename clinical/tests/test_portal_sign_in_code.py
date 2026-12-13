@@ -29,7 +29,7 @@ def mail(monkeypatch):
     for key, value in (("HOST", "mail.test"), ("USER", "portal@mail.test"), ("PASSWORD", "test-only")):
         monkeypatch.setenv(f"CLINICAL_SMTP_{key}", value)
     sent = []
-    monkeypatch.setattr(sign_in_code, "send_mail", lambda to, code: sent.append((to, code)))
+    monkeypatch.setattr(sign_in_code, "send_mail", lambda to, code, purpose="sign_in": sent.append((to, code)))
     sign_in_code.reset()
     _LOGIN_THROTTLE.reset()
     yield sent

@@ -55,7 +55,17 @@ def _call(client, method, path, session, **kwargs):
     return client.request(method, path, headers={"Cookie": session}, **kwargs)
 
 
-def _save_number(client, session, texts, number=NUMBER):
+def _authorise(client, session, mail, texts):
+    """The owner's permission first: a code to where sign-in codes go today (the saved number, else the e-mail address)."""
+    response = _call(client, "POST", "/portal/phone/authorise", session, json={})
+    assert response.status_code == 202, response.text
+    code = mail[-1][1] if "@" in response.json()["code_sent_to"] else texts[-1][1].split()[0]
+    assert _call(client, "POST", "/portal/phone/authorise/confirm", session, json={"code": code}).status_code == 204
+
+
+def _save_number(client, session, texts, number=NUMBER, mail=None):
+    if mail is not None:
+        _authorise(client, session, mail, texts)
     assert _call(client, "POST", "/portal/phone", session, json={"phone": number}).status_code == 202
     code = texts[-1][1].split()[0]
     assert _call(client, "POST", "/portal/phone/confirm", session, json={"code": code}).status_code == 204
@@ -65,16 +75,18 @@ def _save_number(client, session, texts, number=NUMBER):
 class TestSavingANumber:
     def test_a_confirmed_number_is_saved_and_shown_mostly_hidden(self, bound_http, orgs, mail, texts):
         session = _signed_in(bound_http, mail)
+        _authorise(bound_http, session, mail, texts)
         start = _call(bound_http, "POST", "/portal/phone", session, json={"phone": NUMBER})
         assert start.status_code == 202 and start.json() == {"code_sent_to": "+91•••••••210"}
         assert texts[-1][0] == STORED
         assert _call(bound_http, "GET", "/portal/phone", session).json()["saved"] is None, "not saved until the code comes back"
-        _save_number(bound_http, session, texts)
+        _save_number(bound_http, session, texts)  # the permission from above is still open
         status = _call(bound_http, "GET", "/portal/phone", session).json()
         assert status["saved"] == "+91•••••••210" and status["available"] is True and STORED not in json.dumps(status)
 
     def test_a_wrong_code_saves_nothing_and_five_end_it(self, bound_http, orgs, mail, texts):
         session = _signed_in(bound_http, mail)
+        _authorise(bound_http, session, mail, texts)
         _call(bound_http, "POST", "/portal/phone", session, json={"phone": NUMBER})
         code = texts[-1][1].split()[0]
         results = [_call(bound_http, "POST", "/portal/phone/confirm", session, json={"code": _wrong(code)}).status_code for _ in range(phone_verify.MAX_TRIES)]
@@ -84,6 +96,7 @@ class TestSavingANumber:
 
     def test_a_badly_written_number_is_refused_before_any_text(self, bound_http, orgs, mail, texts):
         session = _signed_in(bound_http, mail)
+        _authorise(bound_http, session, mail, texts)
         for bad in ("9876543210", "+0 123456789", "call me", "+91 98765", "+" + "9" * 16):
             assert _call(bound_http, "POST", "/portal/phone", session, json={"phone": bad}).status_code == 400, bad
         assert texts == []
@@ -91,11 +104,13 @@ class TestSavingANumber:
     def test_nobody_is_texted_without_a_session_or_without_a_gateway(self, bound_http, orgs, mail, texts, monkeypatch):
         assert _call(bound_http, "POST", "/portal/phone", "x=y", json={"phone": NUMBER}).status_code == 401
         session = _signed_in(bound_http, mail)
+        _authorise(bound_http, session, mail, texts)
         monkeypatch.delenv("CLINICAL_SMS_GATEWAY_URL")
         assert _call(bound_http, "POST", "/portal/phone", session, json={"phone": NUMBER}).status_code == 503
 
     def test_only_five_codes_can_be_asked_for(self, bound_http, orgs, mail, texts):
         session = _signed_in(bound_http, mail)
+        _authorise(bound_http, session, mail, texts)
         codes = [_call(bound_http, "POST", "/portal/phone", session, json={"phone": NUMBER}).status_code for _ in range(phone_verify.MAX_STARTS + 1)]
         assert codes[:-1] == [202] * phone_verify.MAX_STARTS and codes[-1] in (429, 503)
 
@@ -103,7 +118,7 @@ class TestSavingANumber:
 @pytest.mark.bound_tenancy
 class TestSigningInWithTheNumber:
     def test_the_code_is_texted_to_a_confirmed_number_not_mailed(self, bound_http, orgs, mail, texts):
-        _save_number(bound_http, _signed_in(bound_http, mail), texts)
+        _save_number(bound_http, _signed_in(bound_http, mail), texts, mail=mail)
         mailed, texted = len(mail), len(texts)
         response = _password(bound_http)
         assert response.status_code == 202 and response.json() == {"detail": "code_required"}
@@ -118,7 +133,7 @@ class TestSigningInWithTheNumber:
         assert _hand_in(bound_http, challenge, code).status_code == 204
 
     def test_a_down_gateway_falls_back_to_the_mailbox(self, bound_http, orgs, mail, texts, monkeypatch):
-        _save_number(bound_http, _signed_in(bound_http, mail), texts)
+        _save_number(bound_http, _signed_in(bound_http, mail), texts, mail=mail)
 
         def broken(to, text):
             raise sms_gateway.SmsNotSent("send")
@@ -132,14 +147,16 @@ class TestSigningInWithTheNumber:
 
     def test_forgetting_the_number_returns_codes_to_the_mailbox(self, bound_http, orgs, mail, texts):
         session = _signed_in(bound_http, mail)
-        _save_number(bound_http, session, texts)
+        _save_number(bound_http, session, texts, mail=mail)
+        assert _call(bound_http, "DELETE", "/portal/phone", session).status_code == 403, "removing needs the permission too"
+        _authorise(bound_http, session, mail, texts)
         assert _call(bound_http, "DELETE", "/portal/phone", session).status_code == 204
         texted, mailed = len(texts), len(mail)
         assert _password(bound_http).status_code == 202
         assert len(texts) == texted and len(mail) == mailed + 1
 
     def test_one_patients_number_is_not_used_for_another(self, bound_http, orgs, mail, texts):
-        _save_number(bound_http, _signed_in(bound_http, mail), texts)
+        _save_number(bound_http, _signed_in(bound_http, mail), texts, mail=mail)
         texted = len(texts)
         assert _password(bound_http, OTHER).status_code == 401
         assert len(texts) == texted

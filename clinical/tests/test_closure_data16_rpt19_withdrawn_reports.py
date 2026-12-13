@@ -387,6 +387,9 @@ class TestData16NoPortalRouteCanEmitAWithdrawnReportOrAnArtefact:
             # The patient's own mobile number for text-message sign-in codes: a credential route like `/portal/password`; no report, no artefact.
             "/portal/phone",
             "/portal/phone/confirm",
+            # The owner's permission for that change: a code to the CURRENT number or e-mail address, and its return.
+            "/portal/phone/authorise",
+            "/portal/phone/authorise/confirm",
         }, (
             f"a patient route this file does not cover: {sorted(every - self.ROUTES)}"
         )

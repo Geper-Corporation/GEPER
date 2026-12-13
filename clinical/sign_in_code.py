@@ -72,17 +72,27 @@ def made_up_address(email: str) -> bool:
     return development and (email or "").strip().lower().endswith(".test")
 
 
-def send_mail(to: str, code: str) -> None:
-    """Over STARTTLS with the server's certificate checked."""
+def send_mail(to: str, code: str, purpose: str = "sign_in") -> None:
+    """Over STARTTLS with the server's certificate checked. `purpose` "phone_change": the code that allows a change of the
+    sign-in phone number (`clinical/phone_verify.py`)."""
     user = os.environ["CLINICAL_SMTP_USER"].strip()
     message = EmailMessage()
-    message["Subject"] = f"{code} is your MY GE FILE sign-in code"
     message["From"] = os.environ.get("CLINICAL_SMTP_FROM", "").strip() or user
     message["To"] = to
-    message.set_content(
-        f"Your sign-in code is {code}\n\nIt works for 10 minutes.\n\n"
-        "If you did not just try to sign in, someone may know your password. Change it, or contact your hospital.\n"
-    )
+    if purpose == "phone_change":
+        message["Subject"] = f"{code} is your MY GE FILE code to change your sign-in phone number"
+        message.set_content(
+            f"Your code is {code}\n\nIt allows the phone number used for your sign-in codes to be changed or removed. "
+            "It works for 10 minutes.\n\n"
+            "If you did not ask for this, do not share the code with anyone: someone may be signed in as you. "
+            "Contact your hospital.\n"
+        )
+    else:
+        message["Subject"] = f"{code} is your MY GE FILE sign-in code"
+        message.set_content(
+            f"Your sign-in code is {code}\n\nIt works for 10 minutes.\n\n"
+            "If you did not just try to sign in, someone may know your password. Change it, or contact your hospital.\n"
+        )
     port = int(os.environ.get("CLINICAL_SMTP_PORT", "").strip() or 587)
     with smtplib.SMTP(os.environ["CLINICAL_SMTP_HOST"].strip(), port, timeout=15) as server:
         server.starttls(context=ssl.create_default_context())

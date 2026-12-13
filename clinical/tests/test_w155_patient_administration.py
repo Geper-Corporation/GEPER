@@ -1288,6 +1288,9 @@ class TestNoPublicPatientSelfRegistration:
             "/portal/me/tests/{order_id}/cancellation-requests",
             "/portal/password",
             "/portal/phone",
+            # ... only after a code to the account's CURRENT number or e-mail address came back (the owner's permission; no identifier)
+            "/portal/phone/authorise",
+            "/portal/phone/authorise/confirm",
             "/portal/phone/confirm",
         ], portal_writes
 

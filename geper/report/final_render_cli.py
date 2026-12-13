@@ -126,6 +126,9 @@ def render(payload: Dict[str, Any], output_dir: str) -> Dict[str, Any]:
             qc_assessment=document.get("qc_assessment") or negative.get("qc"),
             run_status=document.get("run_status"),
             negative_outcome=negative.get("outcome"),
+            # The engine passes the calls the sequencer could not make; without them a panel-limited run with no-calls would
+            # read as negative-eligible (RULE: a no-call is never read as a negative).
+            calls_not_assessed=document.get("vcf_calls_not_assessed"),
         )
     signer = payload["signer"]
     identity = ClinicianIdentity(

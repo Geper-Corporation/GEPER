@@ -29,6 +29,11 @@ from clinical.tests.test_stab_rpt01_final_report import (  # noqa: F401  (fixtur
     session_a,
     world,
 )
+from clinical.tests import test_stab_rpt01_final_report as _rpt01
+
+# The final-report `world` builds on whichever interpretation fixture that module defines (a reviewed one, once the
+# disagreement check lands); bind it too so this file works either way.
+interp_r = getattr(_rpt01, "interp_r", None)
 
 # ruff: noqa: F811
 

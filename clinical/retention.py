@@ -347,22 +347,9 @@ class RetentionPrincipal:
             return self._purge_call_sets(org_id, when)
         raise ValueError(f"artefact_class {artefact_class!r} has no purge implementation.")
 
-    def _purge_reports(self, org_id: uuid.UUID, now: datetime) -> PurgeResult:
-        """
-        Anchor: the FIRST release of this report (MIN released_at) -- D3,
-        release starts the clock, and re-delivery to a second consumer does
-        not restart it. Window: the report's OWN retention_days, inherited
-        from its interpretation at creation (D2, 2026-09-09).
-
-        Descendant guard (D6): a live amendment -- one whose own report
-        (amendments.amendment_report_id) is not yet tombstoned -- blocks the
-        original it amends. Spec 15.2's traceability requirement is exactly
-        why: an amendment names the original it replaces, and tombstoning
-        the original out from under a live amendment would break that
-        traceability.
-        """
-        rows = self._query(
-            """
+    # The report purge's eligibility (D3 anchor, D2 window, D-07 hold, D6 live amendment). Params: (org_id, now). Run once for
+    # the candidate list and again, with "AND r.id = %s" appended, under each candidate's row lock (QA round 3).
+    _REPORT_ELIGIBLE_SQL = """
             SELECT r.id
             FROM reports r
             WHERE r.org_id = %s
@@ -392,18 +379,44 @@ class RetentionPrincipal:
                   WHERE a.org_id = r.org_id AND a.original_report_id = r.id
                     AND r2.tombstoned_at IS NULL
               )
-            """,
-            (org_id, now),
-        )
-        ids = [row[0] for row in rows]
-        actor_id = self._system_principal(org_id) if ids else None
-        for report_id in ids:
+    """
+
+    def _purge_reports(self, org_id: uuid.UUID, now: datetime) -> PurgeResult:
+        """
+        Anchor: the FIRST release of this report (MIN released_at) -- D3,
+        release starts the clock, and re-delivery to a second consumer does
+        not restart it. Window: the report's OWN retention_days, inherited
+        from its interpretation at creation (D2, 2026-09-09).
+
+        Descendant guard (D6): a live amendment -- one whose own report
+        (amendments.amendment_report_id) is not yet tombstoned -- blocks the
+        original it amends. Spec 15.2's traceability requirement is exactly
+        why: an amendment names the original it replaces, and tombstoning
+        the original out from under a live amendment would break that
+        traceability.
+        """
+        # Candidates, in a fixed order (so two purgers lock in the same order and cannot deadlock). Only a CANDIDATE list:
+        # eligibility is decided again under the report's row lock below.
+        candidates = sorted((row[0] for row in self._query(self._REPORT_ELIGIBLE_SQL, (org_id, now))), key=str)
+        actor_id = self._system_principal(org_id) if candidates else None
+        ids: List[uuid.UUID] = []
+        for report_id in candidates:
+            # QA round 3 (D-07 / D6): the SAME row lock place_legal_hold and create_amendment take on this report (FOR NO KEY
+            # UPDATE), held to the end of the caller's transaction. Without it the candidate query above could find the report
+            # eligible, a hold or an amendment could commit in between, and the UPDATE below -- which re-checks only its own
+            # org/id WHERE -- tombstoned a report under a hold in force. A hold or amendment in flight now makes this wait,
+            # and the eligibility query is run AGAIN after the lock is granted: a new statement, so under READ COMMITTED it
+            # sees whatever committed while we waited.
+            self._query("SELECT 1 FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (org_id, report_id))
+            if not self._query(self._REPORT_ELIGIBLE_SQL + " AND r.id = %s", (org_id, now, report_id)):
+                continue  # a hold, an amendment or another purger got there first
             self._execute(
                 "UPDATE reports SET tombstoned_at = %s, tombstoned_by = %s WHERE org_id = %s AND id = %s",
                 (now, actor_id, org_id, report_id),
             )
             self._write_purge_audit_entry(org_id, actor_id, "report", report_id, "report")
             self._cascade_tombstone_report_dependents(org_id, report_id, now, actor_id)
+            ids.append(report_id)
         return PurgeResult(org_id=org_id, artefact_class="report", tombstoned_ids=ids)
 
     def _cascade_tombstone_report_dependents(

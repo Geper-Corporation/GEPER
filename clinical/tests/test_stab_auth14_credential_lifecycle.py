@@ -1118,7 +1118,8 @@ class TestStructure:
         # 4 + AUTH-15: the two enrolment routes; 8 with HOSPITAL ONBOARDING (migration 0024, WP4): the four token routes (`/auth/activate/inspect|begin|
         # complete`, `/auth/password-reset/complete`) also run on the authenticator connection. Each carries NO session dependency, which is right: the
         # one-time token is the credential (extended, never loosened).
-        assert auth_source.count("Depends(_get_auth_data_access)") == 9  # 8 before the patient portal port, which adds the outside sign-in callback
+        # 10 with the hospital network (migration 0049): the sign-in pre-check `_staff_network_verdict` reads the network lists on the authenticator connection
+        assert auth_source.count("Depends(_get_auth_data_access)") == 10  # 9 before migration 0049; 8 before the patient portal port, which adds the outside sign-in callback
 
     def test_no_route_handler_catches_everything_or_echoes_a_password(self):
         source = (ROOT / "clinical/credential_endpoints.py").read_text(encoding="utf-8")

@@ -459,6 +459,8 @@ class TestTheRouteCensus:
             ("/portal/me/test-details", ("GET",)),
             ("/portal/me/consents", ("GET",)),
             ("/auth/login", ("POST",)),
+            # Migration 0049 (hospital network only): may this address try a staff sign-in at all? `{"allowed": bool}` and nothing else.
+            ("/auth/staff-network", ("GET",)),
             ("/portal/login", ("POST",)),
             # "Continue with Google / Microsoft", patients only: which are offered, the way out, and the way back.
             ("/portal/oauth/providers", ("GET",)),
@@ -827,6 +829,10 @@ class TestTheRouteCensus:
             ("/knowledge/documents/{document_id}/approve", ("POST",)),
             ("/knowledge/documents", ("GET",)),
             ("/knowledge/documents/{document_id}/retire", ("POST",)),
+            # Migration 0049 (hospital network only): the Administrator's list of staff networks; both changes behind a step-up ticket.
+            ("/admin/network-ranges", ("GET",)),
+            ("/admin/network-ranges", ("POST",)),
+            ("/admin/network-ranges/{range_id}/remove", ("POST",)),
         }
     )
 
@@ -884,7 +890,8 @@ class TestTheRouteCensus:
         # 179: 178 + 1 for correcting a patient's details (`PATCH /clinic/patients/{patient_id}`, migration 0048).
         # 182: 179 + the corrected-report route (`POST /review/reports/{report_id}/amendment`) + the two notice routes (D8).
         # 184: 182 + 2 for the owner's permission before a change of the sign-in phone (`POST /portal/phone/authorise` and its `/confirm`).
-        assert len(census) == 184, census
+        # 188: 184 + 4 for the hospital network (migration 0049: `GET /auth/staff-network` and the three `/admin/network-ranges` routes).
+        assert len(census) == 188, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

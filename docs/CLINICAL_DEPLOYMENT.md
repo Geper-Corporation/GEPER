@@ -975,6 +975,12 @@ decides whose `X-Forwarded-For` the application itself believes, for the login t
 as `trusted_proxies_invalid`; `*` and any `/0` network are refused with no override.** Read `docs/DEPLOYMENT_SECURITY_HEADERS.md` ("Client
 address and the login throttle") and `docs/review/HOSPITAL_PROXY_AND_SSO_DEPLOYMENT_CHECKLIST.md`.
 
+**Hospital network only (migration 0049).** Staff sign-in and every staff route are refused (403 `outside_hospital_network`) unless
+the caller's address, resolved as above, is inside the organisation's own allow-list, which the Administrator keeps. On a fresh
+install the list is empty and nobody can sign in (`hospital_network_not_configured`) until `CLINICAL_STAFF_SETUP_NETWORKS` names the
+installer's network; it is validated like `CLINICAL_TRUSTED_PROXIES` (`staff_setup_networks_invalid` on /readyz) and applies only
+while the organisation's own list is empty. The setup step, routes and codes are in `docs/STAFF_CONSOLE.md` ("Hospital network only").
+
 *Verified* through a real disposable nginx 1.27 in front of the real stack (a
 throwaway Compose project on a network with a fixed subnet; the proxy had a fixed
 address, and `CLINICAL_FORWARDED_ALLOW_IPS` named exactly that one address; nginx

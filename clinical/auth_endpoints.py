@@ -72,7 +72,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from clinical import federated_login, sign_in_code
+from clinical import federated_login, sign_in_code, staff_network
 from clinical import shared_throttle as _shared_throttle
 from clinical.data_access import (
     AuthenticationError,
@@ -84,6 +84,7 @@ from clinical.data_access import (
     OnboardingInputError,
     OrganisationChoiceRequiredError,
     SecondFactorEnrolmentRequiredError,
+    StaffNetworkRefusedError,
 )
 from clinical.endpoints import _SESSION_COOKIE, _anonymous_refusal, _get_auth_data_access
 from clinical.portal_endpoints import _PATIENT_SESSION_COOKIE
@@ -507,6 +508,10 @@ def _refuse_uniformly(call):
     """
     try:
         return call()
+    except StaffNetworkRefusedError:
+        # HOSPITAL NETWORK ONLY (migration 0049): raised only AFTER the credentials were proven (the organisation's own network list said
+        # no), so it tells nothing to anyone without them; the application's handler answers it 403 `{"detail", "code"}`. No session exists.
+        raise
     except SecondFactorEnrolmentRequiredError:
         # AUTH-15: raised only after the password (and every earlier refusal) passed, so this answer tells nothing to anyone who
         # does not hold the password. No session, no cookie; the person is told to enrol.
@@ -525,6 +530,51 @@ def _refuse_uniformly(call):
         raise
     except Exception:  # noqa: BLE001 -- see the docstring; uniformity is the point
         raise _anonymous_refusal()
+
+
+# ─── HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py) ─────────────────────────────────────────────────────
+#
+# THE PRE-CHECK, BEFORE ANY CREDENTIAL. Every staff sign-in route (login, the two first-enrolment routes, the four token routes) declares
+# `_require_known_staff_network` right AFTER its throttle: an address that is inside no organisation's network list and not in the setup
+# networks is refused 403 `outside_hospital_network` (or `hospital_network_not_configured` on an installation with no network at all)
+# before a password, code or token is looked at, so an outsider learns nothing about any credential. The resolved organisation's OWN list
+# is checked later, after the credentials were proven and before a session is minted (`staff_network.login_gate`, armed around the one
+# data-layer call). The address is `_client_ip`: the socket peer, or the forwarded client only from a configured trusted proxy.
+
+
+def _staff_network_verdict(request: Request, dao: DataAccess = Depends(_get_auth_data_access)) -> Optional[str]:
+    """None when the caller's address passes the pre-check (always None while the pin is off), otherwise the refusal code. A failure to
+    read is the one anonymous refusal, like every other failure on these routes (w132 fix B: the status must not report the database)."""
+    if not staff_network.gate_enforced():
+        return None
+    try:
+        return dao.staff_network_precheck(_client_ip(request))
+    except Exception:  # noqa: BLE001 -- uniformity, see `_refuse_uniformly`
+        raise _anonymous_refusal()
+
+
+def _require_known_staff_network(verdict: Optional[str] = Depends(_staff_network_verdict)) -> None:
+    if verdict is not None:
+        raise StaffNetworkRefusedError(verdict)
+
+
+class StaffNetworkAnswer(BaseModel):
+    allowed: bool
+
+
+@router.get(
+    "/auth/staff-network",
+    response_model=StaffNetworkAnswer,
+    summary="Whether staff sign-in is available from the caller's network (nothing else is disclosed)",
+    responses={200: {"description": "`{\"allowed\": true|false}` and nothing else"}},
+)
+def staff_network_status(verdict: Optional[str] = Depends(_staff_network_verdict)) -> Response:
+    """
+    For the staff console's sign-in page: may this address try to sign in at all (the same pre-check the sign-in routes apply)? The answer
+    is one boolean: no organisation, range, address or reason. It does not promise that sign-in will succeed: after the credentials, the
+    person's own organisation's list decides.
+    """
+    return JSONResponse(status_code=200, content={"allowed": verdict is None}, headers={"Cache-Control": "no-store"})
 
 
 @router.post(
@@ -546,6 +596,7 @@ def staff_login(
     payload: StaffLoginRequest,
     request: Request,
     _throttle: None = Depends(_rate_limit_login),
+    _network: None = Depends(_require_known_staff_network),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
     """
@@ -565,16 +616,17 @@ def staff_login(
     organisation are the one generic 401, byte for byte. No cookie is set on a 409.
     """
     try:
-        session = _refuse_uniformly(
-            lambda: dao.login_resolving(
-                payload.email,
-                payload.password,
-                payload.org_id,
-                payload.totp_code,
-                ip_address=_client_ip(request),
-                user_agent=request.headers.get("user-agent"),
+        with staff_network.login_gate(_client_ip(request)):
+            session = _refuse_uniformly(
+                lambda: dao.login_resolving(
+                    payload.email,
+                    payload.password,
+                    payload.org_id,
+                    payload.totp_code,
+                    ip_address=_client_ip(request),
+                    user_agent=request.headers.get("user-agent"),
+                )
             )
-        )
     except OrganisationChoiceRequiredError as choice:
         return JSONResponse(
             status_code=status.HTTP_409_CONFLICT,
@@ -631,6 +683,7 @@ def begin_second_factor_enrolment(
     payload: EnrolBeginRequest,
     request: Request,
     _throttle: None = Depends(_rate_limit_login),
+    _network: None = Depends(_require_known_staff_network),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> EnrolBeginResponse:
     """AUTH-15. Every refusal is the one generic 401 (the same discipline as login), counted toward the account's lockout. ONB-52: `org_id`
@@ -662,22 +715,24 @@ def complete_second_factor_enrolment(
     payload: EnrolCompleteRequest,
     request: Request,
     _throttle: None = Depends(_rate_limit_login),
+    _network: None = Depends(_require_known_staff_network),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
     """AUTH-15. The ONLY way a first factor becomes active and the only session this flow opens."""
-    session = _refuse_uniformly(
-        lambda: dao.complete_second_factor_enrolment(
-            payload.email,
-            payload.org_id,
-            payload.password,
-            payload.enrolment_code,
-            payload.ticket,
-            payload.totp_code,
-            new_password=payload.new_password,
-            ip_address=_client_ip(request),
-            user_agent=request.headers.get("user-agent"),
+    with staff_network.login_gate(_client_ip(request)):
+        session = _refuse_uniformly(
+            lambda: dao.complete_second_factor_enrolment(
+                payload.email,
+                payload.org_id,
+                payload.password,
+                payload.enrolment_code,
+                payload.ticket,
+                payload.totp_code,
+                new_password=payload.new_password,
+                ip_address=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+            )
         )
-    )
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _set_session_cookie(response, _SESSION_COOKIE, session.token or session.session_id, path="/")
     return response
@@ -1077,6 +1132,7 @@ class PasswordResetCompleteRequest(ActivationInspectRequest):
 def inspect_activation(
     payload: ActivationInspectRequest,
     _throttle: None = Depends(_rate_limit_activation),
+    _network: None = Depends(_require_known_staff_network),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
     """`DataAccess.inspect_invitation`, and nothing else. Read-only; a SHA-256 lookup, so every refusal costs the same."""
@@ -1109,6 +1165,7 @@ def begin_activation(
     payload: ActivationBeginRequest,
     request: Request,
     _throttle: None = Depends(_rate_limit_activation),
+    _network: None = Depends(_require_known_staff_network),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
     """`DataAccess.begin_invitation_activation`, and nothing else. The roles are not an input: they are read from the invitation row later."""
@@ -1147,6 +1204,7 @@ def complete_activation(
     payload: ActivationCompleteRequest,
     request: Request,
     _throttle: None = Depends(_rate_limit_activation),
+    _network: None = Depends(_require_known_staff_network),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
     """
@@ -1154,15 +1212,16 @@ def complete_activation(
     exactly as login does (`Set-Cookie`, empty body). The organisation of the session is the invitation's, never the request's.
     """
     try:
-        result = dao.complete_invitation_activation(
-            payload.token,
-            payload.password,
-            payload.ticket,
-            payload.totp_code,
-            payload.full_name,
-            ip_address=_client_ip(request),
-            user_agent=request.headers.get("user-agent"),
-        )
+        with staff_network.login_gate(_client_ip(request)):
+            result = dao.complete_invitation_activation(
+                payload.token,
+                payload.password,
+                payload.ticket,
+                payload.totp_code,
+                payload.full_name,
+                ip_address=_client_ip(request),
+                user_agent=request.headers.get("user-agent"),
+            )
     except (InvalidInvitationError, OnboardingConflictError, InvalidPasswordError, ConfigurationError, ValueError) as exc:
         return _activation_refusal(exc)
     response = Response(status_code=status.HTTP_204_NO_CONTENT, headers=_NO_STORE)
@@ -1185,6 +1244,7 @@ def complete_password_reset(
     payload: PasswordResetCompleteRequest,
     request: Request,
     _throttle: None = Depends(_rate_limit_activation),
+    _network: None = Depends(_require_known_staff_network),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
     """`DataAccess.complete_password_reset`, and nothing else. The second factor is untouched; the person signs in afterwards."""

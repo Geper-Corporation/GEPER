@@ -118,6 +118,10 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "staff_network_gate: run with the hospital-network gate ON, the production state (see _staff_network_gate_is_off_unless_asked)",
+    )
+    config.addinivalue_line(
+        "markers",
         "key_custody_production: run with the D-09 two-custodian key custody enforced, the production state (see _key_custody_legacy_single_key_unless_asked)",
     )
     _pytest_configure_database_requirement(config)
@@ -487,6 +491,45 @@ def _password_policy_is_off_unless_asked(request, _password_policy_pin_for_modul
     # ITS OWN MonkeyPatch, not the test's: tests that call `monkeypatch.undo()` mid-test must not drop this pin (see the MFA pin above).
     pin = pytest.MonkeyPatch()
     pin.setattr(password_policy_module, "PASSWORD_POLICY_ENFORCED", request.node.get_closest_marker("password_policy") is not None)
+    try:
+        yield
+    finally:
+        pin.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _staff_network_gate_pin_for_module_scoped_fixtures():
+    """Migration 0049 (see `_staff_network_gate_is_off_unless_asked`): the SESSION-wide half of the pin, for module-scoped fixtures that sign
+    staff in over HTTP before any function-scoped fixture runs. ITS OWN MonkeyPatch, undone at the end of the session."""
+    import clinical.staff_network as staff_network_module
+
+    pin = pytest.MonkeyPatch()
+    pin.setattr(staff_network_module, "STAFF_NETWORK_GATE_ENFORCED", False)
+    try:
+        yield
+    finally:
+        pin.undo()
+
+
+@pytest.fixture(autouse=True)
+def _staff_network_gate_is_off_unless_asked(request, _staff_network_gate_pin_for_module_scoped_fixtures):
+    """
+    HOSPITAL NETWORK ONLY (migration 0049). Production code refuses every staff request, sign-in and session from outside the
+    organisation's own network list (`clinical.staff_network.STAFF_NETWORK_GATE_ENFORCED`, True, readable by no environment variable).
+    The suite's TestClient connects from the peer name "testclient", which is not an IP address and so is inside no network; thousands
+    of older tests are about something else. For them, and only for them, the gate is switched OFF here, per test.
+
+    WHAT KEEPS THIS HONEST: a test carrying `@pytest.mark.staff_network_gate` runs with the gate ON and connects from a REAL address
+    (`onb_http_support.make_client(ip)`); `test_staff_network_gate.py` proves the production default is True, that no environment
+    variable reads it, and that the two conftests are the only places that turn it off.
+    """
+    import clinical.staff_network as staff_network_module
+
+    # ITS OWN MonkeyPatch, not the test's: tests that call `monkeypatch.undo()` mid-test must not drop this pin (see the MFA pin above).
+    pin = pytest.MonkeyPatch()
+    pin.setattr(
+        staff_network_module, "STAFF_NETWORK_GATE_ENFORCED", request.node.get_closest_marker("staff_network_gate") is not None
+    )
     try:
         yield
     finally:

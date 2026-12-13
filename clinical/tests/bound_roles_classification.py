@@ -41,6 +41,9 @@ AUTH_METHODS = frozenset(
         "complete_invitation_activation",
         "complete_password_reset",
         "issue_admin_step_up",
+        # MIGRATION 0049 (hospital network only): the sign-in pre-check reads every organisation's network list BEFORE any credential
+        # (`auth_endpoints._staff_network_verdict`, on the authenticator connection, which holds SELECT on three columns of the table)
+        "staff_network_precheck",
     }
 )
 

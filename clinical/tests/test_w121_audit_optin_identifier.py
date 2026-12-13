@@ -426,6 +426,9 @@ NO_RESOURCE_ID = {
     "list_staff_directory",
     # D8 (corrected reports): the ordering doctor's list of corrected-report notices is a page of rows, a result set, not an identifier.
     "list_corrected_report_notices",
+    # Migration 0049 (hospital network only): the Administrator's view of the organisation's staff networks is a page of rows and two
+    # booleans, a result set, not an identifier (the two changes name their range: from the result, and from the `range_id` parameter).
+    "list_staff_network_ranges",
 }
 
 

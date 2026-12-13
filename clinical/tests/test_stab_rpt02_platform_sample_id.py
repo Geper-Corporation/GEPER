@@ -20,6 +20,7 @@ from clinical.tests.test_stab_rpt01_final_report import (  # noqa: F401  (fixtur
     conn,
     dao,
     interp_a,
+    interp_r,
     memory_store,
     org_a,
     session_a,
@@ -73,12 +74,12 @@ def test_with_the_switch_off_the_render_input_has_no_identity_block(dao, conn, w
 
 
 def test_with_the_switch_on_the_render_input_carries_the_platform_sample_id_of_the_interpretations_own_sample(
-    dao, conn, world, seen, monkeypatch, interp_a, org_a
+    dao, conn, world, seen, monkeypatch, interp_r, org_a
 ):
     monkeypatch.setenv(DataAccess.PLATFORM_SAMPLE_ID_ENV, "1")
     report = _approved(dao, world)
     dao.finalise_report(world["approver"], report)
-    expected = str(_sample_of(conn, org_a.org_id if hasattr(org_a, "org_id") else org_a, interp_a))
+    expected = str(_sample_of(conn, org_a.org_id if hasattr(org_a, "org_id") else org_a, interp_r))
     assert seen.calls[0]["identity"] == {"platform_sample_id": expected}
 
 
@@ -96,7 +97,7 @@ def test_the_render_input_never_carries_a_patient_name_or_any_patient_identifier
 
 
 def test_with_the_switch_on_a_sample_that_cannot_be_resolved_refuses_and_stores_nothing(
-    dao, conn, world, seen, monkeypatch, memory_store, interp_a, org_a
+    dao, conn, world, seen, monkeypatch, memory_store, interp_r, org_a
 ):
     monkeypatch.setenv(DataAccess.PLATFORM_SAMPLE_ID_ENV, "1")
     report = _approved(dao, world)
@@ -108,7 +109,7 @@ def test_with_the_switch_on_a_sample_that_cannot_be_resolved_refuses_and_stores_
         cur.execute(
             "UPDATE vcfs SET sequencing_run_id = gen_random_uuid() WHERE org_id = %s AND id = "
             "(SELECT vcf_id FROM interpretations WHERE org_id = %s AND id = %s)",
-            (org, org, interp_a),
+            (org, org, interp_r),
         )
         cur.execute("SET session_replication_role = DEFAULT")
     conn.commit()

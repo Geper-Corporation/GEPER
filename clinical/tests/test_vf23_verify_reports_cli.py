@@ -30,6 +30,7 @@ from clinical.tests.test_stab_rpt01_final_report import (  # noqa: F401  (fixtur
     dao,
     fake,
     interp_a,
+    interp_r,
     memory_store,
     org_a,
     session_a,

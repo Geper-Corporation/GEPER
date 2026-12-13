@@ -17716,6 +17716,66 @@ class DataAccess:
         if variant_key is None:
             raise ValueError(f"A '{claim_type}' claim is about one variant and must name it: variant_key is required.")
 
+    def _require_disagreement_target_in_document(self, session: Session, interpretation_id: Any, variant_key: str) -> None:
+        """
+        QA round 1: a 'disagree' claim must name, in the renderer's own `chrom:pos:ref>alt` grammar, a variant this
+        interpretation's document contains and that has a clinical report to override. Before this check a typo'd or
+        mis-formatted key was accepted, could be upheld and approved, and then the final renderer
+        (geper/report/final_render_cli.py::apply_upheld_overrides) refused it every time, leaving an approved report
+        that could never be finalised, released or returned. Matching mirrors review.signoff.find_variant exactly:
+        chromosome without an optional 'chr' prefix, exact position, ref and alt, case-insensitive.
+        """
+        # Two spellings reach here: the review API's `chrom:pos:ref>alt` and the sign-off tool's engine form
+        # `chrom-pos-ref-alt` (review.signoff converts before it records the claim). Both name the same variant.
+        text = str(variant_key)
+        dashed = text.split("-")
+        if ":" not in text and len(dashed) == 4:
+            chrom, pos_text, ref, alt = dashed
+        else:
+            parts = text.split(":")
+            if len(parts) != 3 or ">" not in parts[2]:
+                raise ValueError(
+                    f"variant_key {variant_key!r} must be 'chrom:pos:ref>alt' (e.g. '17:43106534:C>A') "
+                    "or 'chrom-pos-ref-alt' (e.g. '17-43106534-C-A')."
+                )
+            chrom, pos_text, ref_alt = parts
+            ref, _, alt = ref_alt.partition(">")
+        try:
+            pos = int(pos_text)
+        except ValueError:
+            raise ValueError(f"variant_key {variant_key!r}: {pos_text!r} is not a position.") from None
+        if not chrom or not ref or not alt:
+            raise ValueError(f"variant_key {variant_key!r} must be 'chrom:pos:ref>alt', e.g. '17:43106534:C>A'.")
+
+        def bare(value: str) -> str:
+            return (value[3:] if value.lower().startswith("chr") else value).upper()
+
+        row = self._query_one(
+            "SELECT run_document FROM interpretations WHERE org_id = %s AND id = %s",
+            (session.org_id, interpretation_id),
+        )
+        document = row[0] if row else None
+        variants = document.get("variants") if isinstance(document, dict) else None
+        for variant_result in variants if isinstance(variants, list) else []:
+            if not isinstance(variant_result, dict):
+                continue
+            variant = variant_result.get("variant") or {}
+            if (
+                bare(str(variant.get("chrom") or "")) == bare(chrom)
+                and variant.get("pos") == pos
+                and str(variant.get("ref") or "").upper() == ref.upper()
+                and str(variant.get("alt") or "").upper() == alt.upper()
+            ):
+                # by key presence, exactly as report.clinical_report_builder.candidate_interpretation_of resolves it
+                if "candidate_interpretation" in variant_result:
+                    classified = variant_result.get("candidate_interpretation")
+                else:
+                    classified = variant_result.get("clinical_report")
+                if not classified:
+                    raise ValueError(f"variant {variant_key} has no clinical classification to disagree with.")
+                return
+        raise ValueError(f"variant {variant_key} is not in this interpretation's results.")
+
     @staticmethod
     def _require_classification(classification: Optional[str], claim_type: str) -> None:
         """
@@ -18103,6 +18163,7 @@ class DataAccess:
         self._validate_claim_inputs(session, interpretation_id, report_id, actor_id, reason)
         self._require_variant_scope(variant_key, "disagree")
         self._require_classification(new_classification, "disagree")
+        self._require_disagreement_target_in_document(session, interpretation_id, variant_key)
         return self._insert_claim(
             session,
             interpretation_id,

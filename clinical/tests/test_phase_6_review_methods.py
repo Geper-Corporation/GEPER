@@ -167,7 +167,18 @@ def _make_interpretation(dao, conn, session):
                 org_id,
                 interp_id,
                 vcf_id,
-                json.dumps({"variants": []}),
+                # QA round 1: a 'disagree' claim must name a variant this document holds, in the
+                # renderer's chrom:pos:ref>alt grammar, with a classification to disagree with.
+                json.dumps(
+                    {
+                        "variants": [
+                            {
+                                "variant": {"chrom": "chr1", "pos": 1000, "ref": "A", "alt": "T"},
+                                "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+                            }
+                        ]
+                    }
+                ),
                 "sub-" + str(interp_id),
                 now,
                 session.user_id,
@@ -343,7 +354,7 @@ class TestRecordDisagreement:
     """_record_disagreement: spec 13.2's 'disagree' -- appended, never an edit."""
 
     def test_inserts_disagree_claim_with_variant_and_classification(self, dao, conn, session_a, interp_a, report_a):
-        variant_key = "chr1-1000-A-T"
+        variant_key = "chr1:1000:A>T"
         claim_id = dao._record_disagreement(
             session_a,
             interpretation_id=interp_a,
@@ -384,7 +395,7 @@ class TestRecordDisagreement:
                 session_a,
                 interpretation_id=interp_a,
                 report_id=report_a,
-                variant_key="chr1-1000-A-T",
+                variant_key="chr1:1000:A>T",
                 actor_id=session_a.user_id,
                 new_classification="",
                 reason="Reason.",
@@ -396,7 +407,7 @@ class TestRecordDisagreement:
                 session_a,
                 interpretation_id=interp_a,
                 report_id=report_a,
-                variant_key="chr1-1000-A-T",
+                variant_key="chr1:1000:A>T",
                 actor_id=session_a.user_id,
                 new_classification="Benign",
                 reason="   ",
@@ -408,7 +419,7 @@ class TestRecordDisagreement:
                 session_a,
                 interpretation_id=interp_b,
                 report_id=report_b,
-                variant_key="chr1-1000-A-T",
+                variant_key="chr1:1000:A>T",
                 actor_id=session_a.user_id,
                 new_classification="Benign",
                 reason="Reason.",
@@ -423,7 +434,7 @@ class TestRecordDisagreement:
             session_a,
             interpretation_id=interp_a,
             report_id=report_a,
-            variant_key="chr1-1000-A-T",
+            variant_key="chr1:1000:A>T",
             actor_id=session_a.user_id,
             new_classification="Benign",
             reason="On reflection, benign.",
@@ -563,7 +574,7 @@ class TestAllFourClaimTypes:
             session,
             interpretation_id=interp,
             report_id=report,
-            variant_key="chr1-1000-A-T",
+            variant_key="chr1:1000:A>T",
             actor_id=session.user_id,
             new_classification="Benign",
             reason="Disagree.",
@@ -701,7 +712,7 @@ class TestTheAuditRowNamesTheClaimAndLogsNoReason:
             session_a,
             interpretation_id=interp_a,
             report_id=report_a,
-            variant_key="chr1-1000-A-T",
+            variant_key="chr1:1000:A>T",
             actor_id=session_a.user_id,
             new_classification="Likely Benign",
             reason=self.REASON,

@@ -20,6 +20,7 @@ from clinical.data_access import (
 )
 from clinical.final_report import FinalReportRendererUnavailable, RenderedFinalReport
 from clinical.tests.test_phase_6_approval_release import (  # noqa: F401  (fixtures)
+    _make_interpretation,
     conn,
     dao,
     interp_a,
@@ -68,15 +69,33 @@ def fake(monkeypatch, memory_store):
     return renderer
 
 
+# QA round 1: a 'disagree' claim must name, in the renderer's chrom:pos:ref>alt grammar, a variant the interpretation's
+# document holds in the nested shape, with a classification to disagree with: the two the disagreement test below names.
+REVIEWED_DOCUMENT = {
+    "variants": [
+        {
+            "variant": {"chrom": "1", "pos": pos, "ref": ref, "alt": alt},
+            "candidate_interpretation": {"acmg_classification": {"classification": "Uncertain significance"}},
+        }
+        for pos, ref, alt in ((100, "A", "T"), (200, "C", "G"))
+    ]
+}
+
+
 @pytest.fixture()
-def world(dao, conn, session_a, org_a, interp_a):
+def interp_r(dao, conn, session_a):
+    return _make_interpretation(dao, conn, session_a, run_document=REVIEWED_DOCUMENT)
+
+
+@pytest.fixture()
+def world(dao, conn, session_a, org_a, interp_r):
     interpreter = _user_with(dao, session_a, org_a, "interp-f@org-a.test", "Interpreter")
     approver = _user_with(dao, session_a, org_a, "approver-f@org-a.test", "Approver")
     other = _user_with(dao, session_a, org_a, "other-f@org-a.test", "Approver")
     auditor = _user_with(dao, session_a, org_a, "auditor-f@org-a.test", "Auditor")
     orderer = _user_with(dao, session_a, org_a, "orderer-f@org-a.test", "Orderer")
     dao.set_clinician_identity(session_a, approver.user_id, "Dr. Ada Approver", "REG-0001", "Test Hospital")
-    report_id = _prepared_report(dao, conn, session_a, interpreter, interp_a)
+    report_id = _prepared_report(dao, conn, session_a, interpreter, interp_r)
     return dict(
         report=report_id,
         interpreter=interpreter,

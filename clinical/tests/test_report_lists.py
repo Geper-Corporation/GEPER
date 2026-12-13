@@ -44,6 +44,8 @@ def _document():
             {
                 "variant": {"chrom": "chr17", "pos": 7674220, "ref": "A", "alt": "T", "variant_type": "SNV", "gene": "TP53"},
                 "acmg": {"classification": "Uncertain significance"},
+                # QA round 1: a 'disagree' claim needs a classification on the variant it names
+                "candidate_interpretation": {"acmg_classification": {"classification": "Uncertain significance"}},
                 "gene": "TP53",
             }
         ],
@@ -190,7 +192,7 @@ class TestListReports:
         org = world["a"]
         _, _, report_id = _chain(dao, org, tmp_path, "draft")
         interp = dao.read_report_status(org["staff"], report_id)["interpretation_id"]
-        dao.record_disagreement_claim(org["staff"], interp, report_id, "17-7674220-A-T", "Likely Benign", "frequency")
+        dao.record_disagreement_claim(org["staff"], interp, report_id, "17:7674220:A>T", "Likely Benign", "frequency")
         (item,) = dao.list_reports(org["staff"])["items"]
         assert item["has_open_disagreement"] is True
 

@@ -199,7 +199,18 @@ def _make_interpretation(dao, conn, session):
                 org_id,
                 interp_id,
                 vcf_id,
-                json.dumps({"variants": []}),
+                # QA round 1: the 'disagree' claim below must name a variant this document holds,
+                # in the renderer's chrom:pos:ref>alt grammar, with a classification to disagree with.
+                json.dumps(
+                    {
+                        "variants": [
+                            {
+                                "variant": {"chrom": "17", "pos": 43106534, "ref": "C", "alt": "A"},
+                                "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+                            }
+                        ]
+                    }
+                ),
                 "sub-" + str(interp_id),
                 now,
                 session.user_id,
@@ -307,7 +318,7 @@ class TestSubmitForReviewClaimsPrecondition:
             session_a,
             interpretation_id=interp_a,
             report_id=draft_report_a,
-            variant_key="17-43106534-C-A",
+            variant_key="17:43106534:C>A",
             actor_id=session_a.user_id,
             new_classification="Likely Benign",
             reason="Population frequency too high for a pathogenic call.",

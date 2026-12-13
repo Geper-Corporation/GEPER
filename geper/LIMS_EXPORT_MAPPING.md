@@ -152,6 +152,47 @@ run unless they are told where the run lives (`run_dir=`). The CLI always does. 
 that builds an export from a bare document, with no `run_dir`, gets the unlinked
 behaviour.
 
+## Clinician overrides (`export_format_version` 1.2.0)
+
+A clinician can replace GEPER's own ACMG class for a variant: `review/signoff.py::override()` on a local
+run, or an upheld disagreement on the clinical platform, which `report/final_render_cli.py::apply_upheld_overrides`
+layers onto the signed results. Either way the signed `geper_results.json` carries the override record at
+`candidate_interpretation["acmg_classification"]["clinician_override"]` (the effective one) and the full history in
+`variants[i]["overrides"]` (oldest first), and the signed PDFs show the override's class.
+
+**The reported class is the signed class.** `classification.acmg_classification` (CSV `acmg_classification`) is
+`review/signoff.py::effective_classification(variant_result)` -- the same function the report renderers use: the
+override's `new_classification` when an override exists, otherwise GEPER's own class. Before 1.2.0 the export always
+sent GEPER's own class, so a reviewed result reached the LIMS with its pre-review class.
+
+**Nothing is hidden.** An overridden finding additionally carries, in `classification`:
+
+| Export field | CSV column | GEPER source | Notes |
+|---|---|---|---|
+| `classification_source` | `classification_source` | -- | `"clinician_override"` (CSV: `"engine"` on a row without an override). |
+| `engine_acmg_classification` | `engine_acmg_classification` | `...["acmg_classification"]["classification"]` | GEPER's own class, before review. |
+| `clinician_override.original_classification` | `override_original_classification` | override record | The class the reviewer replaced, as recorded at override time. |
+| `clinician_override.new_classification` | `override_new_classification` | override record | Equals the reported `acmg_classification`. |
+| `clinician_override.reason` | `override_reason` | override record | Verbatim. |
+| `clinician_override.clinician_id` | `override_clinician_id` | override record | Who signed the override. |
+| `clinician_override.timestamp` | `override_timestamp` | override record | ISO 8601, when the override was recorded. |
+| `clinician_override.variant_id` | *(not in CSV)* | override record | |
+| `clinician_override.clinical` | *(not in CSV)* | override record | Linked runs only: the clinical-platform claim ids `override()` recorded; `null` otherwise. |
+| `override_history[]` | `override_count` (count only) | `variants[i]["overrides"]` | Every override, oldest first, same shape as `clinician_override`; the last entry is the effective one. |
+
+`triggered_criteria` and `not_evaluated_criteria_count` remain the engine's evidence: an override changes the class,
+not the evidence GEPER evaluated.
+
+**Contract change.** `export_format_version` is `"1.2.0"` whenever at least one finding carries an override; it is
+a superset of 1.1.0, so `report_status` is still present exactly when the run is linked. The override fields are
+emitted only on overridden findings (a non-overridden finding in the same export serialises exactly as before), and
+the CSV gains the `_CSV_OVERRIDE_COLUMNS` above, appended after every other column (after the `report_*` columns of a
+linked run), empty on rows without an override. An export with no override anywhere is byte-for-byte what
+1.0.0/1.1.0 produced, version string included. Like 1.1.0 this bump is deliberate although the fields are additive:
+the meaning of `acmg_classification` on an overridden finding changed (signed class rather than engine class), and a
+consumer that keys on the version should notice; one that rejects `1.2.0` fails visibly. The same "compatibility with a
+receiving LIMS is NOT verified" caveat as 1.1.0 applies.
+
 ## Format
 
 - **JSON** (`export_lims_json`): one file per run, nested, matches the
@@ -176,7 +217,7 @@ result is worse than an honest `null`.
 | Export field (JSON path) | CSV column | GEPER source | Notes |
 |---|---|---|---|
 | `export_format` | -- | constant `"geper_lims_export"` | Format identifier, for a downstream system (or future migration script) to detect which mapping this file follows. |
-| `export_format_version` | -- | constant, currently `"1.0.0"` | Bump on any breaking change to this table; a downstream LIMS should key its parser off this, not just the file extension. |
+| `export_format_version` | -- | `"1.0.0"`; `"1.1.0"` for a linked run; `"1.2.0"` when any finding carries a clinician override | Bump on any breaking change to this table; a downstream LIMS should key its parser off this, not just the file extension. See "Clinical report status" and "Clinician overrides" above. |
 | `run.sample_id` | `sample_id` | `document["vcf_samples"]` (joined), else the input VCF's filename stem | GEPER has no first-class Sample ID concept (see `report/summary.py::_derive_sample_id`, reused directly here -- not re-derived). A real deployment should supply its own authoritative sample ID. |
 | `run.run_id` | `run_id` | caller-supplied override, else derived from `document["generated_at"]` | Reuses `report/summary.py::_derive_run_id` directly, so a JSON export and a PDF generated from the same `geper_results.json` (and no explicit `run_id`) get the *same* run ID. |
 | `run.input_vcf` | -- | `document["input_vcf"]` | Verbatim. |
@@ -245,7 +286,7 @@ cross-reference this export against those reports directly.
 
 | Export field | CSV column | GEPER source | Notes |
 |---|---|---|---|
-| `classification.acmg_classification` | `acmg_classification` | `variants[i]["candidate_interpretation"]["acmg_classification"]["classification"]` | Verbatim ACMG/AMP 2015 term: `"Pathogenic"` \| `"Likely Pathogenic"` \| `"Uncertain Significance"` \| `"Likely Benign"` \| `"Benign"` \| `null`. Never remapped to a different vocabulary here. |
+| `classification.acmg_classification` | `acmg_classification` | `review/signoff.py::effective_classification`: the clinician override's `new_classification` if one exists (see "Clinician overrides"), else `variants[i]["candidate_interpretation"]["acmg_classification"]["classification"]` | The REPORTED (signed) class. Verbatim ACMG/AMP 2015 term: `"Pathogenic"` \| `"Likely Pathogenic"` \| `"Uncertain Significance"` \| `"Likely Benign"` \| `"Benign"` \| `null`. Never remapped to a different vocabulary here. |
 | `classification.triggered_criteria[].code` etc. | `triggered_acmg_criteria` (semicolon-joined codes) | `...["acmg_classification"]["triggered_criteria"]` | Each entry: ACMG criterion code (e.g. `"PS3"`), strength, direction. |
 | `classification.interpretation_outcome` | *(not in CSV)* | `variants[i]["candidate_interpretation"]["interpretation_outcome"]` | `"interpreted"` \| `"insufficient_evidence"` \| `"review_required"` \| `null`, verbatim. JSON export only: the CSV header is a fixed contract and was not extended. |
 | `classification.review_required_reasons[]` | *(not in CSV)* | `variants[i]["candidate_interpretation"]["review_required_reasons"]` | Why `review_required` fired, verbatim (e.g. `"ba1_contradicted_by_strong_pathogenic_evidence"`: BA1 stand-alone benign triggered alongside strong/very-strong pathogenic evidence, classified Uncertain Significance pending expert review). Empty list when it did not fire. JSON export only. |

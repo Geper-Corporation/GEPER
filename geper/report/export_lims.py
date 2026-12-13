@@ -83,7 +83,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 
 from pipeline.stage_schemas import StageStatus as _StageStatus
 from pipeline.vcf_parser import VAF_NO_SAMPLE_COLUMNS_REASON
@@ -95,6 +95,7 @@ from report.clinical_report_builder import (
 )
 from report.summary import _derive_run_id, _derive_sample_id
 from review.revision_status import ReportRevisionStatus
+from review.signoff import effective_classification as _effective_classification
 from review.signoff import read_clinical_link as _read_clinical_link
 from review.signoff import require_complete_publication as _require_complete_publication
 from review.signoff import require_not_recorded_retracted as _require_not_recorded_retracted
@@ -111,6 +112,21 @@ EXPORT_FORMAT_VERSION = "1.0.0"
 # byte-for-byte what 1.0.0 produced, version string included. See LIMS_EXPORT_MAPPING.md,
 # "Clinical report status".
 EXPORT_FORMAT_VERSION_WITH_REPORT_STATUS = "1.1.0"
+# 1.2.0 is set whenever at least one finding carries a clinician override (a signed reviewer
+# reclassification). It is a superset of 1.1.0: `report_status` is still present exactly when the run is
+# linked. Such a finding's `acmg_classification` is the EFFECTIVE (signed) class, and the finding gains
+# `classification_source`, `engine_acmg_classification`, `clinician_override` and `override_history`. An export
+# with no override anywhere is byte-for-byte what 1.0.0/1.1.0 produced. See LIMS_EXPORT_MAPPING.md,
+# "Clinician overrides".
+EXPORT_FORMAT_VERSION_WITH_OVERRIDES = "1.2.0"
+
+# Present on a classification only when a clinician override exists -- see LIMSClassification's serializer.
+_OVERRIDE_ONLY_CLASSIFICATION_FIELDS = (
+    "classification_source",
+    "engine_acmg_classification",
+    "clinician_override",
+    "override_history",
+)
 
 # Same filename `review/signoff.py::AUDIT_LOG_FILENAME` already uses --
 # a blocked-export attempt is a governance event exactly like
@@ -231,14 +247,42 @@ class LIMSAcmgCriterion(BaseModel):
     direction: Optional[str] = None
 
 
+class LIMSClinicianOverride(BaseModel):
+    """One clinician override record, verbatim as `review.signoff.override` / `report.final_render_cli.apply_upheld_overrides` write it."""
+
+    model_config = ConfigDict(frozen=True)
+
+    variant_id: Optional[str] = None
+    original_classification: Optional[str] = None  # the engine class the reviewer replaced
+    new_classification: Optional[str] = None  # the class the reviewer signed
+    reason: Optional[str] = None
+    clinician_id: Optional[str] = None
+    timestamp: Optional[str] = None
+    # Linked runs only: the clinical-platform claim ids `override()` recorded (org/interpretation/report/claim ids,
+    # claim type, variant key, actor user id). Omitted from the record on an unlinked run, so None here.
+    clinical: Optional[Dict[str, Any]] = None
+
+
 class LIMSClassification(BaseModel):
-    """ACMG/AMP 2015 classification -- verbatim terms GEPER's own ACMGRuleEngine produces, never remapped to a different vocabulary here."""
+    """ACMG/AMP 2015 classification -- verbatim terms GEPER's own ACMGRuleEngine produces, never remapped to a different vocabulary here.
+
+    `acmg_classification` is the REPORTED class: the engine's, unless a clinician override exists, in which case it is the
+    override's signed class (`review.signoff.effective_classification`). An overridden finding also carries the engine
+    class and the override provenance as separate fields (export_format_version 1.2.0); a finding without an override
+    serialises exactly as it did before those fields existed.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     acmg_classification: Optional[str] = (
         None  # "Pathogenic" | "Likely Pathogenic" | "Uncertain Significance" | "Likely Benign" | "Benign" | None
     )
+    # Overridden findings only (see _OVERRIDE_ONLY_CLASSIFICATION_FIELDS); dropped from the serialised form when
+    # clinician_override is None.
+    classification_source: Optional[str] = None  # "clinician_override" when present
+    engine_acmg_classification: Optional[str] = None  # GEPER's own class, before review
+    clinician_override: Optional[LIMSClinicianOverride] = None  # the effective (latest) override
+    override_history: List[LIMSClinicianOverride] = []  # every override, oldest first; the last is clinician_override
     triggered_criteria: List[LIMSAcmgCriterion] = []
     not_evaluated_criteria_count: Optional[int] = None
     # Carried verbatim from the clinical report (BA1 remediation, Priority 1):
@@ -248,6 +292,14 @@ class LIMSClassification(BaseModel):
     # the CSV header is a fixed contract and is deliberately not changed here.
     interpretation_outcome: Optional[str] = None
     review_required_reasons: List[str] = []
+
+    @model_serializer(mode="wrap")
+    def _drop_override_fields_when_not_overridden(self, handler: SerializerFunctionWrapHandler) -> Dict[str, Any]:
+        data = handler(self)
+        if self.clinician_override is None:
+            for key in _OVERRIDE_ONLY_CLASSIFICATION_FIELDS:
+                data.pop(key, None)
+        return data
 
 
 class LIMSConfidence(BaseModel):
@@ -573,10 +625,36 @@ def _variant(variant_result: Dict[str, Any]) -> LIMSVariant:
     )
 
 
-def _classification(clinical: Dict[str, Any]) -> LIMSClassification:
+def _override_record(record: Dict[str, Any]) -> LIMSClinicianOverride:
+    clinical = record.get("clinical")
+    return LIMSClinicianOverride(
+        variant_id=record.get("variant_id"),
+        original_classification=record.get("original_classification"),
+        new_classification=record.get("new_classification"),
+        reason=record.get("reason"),
+        clinician_id=record.get("clinician_id"),
+        timestamp=record.get("timestamp"),
+        clinical=dict(clinical) if isinstance(clinical, dict) else None,
+    )
+
+
+def _classification(clinical: Dict[str, Any], variant_result: Optional[Dict[str, Any]] = None) -> LIMSClassification:
+    """`clinical` is `candidate_interpretation_of(variant_result)`; `variant_result` supplies the override history (a
+    caller passing only the clinical report gets the same effective class, without `override_history`)."""
+    if variant_result is None:
+        variant_result = {"candidate_interpretation": clinical}
     acmg = clinical.get("acmg_classification") or {}
+    override = acmg.get("clinician_override")
+    overridden = isinstance(override, dict) and bool(override.get("new_classification"))
+    history = [r for r in (variant_result.get("overrides") or []) if isinstance(r, dict)]
     return LIMSClassification(
-        acmg_classification=acmg.get("classification"),
+        # The reported class is the signed one: the override's when there is one. Same function the PDF/summary
+        # renderers use, so the LIMS and the signed report cannot disagree.
+        acmg_classification=_effective_classification(variant_result),
+        classification_source="clinician_override" if overridden else None,
+        engine_acmg_classification=acmg.get("classification") if overridden else None,
+        clinician_override=_override_record(override) if overridden else None,
+        override_history=[_override_record(r) for r in history] if overridden else [],
         triggered_criteria=[
             LIMSAcmgCriterion(code=c.get("code"), strength=c.get("strength"), direction=c.get("direction"))
             for c in (acmg.get("triggered_criteria") or [])
@@ -705,7 +783,7 @@ def _build_finding(finding_number: int, variant_result: Dict[str, Any]) -> LIMSF
         finding_number=finding_number,
         variant=_variant(variant_result),
         gene=LIMSGene(symbol=ir.get("gene_symbol")),
-        classification=_classification(clinical),
+        classification=_classification(clinical, variant_result),
         confidence=_confidence(clinical),
         priority=_priority(clinical),
         case_prioritization=_case_prioritization(variant_result),
@@ -857,10 +935,15 @@ def build_lims_export(
     variants = document.get("variants") or []
     findings = [_build_finding(i, vr) for i, vr in enumerate(variants, start=1)]
 
+    if any(f.classification.clinician_override is not None for f in findings):
+        format_version = EXPORT_FORMAT_VERSION_WITH_OVERRIDES
+    elif report_status is not None:
+        format_version = EXPORT_FORMAT_VERSION_WITH_REPORT_STATUS
+    else:
+        format_version = EXPORT_FORMAT_VERSION
+
     return LIMSExport(
-        export_format_version=(
-            EXPORT_FORMAT_VERSION_WITH_REPORT_STATUS if report_status is not None else EXPORT_FORMAT_VERSION
-        ),
+        export_format_version=format_version,
         report_status=_lims_report_status(report_status) if report_status is not None else None,
         run=LIMSRun(
             sample_id=_derive_sample_id(document),
@@ -1004,6 +1087,35 @@ _CSV_STATUS_COLUMNS = [
 ]
 
 
+# Appended LAST, and ONLY when at least one finding carries a clinician override (export_format_version 1.2.0), so
+# an export without overrides keeps exactly the columns it always had (and a linked run's report_* columns keep their
+# positions). Per finding; empty cells on a row whose finding was not overridden.
+_CSV_OVERRIDE_COLUMNS = [
+    "classification_source",
+    "engine_acmg_classification",
+    "override_original_classification",
+    "override_new_classification",
+    "override_reason",
+    "override_clinician_id",
+    "override_timestamp",
+    "override_count",
+]
+
+
+def _csv_override_cells(c: LIMSClassification) -> Dict[str, Any]:
+    o = c.clinician_override
+    return {
+        "classification_source": c.classification_source if o else "engine",
+        "engine_acmg_classification": c.engine_acmg_classification if o else c.acmg_classification,
+        "override_original_classification": o.original_classification if o else None,
+        "override_new_classification": o.new_classification if o else None,
+        "override_reason": o.reason if o else None,
+        "override_clinician_id": o.clinician_id if o else None,
+        "override_timestamp": o.timestamp if o else None,
+        "override_count": len(c.override_history) if o else 0,
+    }
+
+
 def _csv_status_cells(status: LIMSReportStatus) -> Dict[str, Any]:
     r = status.retraction
     rep_ = r.replacement if r else None
@@ -1141,13 +1253,20 @@ def export_lims_csv(
         logger.warning(f"LIMS CSV export to '{output_path}' blocked: {exc}")
         raise
     with open(output_path, "w", encoding="utf-8", newline="") as fh:
-        columns = _CSV_COLUMNS + (_CSV_STATUS_COLUMNS if export.report_status else [])
+        has_overrides = any(f.classification.clinician_override is not None for f in export.findings)
+        columns = (
+            _CSV_COLUMNS
+            + (_CSV_STATUS_COLUMNS if export.report_status else [])
+            + (_CSV_OVERRIDE_COLUMNS if has_overrides else [])
+        )
         writer = csv.DictWriter(fh, fieldnames=columns)
         writer.writeheader()
         for finding in export.findings:
             row = _csv_row(export.run, finding)
             if export.report_status:
                 row.update(_csv_status_cells(export.report_status))
+            if has_overrides:
+                row.update({k: _csv_safe(v) for k, v in _csv_override_cells(finding.classification).items()})
             writer.writerow(row)
     logger.info(f"Wrote LIMS CSV export to '{output_path}' ({len(export.findings)} finding(s)).")
     return output_path

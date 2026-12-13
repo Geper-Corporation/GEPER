@@ -485,6 +485,9 @@ class HttpClinicalDataAccess:
                 "claims": body["claims"],
                 "claims_digest": digest,
                 "prepared_by_me": body["prepared_by_me"],
+                # OWNER RULE: the ordered panel the stored document is limited to (what the approval binds); None from a
+                # service that does not send it
+                "report_scope": body.get("report_scope") if isinstance(body.get("report_scope"), dict) else None,
             }
         except (KeyError, ValueError, TypeError) as exc:
             raise ClinicalServiceError(f"The clinical service's document answer for {report_id} is malformed.") from exc

@@ -7,6 +7,7 @@ QA round 1: the sealed patient summary must not say something the signed report 
 """
 # ruff: noqa: F811,F401
 import clinical.tests.test_w136_trends_retraction as w136
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE
 from clinical.tests.second_approver import second_approver
 from clinical.tests.test_genomic_result_storage import _layer_document
 from clinical.tests.test_patient_report_summary import _one
@@ -31,6 +32,7 @@ DOCUMENT = {
         {
             "variant": {"chrom": "1", "pos": 1000, "ref": "A", "alt": "T"},
             "candidate_interpretation": {"acmg_classification": {"classification": "Pathogenic"}},
+            "interpretation_result": {"gene_symbol": FIXTURE_PANEL_GENE},  # owner rule: in the ordered panel
         }
     ],
     "model_version": "qa-r1",
@@ -58,6 +60,7 @@ def test_an_upheld_downgrade_withholds_the_small_variant_line(dao, conn, world, 
     conn.commit()
     finding = {
         "finding_id": "f1",
+        "locus": {"gene": FIXTURE_PANEL_GENE},  # owner rule: a layer finding the summary states names a panel gene
         "call_status": gr.CALL_DETECTED,
         "interpretation": {"category": gr.CATEGORY_POSITIVE, "scheme": "ACMG/AMP 2015"},
     }
@@ -90,6 +93,7 @@ def test_a_rejected_disagreement_leaves_the_engine_state(dao, conn, world, vcf, 
     conn.commit()
     finding = {
         "finding_id": "f1",
+        "locus": {"gene": FIXTURE_PANEL_GENE},  # owner rule: a layer finding the summary states names a panel gene
         "call_status": gr.CALL_DETECTED,
         "interpretation": {"category": gr.CATEGORY_POSITIVE, "scheme": "ACMG/AMP 2015"},
     }

@@ -110,6 +110,7 @@ from report.clinical_report_builder import (
     NO_EVIDENCE_SOURCES_TEXT,
     reference_blocks,
     report_revision_banners,
+    report_scope_lines,
 )
 from report.pdf_escape import esc
 from utils.clinvar_records import record_type_warning_message
@@ -3034,6 +3035,10 @@ def generate_pdf(
     # short PDF. Reasons/ids are caller-supplied text, hence esc().
     for banner in report_revision_banners(document):
         story.append(Paragraph(esc(banner), styles["PositioningBanner"]))
+        story.append(Spacer(1, 4 * mm))
+    # The ordered-panel scope (clinical/panel_scope.py), when the server limited the report to it: page 1, above every finding.
+    for line in report_scope_lines(document):
+        story.append(Paragraph(esc(line), styles["PositioningBanner"]))
         story.append(Spacer(1, 4 * mm))
     # Report-header-level methodology disclosure (C0, report review
     # round 2): stated once, up front, before any classification is

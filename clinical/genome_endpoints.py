@@ -47,6 +47,13 @@ no payload, and show every non-tombstoned analysis for the patient with its
 report states and a `released_to_patient` flag. They return the full
 chromosome-level summary and, on the detail route, the variants.
 
+OWNER RULE (clinical/panel_scope.py): every route here shows only the ORDERED
+panel's findings. The small-variant reads summarise the run document limited to
+the order's panel; an analysis-layer document whose findings cannot be limited
+to it is withheld (`document` None, `withheld_outside_ordered_panel` true). An
+order whose test lists no gene is a 409, never "every gene". (The CNV/SV call-set
+segments on the map routes are not gene-annotated and are not filtered here.)
+
 ONE ANALYSIS PER INTERPRETATION, NEVER MERGED. A patient's orders may be on
 different genome builds; each entry carries its own `assembly`.
 
@@ -72,6 +79,7 @@ from clinical.data_access import (
     DataAccess,
     GenomeConsentWithheldError,
     NotFoundError,
+    PanelNotRecordedError,
     PatientSession,
     Session,
 )
@@ -138,6 +146,12 @@ def _consent_withheld() -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DataAccess.GENOME_CONSENT_WITHHELD)
 
 
+def _panel_not_recorded(exc: PanelNotRecordedError) -> HTTPException:
+    """OWNER RULE (clinical/panel_scope.py): the ordered test lists no gene, so nothing can be limited to its panel and nothing is
+    shown. A condition an Administrator puts right, not a server fault: 409."""
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+
 def _bad_chromosome() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_GENOME_NOT_FOUND)
 
@@ -179,6 +193,8 @@ def list_my_genome(
     """NO IDENTIFIER OF ANY KIND; see the module docstring."""
     try:
         items = dao.list_my_genome_analyses(patient_session)
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except AuthorizationError:
         raise _anonymous_refusal()
     return PatientGenomeResponse(analyses=[_patient_entry(i, None) for i in items])
@@ -199,6 +215,8 @@ def get_my_chromosome(
         raise _bad_chromosome()
     try:
         items = dao.list_my_genome_analyses(patient_session)
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except AuthorizationError:
         raise _anonymous_refusal()
     return PatientChromosomeResponse(chromosome=canonical, analyses=[_patient_entry(i, canonical) for i in items])
@@ -217,6 +235,8 @@ def clinic_list_genome(
     target = _target(patient_id)
     try:
         items = dao.list_patient_genome_analyses(session, target)
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except GenomeConsentWithheldError:
         raise _consent_withheld()
     except AuthorizationError:
@@ -243,6 +263,8 @@ def clinic_get_chromosome(
     target = _target(patient_id)
     try:
         items = dao.list_patient_genome_analyses(session, target)
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except GenomeConsentWithheldError:
         raise _consent_withheld()
     except AuthorizationError:
@@ -396,6 +418,8 @@ def clinic_genome_map(
     try:
         items = dao.list_patient_genome_analyses(session, target)
         call_sets = list(source.call_sets_for(session, target))
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except GenomeConsentWithheldError:
         raise _consent_withheld()
     except AuthorizationError:
@@ -431,6 +455,8 @@ def clinic_genome_map_chromosome(
     try:
         items = dao.list_patient_genome_analyses(session, target)
         call_sets = list(source.call_sets_for(session, target))
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except GenomeConsentWithheldError:
         raise _consent_withheld()
     except AuthorizationError:
@@ -495,6 +521,9 @@ def _genomic_result_entry(item: Dict[str, Any]) -> Dict[str, Any]:
         out["integrity_verified"] = bool(item["integrity_verified"])
         out["integrity_problems"] = list(item["integrity_problems"])
         out["document"] = item["document"]
+        # OWNER RULE (clinical/panel_scope.py): true when the layer's findings cannot be limited to the ordered panel, so its
+        # document is withheld (None) even though its integrity was verified.
+        out["withheld_outside_ordered_panel"] = bool(item.get("withheld_outside_ordered_panel"))
     return out
 
 
@@ -511,6 +540,8 @@ def clinic_list_genomic_results(
     target = _target(patient_id)
     try:
         items = dao.list_patient_genomic_results(session, target)
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except GenomeConsentWithheldError:
         raise _consent_withheld()
     except AuthorizationError:
@@ -540,6 +571,8 @@ def clinic_get_genomic_layer(
     target = _target(patient_id)
     try:
         items = dao.get_patient_genomic_results(session, target, analysis_type)
+    except PanelNotRecordedError as exc:
+        raise _panel_not_recorded(exc)
     except GenomeConsentWithheldError:
         raise _consent_withheld()
     except AuthorizationError:

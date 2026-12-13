@@ -105,6 +105,7 @@ from clinical.data_access import (
     IncompleteClinicianIdentityError,
     NotAssignedReviewerError,
     NotFoundError,
+    PanelNotRecordedError,
     ReportRetractedError,
     ReviewChangedError,
     Session,
@@ -169,6 +170,12 @@ _COMMON = {
     403: {"model": ErrorResponse, "description": "Not permitted"},
     404: {"model": ErrorResponse, "description": "Not found, or in another organisation"},
 }
+
+
+def _panel_not_recorded(exc: PanelNotRecordedError) -> JSONResponse:
+    """OWNER RULE (clinical/panel_scope.py): the ordered test lists no gene, so the report cannot be limited to its panel and nothing is
+    reported. A condition an Administrator puts right (the test's gene panel), not a server fault: a coded 409."""
+    return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc), "code": "panel_not_recorded"})
 
 
 def _bad_request(exc: ValueError) -> HTTPException:
@@ -321,6 +328,8 @@ def approve_report(
         )
     except TwoPersonApprovalError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except PanelNotRecordedError as exc:
+        return _panel_not_recorded(exc)  # type: ignore[return-value]
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:
@@ -501,6 +510,8 @@ class ReportDocument(BaseModel):
     report_id: str
     state: str
     interpretation_id: str
+    # OWNER RULE: the ordered panel the document is limited to (clinical/panel_scope.py::report_scope_block)
+    report_scope: dict[str, Any]
     document_canonical: str
     document_sha256: str
     claims: list[ReviewClaim]
@@ -524,6 +535,8 @@ def read_report_document(
     target = _target(report_id)
     try:
         doc = dao.read_report_document(session, target)
+    except PanelNotRecordedError as exc:
+        return _panel_not_recorded(exc)  # type: ignore[return-value]
     except GenomeConsentWithheldError:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DataAccess.GENOME_CONSENT_WITHHELD)
     except AuthorizationError:
@@ -534,6 +547,7 @@ def read_report_document(
         report_id=str(doc["report_id"]),
         state=doc["state"],
         interpretation_id=str(doc["interpretation_id"]),
+        report_scope=doc["report_scope"],
         document_canonical=doc["document_canonical"],
         document_sha256=doc["document_sha256"],
         claims=[ReviewClaim(**c) for c in doc["claims"]],
@@ -1202,6 +1216,8 @@ def finalise_report(
     target = _target(report_id)
     try:
         record = dao.finalise_report(session, target)
+    except PanelNotRecordedError as exc:
+        return _panel_not_recorded(exc)
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:

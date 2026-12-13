@@ -85,7 +85,7 @@ def http_to_qc_passed(client, world, tag="a", qc="passed"):
         client,
         admin,
         "/admin/tests",
-        {"name": f"WGS {tag} {uuid.uuid4().hex[:8]}", "assembly": "hg38", "genes": ["BRCA1"]},
+        {"name": f"WGS {tag} {uuid.uuid4().hex[:8]}", "assembly": "hg38", "genes": ["BRCA1", "MYH7", "TTN"]},
     )
     assert created.status_code == 201, created.text
     test_id = created.json()["test_id"]
@@ -123,6 +123,8 @@ REVIEW_RUN_DOCUMENT = {
         {
             "variant": {"chrom": "1", "pos": 1000, "ref": "A", "alt": "T"},
             "candidate_interpretation": {"acmg_classification": {"classification": "Uncertain significance"}},
+            # a gene of the ordered test's panel (`http_to_qc_passed`): owner rule, a report is limited to the ordered panel
+            "interpretation_result": {"gene_symbol": "BRCA1"},
         }
     ],
 }

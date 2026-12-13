@@ -60,11 +60,13 @@ from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, 
 
 from clinical.retention import resolve_vcf_retention_days
 from clinical import genomic_results as _genomic_results
+from clinical import panel_scope as _panel_scope
 from clinical import patient_summary as _patient_summary
 from clinical import password_policy as _password_policy
 from clinical import request_context
 from clinical import update_status as _update_status
 from clinical.password_policy import MAX_PASSWORD_BYTES, InvalidPasswordError
+from clinical.panel_scope import PanelNotRecordedError
 
 if TYPE_CHECKING:
     from clinical.models.exception import ExceptionDTO
@@ -9649,7 +9651,42 @@ class DataAccess:
         ValueError when there is nothing to summarise."""
         rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
         withheld = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
+        # OWNER RULE: the patient is told only what the panel-limited report says. A layer whose findings cannot be limited to the
+        # ordered panel is shown as unavailable (never its engine state, which may come from a gene outside the panel), and so is
+        # the small-variant layer when any variant outside the panel was left out of the report. An order whose test lists no
+        # gene refuses (PanelNotRecordedError).
+        withheld = withheld + self._panel_withheld_layers(session, report_id, [r[0] for r in rows])
         return _patient_summary.build_summary(((r[0], r[1], r[2]) for r in rows), withheld=withheld)
+
+    def _panel_withheld_layers(self, session: Session, report_id: uuid.UUID, analysis_types: list[str]) -> tuple[str, ...]:
+        """The layers of a report that a summary limited to the ordered panel may not state (see `_build_patient_summary_body`)."""
+        row = self._query_one(
+            "SELECT r.interpretation_id, i.run_document FROM reports r "
+            "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id WHERE r.org_id = %s AND r.id = %s",
+            (session.org_id, report_id),
+        )
+        if row is None:
+            raise NotFoundError(f"Report {report_id} not found")
+        document = json.loads(row[1]) if isinstance(row[1], (str, bytes)) else row[1]
+        _doc, panel, removed = self._reportable_document(session, row[0], document)
+        withheld: list[str] = ["small_variant"] if removed else []
+        if analysis_types:
+            docs = self._query(
+                "SELECT g.analysis_type, g.document FROM reports rep "
+                "JOIN interpretations i ON i.org_id = rep.org_id AND i.id = rep.interpretation_id "
+                "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+                "JOIN genomic_result_documents g ON g.org_id = v.org_id AND g.sequencing_run_id = v.sequencing_run_id "
+                "WHERE rep.org_id = %s AND rep.id = %s "
+                "  AND (rep.approved_at IS NULL OR g.created_at <= rep.approved_at) "
+                "  AND NOT EXISTS (SELECT 1 FROM genomic_result_documents n WHERE n.org_id = g.org_id AND n.supersedes_id = g.id "
+                "                   AND (rep.approved_at IS NULL OR n.created_at <= rep.approved_at))",
+                (session.org_id, report_id),
+            )
+            for analysis_type, layer in docs:
+                layer = json.loads(layer) if isinstance(layer, (str, bytes)) else layer
+                if not _panel_scope.layer_reportable_within_panel(layer, panel["genes"]):
+                    withheld.append(analysis_type)
+        return tuple(withheld)
 
     PATIENT_SUMMARY_READ_ROLES = ("Interpreter", "Approver")
 
@@ -9853,7 +9890,11 @@ class DataAccess:
             ):
                 if anchor_patient_id != patient_session.patient_id:
                     raise AuthorizationError("Not permitted.")
-                documents[interpretation_id] = json.loads(document) if isinstance(document, str) else document
+                document = json.loads(document) if isinstance(document, str) else document
+                # OWNER RULE: the portal sees only the ordered panel's findings (PanelNotRecordedError when the test lists none)
+                documents[interpretation_id], _panel, _removed = self._reportable_document(
+                    patient_session, interpretation_id, document
+                )
         grouped: dict[Any, dict[str, Any]] = {}
         for r in live:
             entry = grouped.setdefault(
@@ -9933,10 +9974,15 @@ class DataAccess:
         )
         if any(not r[5] for r in rows):
             raise GenomeConsentWithheldError(self.GENOME_CONSENT_WITHHELD)
+        # OWNER RULE (clinical/panel_scope.py): the clinician's view shows only the ordered panel's variants, like the report; a
+        # variant outside it is a secondary finding, not shown to anyone until a secondary-findings consent exists. An order whose
+        # test lists no gene refuses the whole read (PanelNotRecordedError), never a shorter list.
         return [
             {
                 "interpretation_id": r[0],
-                "run_document": json.loads(r[1]) if isinstance(r[1], str) else r[1],
+                "run_document": self._reportable_document(
+                    session, r[0], json.loads(r[1]) if isinstance(r[1], str) else r[1]
+                )[0],
                 "created_at": r[2],
                 "report_states": sorted(r[3]),
                 "released_to_patient": bool(r[4]),
@@ -10039,6 +10085,14 @@ class DataAccess:
             entry["integrity_verified"] = not problems
             entry["integrity_problems"] = problems
             entry["document"] = document if not problems else None
+            # OWNER RULE (clinical/panel_scope.py): a layer whose findings cannot be limited to the ORDERED panel of its run's order
+            # is withheld whole (the document is not shown; the row's facts are). An order whose test lists no gene refuses.
+            panel = self._ordered_panel_for_run(session, entry["sequencing_run_id"])
+            entry["withheld_outside_ordered_panel"] = entry["document"] is not None and not (
+                _panel_scope.layer_reportable_within_panel(entry["document"], panel["genes"])
+            )
+            if entry["withheld_outside_ordered_panel"]:
+                entry["document"] = None
             out.append(entry)
         return out
 
@@ -17716,6 +17770,22 @@ class DataAccess:
         if variant_key is None:
             raise ValueError(f"A '{claim_type}' claim is about one variant and must name it: variant_key is required.")
 
+    @staticmethod
+    def _variant_key_in(document: Any, variant_key: Any) -> bool:
+        """True when `document` holds the variant a stored claim names (`chrom:pos:ref>alt` or the engine's `chrom-pos-ref-alt`).
+        An unparseable key is False here; the renderer's own parser still refuses it where it matters."""
+        text = str(variant_key)
+        dashed = text.split("-")
+        if ":" not in text and len(dashed) == 4:
+            chrom, pos, ref, alt = dashed
+        else:
+            parts = text.split(":")
+            if len(parts) != 3 or ">" not in parts[2]:
+                return True  # not ours to judge: left for the renderer, which refuses a malformed key loudly
+            chrom, pos, ref_alt = parts
+            ref, _, alt = ref_alt.partition(">")
+        return _panel_scope.variant_key_in_document(document if isinstance(document, dict) else {}, chrom, pos, ref, alt)
+
     def _require_disagreement_target_in_document(self, session: Session, interpretation_id: Any, variant_key: str) -> None:
         """
         QA round 1: a 'disagree' claim must name, in the renderer's own `chrom:pos:ref>alt` grammar, a variant this
@@ -17755,6 +17825,12 @@ class DataAccess:
             (session.org_id, interpretation_id),
         )
         document = row[0] if row else None
+        if isinstance(document, (str, bytes)):
+            document = json.loads(document)
+        if isinstance(document, dict):
+            # OWNER RULE: only a variant the REPORT contains (the ordered panel's) can be disagreed with; one outside the panel
+            # is not reported, so it reads exactly like a variant that is not there.
+            document, _panel, _removed = self._reportable_document(session, interpretation_id, document)
         variants = document.get("variants") if isinstance(document, dict) else None
         for variant_result in variants if isinstance(variants, list) else []:
             if not isinstance(variant_result, dict):
@@ -20587,6 +20663,10 @@ class DataAccess:
         document = doc_row[0]
         if isinstance(document, (str, bytes)):
             document = json.loads(document)
+        # OWNER RULE: the final report is limited to the ordered panel (clinical/panel_scope.py). An order whose test lists no
+        # gene refuses here (PanelNotRecordedError) and nothing is rendered or stored.
+        stored_document = document
+        document, panel, removed = self._reportable_document(session, interpretation_id, document)
         document_sha256 = document_binding_sha256(document)
 
         upheld = self._query(
@@ -20601,6 +20681,10 @@ class DataAccess:
         )
         signer = self.get_signing_identity(session, approver_id)
         identity = self._final_report_identity(session, interpretation_id)
+        # An upheld disagreement on a variant outside the panel (recorded before the panel was applied) is not reported either:
+        # its variant is not in the reportable document, so it is not sent as an override.
+        # (A key naming no variant of the stored document at all is still sent, so the renderer refuses it as it always has.)
+        upheld = [u for u in upheld if self._variant_key_in(document, u[0]) or not self._variant_key_in(stored_document, u[0])]
         payload = {
             "document": document,
             "overrides": [
@@ -20629,8 +20713,20 @@ class DataAccess:
         # seal describe the same set. The stored report seal was verified above, which includes these documents.
         layer_rows = self._query(self.REPORT_GENOMIC_LAYERS_SQL, (session.org_id, report_id, approved_at, approved_at))
         layer_documents = [json.loads(r[1]) if isinstance(r[1], (str, bytes)) else r[1] for r in layer_rows]
+        # OWNER RULE: a genome-wide layer is printed only when its findings can be limited to the panel; any other is withheld whole.
+        withheld_layers = [
+            str(d.get("analysis_type") or r[0])
+            for r, d in zip(layer_rows, layer_documents)
+            if not _panel_scope.layer_reportable_within_panel(d, panel["genes"])
+        ]
+        layer_documents = [d for d in layer_documents if _panel_scope.layer_reportable_within_panel(d, panel["genes"])]
         if layer_documents:
             payload["genomic_layers"] = layer_documents
+        payload["report_scope"] = _panel_scope.report_scope_block(
+            panel["test_id"], panel["name"], panel["genes"], withheld_layers=withheld_layers
+        )
+        if removed:
+            payload["recompute_findings_classification"] = True
         rendered = final_report.render_final_report(payload)
 
         # D-07: OBJECT FIRST, ROW SECOND. Each file is written to the immutable store with a lock and then READ BACK BY VERSION ID
@@ -22785,13 +22881,72 @@ class DataAccess:
                 findings["orphans"].append({"key": key, "version_id": version_id})
         return findings
 
+    # ── OWNER RULE: a report is limited to the genes of the ORDERED panel (clinical/panel_scope.py) ──
+    #
+    # The ordered test is reached through the interpretation's own chain (interpretation -> VCF -> sequencing run -> sample ->
+    # order -> test), every join bound to the session's organisation. Its genes are `test_genes`, which are never edited (a
+    # test is only retired), so the reportable document is a pure function of the sealed run document and that list. The stored
+    # document is never changed: only what is reported is filtered.
+
+    _INTERPRETATION_PANEL_SQL = (
+        "SELECT t.test_id, t.name, "
+        "       COALESCE(array_agg(g.gene ORDER BY g.added_at, g.gene) FILTER (WHERE g.gene IS NOT NULL), '{}') "
+        "FROM interpretations i "
+        "JOIN vcfs v ON v.org_id = i.org_id AND v.id = i.vcf_id "
+        "JOIN sequencing_runs q ON q.org_id = v.org_id AND q.id = v.sequencing_run_id "
+        "JOIN samples s ON s.org_id = q.org_id AND s.sample_id = q.sample_id "
+        "JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+        "JOIN tests t ON t.org_id = o.org_id AND t.test_id = o.test_id "
+        "LEFT JOIN test_genes g ON g.org_id = t.org_id AND g.test_id = t.test_id "
+        "WHERE i.org_id = %s AND i.id = %s "
+        "GROUP BY t.test_id, t.name"
+    )
+
+    def _ordered_panel(self, session: Any, interpretation_id: Any) -> dict[str, Any]:
+        """The ordered test of an interpretation: {test_id, name, genes}. PanelNotRecordedError when the test lists no gene (or the
+        chain to an order is missing): nothing in this system means "report every gene", so nothing is reported (fail closed)."""
+        row = self._query_one(self._INTERPRETATION_PANEL_SQL, (session.org_id, interpretation_id))
+        if row is None or not list(row[2] or []):
+            raise PanelNotRecordedError(_panel_scope.PANEL_NOT_RECORDED)
+        return {"test_id": row[0], "name": row[1], "genes": list(row[2])}
+
+    _RUN_PANEL_SQL = (
+        "SELECT t.test_id, t.name, "
+        "       COALESCE(array_agg(g.gene ORDER BY g.added_at, g.gene) FILTER (WHERE g.gene IS NOT NULL), '{}') "
+        "FROM sequencing_runs q "
+        "JOIN samples s ON s.org_id = q.org_id AND s.sample_id = q.sample_id "
+        "JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+        "JOIN tests t ON t.org_id = o.org_id AND t.test_id = o.test_id "
+        "LEFT JOIN test_genes g ON g.org_id = t.org_id AND g.test_id = t.test_id "
+        "WHERE q.org_id = %s AND q.id = %s "
+        "GROUP BY t.test_id, t.name"
+    )
+
+    def _ordered_panel_for_run(self, session: Any, sequencing_run_id: Any) -> dict[str, Any]:
+        """`_ordered_panel`, reached from a sequencing run (an analysis-layer document belongs to a run, not an interpretation)."""
+        row = self._query_one(self._RUN_PANEL_SQL, (session.org_id, sequencing_run_id))
+        if row is None or not list(row[2] or []):
+            raise PanelNotRecordedError(_panel_scope.PANEL_NOT_RECORDED)
+        return {"test_id": row[0], "name": row[1], "genes": list(row[2])}
+
+    def _reportable_document(self, session: Any, interpretation_id: Any, document: Any) -> tuple[Any, dict[str, Any], bool]:
+        """(the document limited to the ordered panel, the panel, whether anything was left out). The input is not mutated; when
+        every variant is in the panel it is returned as it is."""
+        panel = self._ordered_panel(session, interpretation_id)
+        scoped, removed = _panel_scope.scope_run_document(document, panel["genes"])
+        return scoped, panel, removed
+
     # ── RPT-01: the document the server stores is the document the PDF was rendered from ──
 
     def _stored_document_sha256(self, session: Session, report_id: uuid.UUID) -> str:
+        """The binding hash of the REPORTABLE document: the stored run document limited to the ordered panel (identical to the
+        stored document when every variant is in the panel). A sign-off prepared from a document holding findings outside the
+        panel therefore does not bind, and is refused."""
         from clinical.report_binding import document_binding_sha256
 
         row = self._query_one(
-            "SELECT i.run_document FROM reports r JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id "
+            "SELECT i.run_document, r.interpretation_id FROM reports r "
+            "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id "
             "WHERE r.org_id = %s AND r.id = %s",
             (session.org_id, report_id),
         )
@@ -22800,7 +22955,8 @@ class DataAccess:
         document = row[0]
         if isinstance(document, (str, bytes)):
             document = json.loads(document)
-        return document_binding_sha256(document)
+        reportable, _panel, _removed = self._reportable_document(session, row[1], document)
+        return document_binding_sha256(reportable)
 
     @auditable(
         action="report_document_hash_read",
@@ -22887,6 +23043,8 @@ class DataAccess:
         if not row[5]:
             raise GenomeConsentWithheldError(self.GENOME_CONSENT_WITHHELD)
         document = json.loads(row[4]) if isinstance(row[4], (str, bytes)) else row[4]
+        # OWNER RULE: the signer reads the document limited to the ordered panel, and it is that document the hash binds.
+        document, panel, _removed = self._reportable_document(session, row[2], document)
         canonical = binding_canonical(document)
         claims = self._report_claims_for_review(session, report_id)
         me = str(session.user_id)
@@ -22894,6 +23052,7 @@ class DataAccess:
             "report_id": row[0],
             "state": row[1],
             "interpretation_id": row[2],
+            "report_scope": _panel_scope.report_scope_block(panel["test_id"], panel["name"], panel["genes"]),
             "document_canonical": canonical,
             "document_sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             "claims": claims,

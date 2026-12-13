@@ -38,6 +38,8 @@ import uuid
 
 import pytest
 
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE, record_panel
+
 from clinical.tests.second_approver import second_approver
 
 from clinical.data_access import (
@@ -68,7 +70,7 @@ VCF_TEXT = (
     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n"
     "chr1\t1000\t.\tA\tT\t30\tPASS\t.\tGT\t0/1\n"
 )
-RUN_DOCUMENT = {"variants": [{"chrom": "1", "pos": 1000}], "run_complete": True}
+RUN_DOCUMENT = {"variants": [{"chrom": "1", "pos": 1000, "interpretation_result": {"gene_symbol": FIXTURE_PANEL_GENE}}], "run_complete": True}
 
 
 # ─── fixtures ────────────────────────────────────────────────────────────────
@@ -162,6 +164,7 @@ def world(dao, conn):
                 "VALUES (%s, %s, %s, %s, %s, %s)",
                 (test_id, org_id, "Panel", "GRCh38", "active", T0),
             )
+        record_panel(conn, org_id, test_id, staff.user_id)  # owner rule: a report is limited to the ordered panel
         conn.commit()
         patient = dao.create_patient(staff, f"Patient {tag.upper()}", dt.date(1990, 1, 1), "F")
         dao.enrol_patient_login(staff, patient, f"patient@{tag}.example", PASSWORD)

@@ -39,6 +39,8 @@ import uuid
 
 import pytest
 
+from clinical.tests.panel_fixture import FIXTURE_PANEL_GENE, record_panel
+
 from clinical.data_access import (
     AuthorizationError,
     DataAccess,
@@ -150,11 +152,14 @@ def approver_b(dao, conn, session_b, org_b):
     return _approver_session(dao, conn, session_b, org_b, "approver@org-b.test")
 
 
-def _make_interpretation(dao, conn, session, run_document=None):
+def _make_interpretation(dao, conn, session, run_document=None, panel=(FIXTURE_PANEL_GENE,)):
     """
     Build the full FK chain an interpretation needs:
     test -> patient -> consent -> order -> sample -> sequencing_run -> vcf -> interpretation.
     Returns the interpretation id.
+
+    `panel` is the ordered test's gene list (owner rule: a report is limited to it; see clinical/panel_scope.py). The default is
+    the fixture panel; `()` builds a test that lists no gene, which no report may be produced for.
     """
     org_id = session.org_id
     now = datetime.datetime(2026, 9, 3, 12, 0, 0, tzinfo=timezone.utc)
@@ -165,6 +170,7 @@ def _make_interpretation(dao, conn, session, run_document=None):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", now),
         )
+    record_panel(conn, org_id, test_id, session.user_id, panel)
     conn.commit()
 
     patient_id = dao.create_patient(session, "Test", date(1990, 1, 1), "M", duplicate_decision=_TWIN_OK)

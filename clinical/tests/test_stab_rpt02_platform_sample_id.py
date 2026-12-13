@@ -88,7 +88,7 @@ def test_the_render_input_never_carries_a_patient_name_or_any_patient_identifier
     report = _approved(dao, world)
     dao.finalise_report(world["approver"], report)
     payload = seen.calls[0]
-    assert set(payload) == {"document", "overrides", "signer", "reviewed_at", "revision", "identity"}
+    assert set(payload) == {"document", "overrides", "signer", "reviewed_at", "revision", "identity", "report_scope"}
     assert set(payload["identity"]) == {"platform_sample_id"}, (
         "no patient identifier exists until its format is approved"
     )
@@ -113,7 +113,9 @@ def test_with_the_switch_on_a_sample_that_cannot_be_resolved_refuses_and_stores_
         )
         cur.execute("SET session_replication_role = DEFAULT")
     conn.commit()
-    with pytest.raises(ValueError, match="cannot be resolved"):
+    # the broken chain also hides the ordered panel, and the panel check (clinical/panel_scope.py) runs first: either refusal is
+    # a refusal that renders and stores nothing
+    with pytest.raises(ValueError, match="cannot be resolved|lists no genes"):
         dao.finalise_report(world["approver"], report)
     assert seen.calls == [], "nothing is rendered when the identifier the deployment asked for is missing"
     assert list(memory_store.list_versions("final/")) == []

@@ -39,6 +39,8 @@ import uuid
 
 import pytest
 
+from clinical.tests.panel_fixture import record_panel
+
 from clinical.data_access import (
     AuthorizationError,
     BcryptHasher,
@@ -184,6 +186,7 @@ def _full_chain(dao, conn, session, suffix="1", dob=_ADULT_DOB):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, f"Panel{suffix}", "GRCh38", "active", now),
         )
+    record_panel(conn, org_id, test_id, session.user_id)
     conn.commit()
 
     if dob == _MINOR_DOB:

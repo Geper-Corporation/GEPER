@@ -340,6 +340,29 @@ def portal_report_is_withdrawn(item: dict[str, Any]) -> bool:
     return item.get("status") == PORTAL_REPORT_WITHDRAWN
 
 
+# Replaced-report rule (founder decision): the status a portal report item carries when the report has been REPLACED by an
+# approved corrected version (an amendment). The original stays in the record and stays listed, as a notice item.
+PORTAL_REPORT_REPLACED = "replaced"
+
+
+def portal_report_is_replaced(item: dict[str, Any]) -> bool:
+    """True for the notice item `list_my_released_reports` / `get_my_released_report` return for a replaced report."""
+    return item.get("status") == PORTAL_REPORT_REPLACED
+
+
+
+def _portal_replaced_item(row: Any) -> dict[str, Any]:
+    """The replaced notice item, from one row of the shared released-reports statement: the report id, its first portal release, when
+    the corrected version was approved (r[10]) and that version's id (r[9]) ONLY when the patient may open it (r[11]: released to
+    the portal and not withdrawn); otherwise None. Nothing else of the report, of the correction or of the amendment's reason."""
+    return {
+        "status": PORTAL_REPORT_REPLACED,
+        "report_id": row[0],
+        "released_at": row[2],
+        "replaced_at": row[10],
+        "replaced_by_report_id": row[9] if row[11] else None,
+    }
+
 
 # ─── w134: the patient-visible progress vocabulary, and what it refuses ──────
 #
@@ -3581,6 +3604,46 @@ _PORTAL_REPORT_WITHDRAWN_AT_SQL = (
     "(SELECT min(rl2.tombstoned_at) FROM release_events rl2 "
     "  WHERE rl2.org_id = rep.org_id AND rl2.report_id = rep.id AND rl2.consumer = 'patient_portal')), "
     "rel.first_released_at) END AS withdrawn_at"
+)
+
+
+# The replaced-report rule (founder decision): a released report is REPLACED, for the patient portal, when an APPROVED or RELEASED
+# amendment supersedes it -- either an amendment OF this report, or a LATER amendment of the same original than the one this report
+# is (a second correction of one original replaces the first). A draft or under-review amendment replaces nothing (the staff
+# banner's ruling R3), and neither does one that has itself been retracted or purged (the original then stands, as before). The
+# LATEST such amendment is the one named, as the staff banner names the latest (R5). Bound to this report's organisation and its
+# interpretation (an amendment always shares its original's interpretation), so it cannot point at another patient's report.
+# Read at READ time, nothing written. Used only inside scalar subqueries of the shared statement's projection, after
+# "SELECT <column>"; aliases it relies on: rep = the report being read; it defines a1, a2 and nr itself.
+_PORTAL_REPORT_REPLACEMENT_SQL = (
+    " FROM amendments a2 "
+    " JOIN reports nr ON nr.org_id = a2.org_id AND nr.id = a2.amendment_report_id "
+    " WHERE a2.org_id = rep.org_id "
+    "   AND nr.interpretation_id = rep.interpretation_id "
+    "   AND nr.state IN ('approved', 'released') "
+    "   AND nr.tombstoned_at IS NULL "
+    "   AND NOT EXISTS (SELECT 1 FROM report_retractions rw3 WHERE rw3.org_id = nr.org_id AND rw3.report_id = nr.id) "
+    "   AND (a2.original_report_id = rep.id "
+    "        OR EXISTS (SELECT 1 FROM amendments a1 "
+    "                    WHERE a1.org_id = rep.org_id AND a1.amendment_report_id = rep.id "
+    "                      AND a1.original_report_id = a2.original_report_id "
+    "                      AND (a2.created_at, a2.id) > (a1.created_at, a1.id))) "
+    " ORDER BY a2.created_at DESC, a2.id DESC "
+    " LIMIT 1"
+)
+
+# The three replaced-report columns of the shared released-reports statement (r[9], r[10], r[11]): the corrected version that
+# replaced the report (NULL when nothing does), when it was approved, and whether the patient may be pointed at it -- only when it is
+# itself released to the portal (an approved-but-unreleased correction is never named to the patient). Like
+# `_PORTAL_REPORT_WITHDRAWN_AT_SQL`, scalar subqueries bound to `rep`, the row the statement has already chosen.
+_PORTAL_REPORT_REPLACED_COLUMNS_SQL = (
+    ", (SELECT nr.id" + _PORTAL_REPORT_REPLACEMENT_SQL + ") AS replaced_by_report_id, "
+    "(SELECT nr.approved_at" + _PORTAL_REPORT_REPLACEMENT_SQL + ") AS replaced_at, "
+    "(SELECT nr.state = 'released' AND EXISTS (SELECT 1 FROM release_events rl3 "
+    "         WHERE rl3.org_id = nr.org_id AND rl3.report_id = nr.id "
+    "           AND rl3.consumer = 'patient_portal' AND rl3.tombstoned_at IS NULL)"
+    + _PORTAL_REPORT_REPLACEMENT_SQL
+    + ") AS replaced_by_visible"
 )
 
 
@@ -9569,10 +9632,17 @@ class DataAccess:
         # DATA-16 / RPT-19: a WITHDRAWN report (r[8] is its withdrawal date) is replaced by a bare notice item. It carries the report
         # id, the first release date and the withdrawal date and NOTHING else: not the order, not any other report field.
         self._audit_portal_withdrawn_reads(patient_session, [r[0] for r in rows if r[8] is not None], "list")
+        # Replaced-report rule: a report REPLACED by an approved corrected version (r[9]) and not withdrawn stays listed, as the
+        # replaced notice item. Withdrawal outranks replacement: a withdrawn report is the withdrawn item whatever else holds.
+        self._audit_portal_replaced_reads(
+            patient_session, [r[0] for r in rows if r[8] is None and r[9] is not None], "list"
+        )
         return [
             (
                 {"status": PORTAL_REPORT_WITHDRAWN, "report_id": r[0], "released_at": r[2], "withdrawn_at": r[8]}
                 if r[8] is not None
+                else _portal_replaced_item(r)
+                if r[9] is not None
                 else {"report_id": r[0], "order_id": r[1], "released_at": r[2], "is_retracted": r[4]}
             )
             for r in rows
@@ -9630,6 +9700,11 @@ class DataAccess:
             # the access is audited as a read of a withdrawn report. No order id, no other field.
             self._audit_portal_withdrawn_reads(patient_session, [row[0]], "detail")
             return {"status": PORTAL_REPORT_WITHDRAWN, "report_id": row[0], "released_at": row[2], "withdrawn_at": row[8]}
+        if row[9] is not None:
+            # Replaced-report rule: replaced by an approved corrected version. The caller gets the replaced notice item (the id, the
+            # first release date, when the correction was approved, and the corrected version's id when it is released to them).
+            self._audit_portal_replaced_reads(patient_session, [row[0]], "detail")
+            return _portal_replaced_item(row)
         return {"report_id": row[0], "order_id": row[1], "released_at": row[2], "is_retracted": row[4]}
 
     _REPORT_LIVE_RESULT_DOCS_SQL = (
@@ -9767,7 +9842,9 @@ class DataAccess:
             self._MY_RELEASED_REPORTS_SQL + " AND rep.id = %s",
             (patient_session.patient_id, patient_session.org_id, report_id),
         )
-        if row is None or row[8] is not None or row[4]:
+        # Replaced-report rule: the summary of a REPLACED report (r[9]) is refused exactly as a withdrawn one is, so a patient is never
+        # shown the summary of a version the laboratory has corrected; the summary served is the current version's own.
+        if row is None or row[8] is not None or row[4] or row[9] is not None:
             raise NotFoundError(REPORT_NOT_FOUND)
         # Bound to the session's patient and organisation AGAIN (the chain from `patients`), not only through the id the first statement proved.
         sealed = self._query_one(
@@ -9779,6 +9856,23 @@ class DataAccess:
         if sealed[2] != sealed[3] or not _patient_summary.is_well_formed(body) or _patient_summary.body_digest(body) != sealed[1]:
             raise NotFoundError(REPORT_NOT_FOUND)
         return {"report_id": row[0], "released_at": row[2], "summary": body}
+
+    def _audit_portal_replaced_reads(self, patient_session: "PatientSession", report_ids: list[Any], surface: str) -> None:
+        """
+        Replaced-report rule, mirroring `_audit_portal_withdrawn_reads`: a patient's request that reaches a REPLACED report is recorded,
+        one row per report, as `portal_replaced_report_read` (outcome `denied`: the report was not served as current, the replaced
+        notice was). Resource: the report id; `details`: the surface and the patient id only.
+        """
+        for report_id in report_ids:
+            self._write_audit_entry(
+                "portal_replaced_report_read",
+                "report",
+                resource_id=str(report_id),
+                outcome="denied",
+                org_id=patient_session.org_id,
+                user_id=None,
+                details={"surface": surface, "patient_id": str(patient_session.patient_id)},
+            )
 
     def _audit_portal_withdrawn_reads(self, patient_session: "PatientSession", report_ids: list[Any], surface: str) -> None:
         """
@@ -11581,6 +11675,9 @@ class DataAccess:
         "       p.patient_id AS anchor_patient_id, "
         # r[8]: the withdrawal date, or NULL for a report that stands (DATA-16 / RPT-19; see above).
         + _PORTAL_REPORT_WITHDRAWN_AT_SQL
+        # r[9], r[10], r[11]: the replaced-report rule (see `_PORTAL_REPORT_REPLACED_COLUMNS_SQL`). Projections, like
+        # `withdrawn_at`: they choose no row.
+        + _PORTAL_REPORT_REPLACED_COLUMNS_SQL
         + " "
         + _PATIENT_INTERPRETATION_CHAIN
         + "JOIN reports rep       ON rep.org_id = i.org_id AND rep.interpretation_id = i.id "

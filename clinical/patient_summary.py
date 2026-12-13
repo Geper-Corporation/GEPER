@@ -83,16 +83,23 @@ def _shown_state(analysis_type: str, section_state: str, validation_state: str) 
 
 
 def build_summary(
-    documents: Iterable[Tuple[str, str, str]], withheld: Iterable[str] = (), under_doctor_review: Iterable[str] = ()
+    documents: Iterable[Tuple[str, str, str]],
+    withheld: Iterable[str] = (),
+    under_doctor_review: Iterable[str] = (),
+    panel_states: Mapping[str, str] | None = None,
 ) -> Dict[str, Any]:
     """The sealed-able body for one report. `documents` are (analysis_type, section_state, validation_state) of the report's LIVE result documents.
     `withheld` names layers no conclusion can be given for in this summary (for example outside the ordered panel); each is shown
     as unavailable, never as the engine's state.
     `under_doctor_review` names layers where a reviewer's upheld disagreement changed a classification: each is shown with the
     "doctor_review" sentence (your doctor is reviewing this result), never as the engine's state. It wins over `withheld`.
+    `panel_states` maps a layer to the state its findings within the ordered panel support, used in place of the engine's state
+    when findings outside the panel were left out (clinical/panel_scope.py::panel_small_variant_state). It goes through the same
+    clinical-validation rule as the engine's state, and `withheld` and `under_doctor_review` win over it.
     Raises ValueError on no document, an unknown analysis type, or a duplicate layer: nothing is guessed."""
     withheld = frozenset(withheld)
     under_doctor_review = frozenset(under_doctor_review)
+    panel_states = dict(panel_states or {})
     seen: Dict[str, Tuple[str, str]] = {}
     for analysis_type, section_state, validation_state in documents:
         if analysis_type not in gr.ANALYSIS_TYPES:
@@ -111,7 +118,8 @@ def build_summary(
         elif analysis_type in withheld:
             state = "unavailable"
         else:
-            state = _shown_state(analysis_type, *seen[analysis_type])
+            section_state, validation_state = seen[analysis_type]
+            state = _shown_state(analysis_type, panel_states.get(analysis_type, section_state), validation_state)
         items.append({"analysis_type": analysis_type, "title": LAYER_TITLES[analysis_type], "state": state, "text": STATE_TEXT[state]})
     return {"template_version": TEMPLATE_VERSION, "items": items, "next_steps": NEXT_STEPS, "limits": LIMITS}
 

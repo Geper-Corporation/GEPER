@@ -195,3 +195,94 @@ def report_scope_block(test_id: Any, test_name: str, genes: Sequence[str], withh
             + "."
         )
     return block
+
+
+# ── The small-variant result a panel-limited report states (owner rule, Dec 13: "use panel genes") ──────────────────────────
+#
+# When variants outside the panel were left out, the engine's small-variant layer state (computed over EVERY variant) may come
+# from a gene the report does not contain. The patient summary then states the result of the panel's variants instead, worked
+# out exactly as the final renderer recomputes the signed report's findings classification (geper/report/final_render_cli.py
+# with geper/report/findings_classification.py::classify_findings), then mapped to a layer state as the small-variant adapter
+# maps it (shared/genomic_result.py::small_variant_section_state). The clinical service does not import geper/ or shared/, so the
+# two rules are mirrored here in the standard library; clinical/tests/test_owner_rule_patient_summary_panel_genes.py checks both
+# mirrors against the originals so they cannot drift.
+
+_PLP = frozenset({"Pathogenic", "Likely Pathogenic"})
+_VUS = frozenset({"Uncertain Significance"})
+_BENIGN = frozenset({"Benign", "Likely Benign"})
+_NEGATIVE_ESTABLISHED = ("no_variants_in_validated_scope", "no_reportable_variants")
+#: the engine states a recompute may replace; `unavailable` and `not_tested` are run-level and stay as the engine wrote them
+_RECOMPUTABLE_STATES = frozenset({"positive", "uncertain", "negative"})
+
+
+def _variant_class(variant: Any) -> Any:
+    interp = variant.get("interpretation") if isinstance(variant, Mapping) else None
+    acmg = interp.get("acmg_evaluation") if isinstance(interp, Mapping) else None
+    cls = acmg.get("classification") if isinstance(acmg, Mapping) else None
+    return cls if isinstance(cls, str) and cls.strip() else None
+
+
+def panel_findings_category(document: Mapping[str, Any]) -> str:
+    """The findings category of a (panel-limited) run document's variants, with the run's own QC, run status, negative outcome and
+    calls not assessed: the category the final renderer writes into the signed report."""
+    negative = document.get("negative_result") if isinstance(document.get("negative_result"), Mapping) else {}
+    qc = document.get("qc_assessment") or negative.get("qc")
+    run_status = document.get("run_status")
+    negative_outcome = negative.get("outcome")
+    calls_not_assessed = document.get("vcf_calls_not_assessed")
+    plp = vus = benign = unclassified = 0
+    for variant in document.get("variants") or []:
+        cls = _variant_class(variant)
+        if cls in _PLP:
+            plp += 1
+        elif cls in _VUS:
+            vus += 1
+        elif cls in _BENIGN:
+            benign += 1
+        else:  # no class, or one this code does not know: never benign
+            unclassified += 1
+    qc_overall = qc.get("overall") if isinstance(qc, Mapping) else None
+    if qc_overall == "fail" or negative_outcome == "qc_failed":
+        return "qc_failed"
+    if (isinstance(run_status, Mapping) and run_status.get("status") == "degraded") or negative_outcome == "analysis_incomplete":
+        return "analysis_incomplete"
+    if plp and vus:
+        category = "mixed_pathogenic_and_vus"
+    elif plp:
+        category = "pathogenic_or_likely_pathogenic"
+    elif unclassified:
+        category = "insufficient_evidence"
+    elif vus:
+        category = "vus_only"
+    elif benign:
+        category = "no_reportable_findings"
+    else:
+        category = "no_findings"
+    if category in ("no_reportable_findings", "no_findings") and isinstance(calls_not_assessed, Mapping) and calls_not_assessed.get("total"):
+        return "analysis_incomplete"
+    return category
+
+
+def small_variant_state_from_category(category: Any, negative_outcome: Any) -> str:
+    """The layer state of a findings category (mirror of shared.genomic_result.small_variant_section_state): a negative only when
+    the negative-result pathway itself established one; anything unknown fails closed to `unavailable`."""
+    if category in ("pathogenic_or_likely_pathogenic", "mixed_pathogenic_and_vus"):
+        return "positive"
+    if category in ("vus_only", "insufficient_evidence"):
+        return "uncertain"
+    if category in ("no_reportable_findings", "no_findings") and negative_outcome in _NEGATIVE_ESTABLISHED:
+        return "negative"
+    return "unavailable"
+
+
+def panel_small_variant_state(scoped_document: Any, engine_state: str) -> str:
+    """The small-variant state a summary limited to the panel states, given the panel-limited run document and the engine's state
+    for the whole run. An engine `unavailable` or `not_tested` is kept (its reasons are run-level); a document that cannot be
+    read is `unavailable` (fail closed)."""
+    if engine_state not in _RECOMPUTABLE_STATES:
+        return engine_state
+    if not isinstance(scoped_document, Mapping) or not isinstance(scoped_document.get("variants"), list):
+        return "unavailable"
+    negative = scoped_document.get("negative_result")
+    negative_outcome = negative.get("outcome") if isinstance(negative, Mapping) else None
+    return small_variant_state_from_category(panel_findings_category(scoped_document), negative_outcome)

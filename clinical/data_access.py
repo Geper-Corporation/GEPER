@@ -9740,16 +9740,21 @@ class DataAccess:
         rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
         under_review = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
         # OWNER RULE: the patient is told only what the panel-limited report says. A layer whose findings cannot be limited to the
-        # ordered panel is shown as unavailable (never its engine state, which may come from a gene outside the panel), and so is
-        # the small-variant layer when any variant outside the panel was left out of the report. An order whose test lists no
-        # gene refuses (PanelNotRecordedError). An upheld disagreement still wins ("your doctor is reviewing this result").
-        withheld = self._panel_withheld_layers(session, report_id, [r[0] for r in rows])
+        # ordered panel is shown as unavailable (never its engine state, which may come from a gene outside the panel). The
+        # small-variant layer, when variants outside the panel were left out, states the result of the panel's variants (owner
+        # rule, Dec 13: "use panel genes"), worked out as the signed report's findings classification is recomputed. An order whose
+        # test lists no gene refuses (PanelNotRecordedError). An upheld disagreement still wins ("your doctor is reviewing this result").
+        engine_states = {r[0]: r[1] for r in rows}
+        withheld, panel_states = self._panel_summary_layers(session, report_id, engine_states)
         return _patient_summary.build_summary(
-            ((r[0], r[1], r[2]) for r in rows), withheld=withheld, under_doctor_review=under_review
+            ((r[0], r[1], r[2]) for r in rows), withheld=withheld, under_doctor_review=under_review, panel_states=panel_states
         )
 
-    def _panel_withheld_layers(self, session: Session, report_id: uuid.UUID, analysis_types: list[str]) -> tuple[str, ...]:
-        """The layers of a report that a summary limited to the ordered panel may not state (see `_build_patient_summary_body`)."""
+    def _panel_summary_layers(
+        self, session: Session, report_id: uuid.UUID, engine_states: dict[str, str]
+    ) -> tuple[tuple[str, ...], dict[str, str]]:
+        """(the layers a summary limited to the ordered panel may not state, the panel-limited state of the small-variant layer when
+        the panel changed what it covers). See `_build_patient_summary_body`."""
         row = self._query_one(
             "SELECT r.interpretation_id, i.run_document FROM reports r "
             "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id WHERE r.org_id = %s AND r.id = %s",
@@ -9758,9 +9763,10 @@ class DataAccess:
         if row is None:
             raise NotFoundError(f"Report {report_id} not found")
         document = json.loads(row[1]) if isinstance(row[1], (str, bytes)) else row[1]
-        _doc, panel, removed = self._reportable_document(session, row[0], document)
-        withheld: list[str] = ["small_variant"] if removed else []
-        if analysis_types:
+        scoped, panel, removed = self._reportable_document(session, row[0], document)
+        withheld: list[str] = []
+        small_variant_out_of_panel = removed
+        if engine_states:
             docs = self._query(
                 "SELECT g.analysis_type, g.document FROM reports rep "
                 "JOIN interpretations i ON i.org_id = rep.org_id AND i.id = rep.interpretation_id "
@@ -9774,9 +9780,17 @@ class DataAccess:
             )
             for analysis_type, layer in docs:
                 layer = json.loads(layer) if isinstance(layer, (str, bytes)) else layer
-                if not _panel_scope.layer_reportable_within_panel(layer, panel["genes"]):
+                if _panel_scope.layer_reportable_within_panel(layer, panel["genes"]):
+                    continue
+                if analysis_type == "small_variant":
+                    # The small-variant layer is the run document's variants: it is restated from the panel's variants below.
+                    small_variant_out_of_panel = True
+                else:
                     withheld.append(analysis_type)
-        return tuple(withheld)
+        panel_states: dict[str, str] = {}
+        if small_variant_out_of_panel and "small_variant" in engine_states:
+            panel_states["small_variant"] = _panel_scope.panel_small_variant_state(scoped, engine_states["small_variant"])
+        return tuple(withheld), panel_states
 
     PATIENT_SUMMARY_READ_ROLES = ("Interpreter", "Approver")
 

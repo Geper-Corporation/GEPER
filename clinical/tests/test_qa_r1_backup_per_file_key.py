@@ -1,6 +1,9 @@
 """QA round 1: every backup file is encrypted under its own derived key, so no two files can reuse a (key, nonce) pair; GEPBK1 files still restore."""
 
 import io
+import json
+import pathlib
+import subprocess
 import os
 import secrets
 import struct
@@ -78,3 +81,19 @@ def test_a_gepbk1_backup_with_the_wrong_key_is_named_as_such():
 def test_an_unknown_header_is_refused():
     with pytest.raises(BackupError, match="bad header"):
         _dec(b"GEPBK9\n" + bytes(60))
+
+
+def test_the_manifest_names_the_format_the_file_is_written_in(tmp_path, monkeypatch):
+    """QA round 2: a new backup's manifest must not call a GEPBK2 file "gepbk1"."""
+
+    def fake_run(argv, *args, **kwargs):
+        if argv[0] == "pg_dump" and "-f" in argv:
+            pathlib.Path(argv[argv.index("-f") + 1]).write_bytes(b"synthetic dump " * 1000)
+        return subprocess.CompletedProcess(argv, 0, b"pg_dump (PostgreSQL) 16", b"")
+
+    monkeypatch.setattr(bt, "_run", fake_run)
+    key = os.urandom(32)
+    target = bt.create_backup("synthetic", tmp_path, key)
+    manifest = json.loads(next(tmp_path.glob("*" + bt.MANIFEST_SUFFIX)).read_text())
+    header = target.read_bytes()[: len(bt.MAGIC)]
+    assert manifest["format"] == header.strip().decode().lower() == "gepbk2"

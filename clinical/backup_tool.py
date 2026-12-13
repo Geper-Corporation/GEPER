@@ -233,7 +233,7 @@ def create_backup(database: str, out_dir: pathlib.Path, key: bytes, now: Optiona
             facts = encrypt_stream(src, sink, key)
     os.chmod(target, 0o600)
     manifest = {
-        "format": "gepbk1",
+        "format": MAGIC.strip().decode().lower(),  # gepbk2: matches the file header
         "created_utc": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "file": target.name,
         "key_fingerprint": fingerprint(key),

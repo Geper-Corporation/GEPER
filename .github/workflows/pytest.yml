@@ -970,6 +970,10 @@ jobs:
       - name: Chromosome Explorer tests
         run: node --test frontend/chromosome-explorer/tests/explorer.test.mjs
 
+      # The GEPER support console's tests (plain `node --test`, no dependencies).
+      - name: GEPER support console tests
+        run: node --test frontend/support-console/tests/support.test.mjs
+
   # Known-vulnerability scan of every pinned set. `--no-deps --disable-pip` audits exactly the pins in the file (nothing is
   # resolved or installed). The geper image's floating packages (geper/requirements.constraints.txt covers only part of them) are
   # NOT scanned: a complete lock of that image does not exist yet (register OPS-N04).

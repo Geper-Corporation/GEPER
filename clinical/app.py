@@ -72,7 +72,7 @@ import psycopg.errors
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
-from clinical import migrate, trusted_proxies
+from clinical import migrate, support_tickets, trusted_proxies
 from clinical.conflict_handler import unique_violation_response
 from clinical.admin_endpoints import router as admin_router
 from clinical.clinic_endpoints import router as clinic_router
@@ -88,6 +88,7 @@ from clinical.portal_endpoints import router as portal_router
 from clinical.review_endpoints import router as review_router
 from clinical.workflow_endpoints import router as workflow_router
 from clinical.knowledge_endpoints import router as knowledge_router
+from clinical.support_endpoints import router as support_router
 
 _DSN_ENV = "CLINICAL_DSN"
 
@@ -178,6 +179,9 @@ _DOCS_ENABLED = os.environ.get(_DOCS_ENV, "").strip().lower() in {"1", "true", "
 # reason. The request-time parser silently drops what it cannot read, which would leave the service running with no trusted
 # proxy and nothing saying so (clinical/trusted_proxies.py). `/readyz` repeats the check.
 trusted_proxies.require_valid_configuration()
+# Migration 0049: the GEPER support contact (`CLINICAL_SUPPORT_EMAIL`, default support@geper.in) must be one email address, or the service REFUSES TO
+# START, with the setting's name. `/readyz` repeats the check.
+support_tickets.require_valid_configuration()
 
 # QA audit BE-005: a remote database DSN without sslmode=verify-full refuses to start (clinical/db_transport.py); `/readyz` repeats the check.
 from clinical import db_transport as _db_transport  # noqa: E402
@@ -302,6 +306,10 @@ app.include_router(workflow_router)
 # Migration 0047: Soma's knowledge base (prototype). Search for any staff role, upload by an Administrator, approval by an Approver; see
 # clinical/knowledge_endpoints.py. Procedure documents only, never patient data.
 app.include_router(knowledge_router)
+
+# Migration 0049: GEPER SUPPORT. A hospital's Administrator raises and follows support tickets with GEPER (`/admin/support/*`); see
+# clinical/support_endpoints.py. GEPER works them on the platform plane (clinical/platform_app.py), never here.
+app.include_router(support_router)
 
 # w162. THE ORDERING CLINICIAN'S SURFACE -- patient registration and consent,
 # the two acts that precede an order, and the THIRD prefix this service
@@ -469,6 +477,10 @@ def readyz() -> JSONResponse:
     proxy_problems = trusted_proxies.configuration_problems()
     if proxy_problems:
         return _not_ready("trusted_proxies_invalid", "; ".join(proxy_problems))
+    # Migration 0049: the GEPER support contact address (it also refuses to start the service).
+    support_problems = support_tickets.configuration_problems()
+    if support_problems:
+        return _not_ready("support_email_invalid", "; ".join(support_problems))
 
     # VF-11: an ambient S3 endpoint override (AWS_ENDPOINT_URL...) or the test-only override in a production configuration, or a
     # half-configured final-artefact store, is NOT READY. Pure configuration check: it does not touch the network.

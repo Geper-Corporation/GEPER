@@ -113,6 +113,8 @@ def test_ci_builds_the_slim_image_runs_it_unprivileged_and_proves_the_legacy_ima
     assert "bash bin/guard-tests.sh" in script and (REPO / "bin" / "guard-tests.sh").is_file()
     assert "node --test frontend/chromosome-explorer/tests/explorer.test.mjs" in script
     assert (REPO / "frontend" / "chromosome-explorer" / "tests" / "explorer.test.mjs").is_file()
+    assert "node --test frontend/support-console/tests/support.test.mjs" in script
+    assert (REPO / "frontend" / "support-console" / "tests" / "support.test.mjs").is_file()
 
 
 def test_the_audit_job_covers_both_clinical_locks_and_the_constraints_file(workflow):

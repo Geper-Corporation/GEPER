@@ -261,6 +261,7 @@ def conn(request):
         cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
         if precutover(request):
             # newest first: 0044 references `platform_operators`, which 0024 creates; 0042 and 0041 only add columns and a function body that the older rollbacks do not read
+            cur.execute(ROLLBACK_0024.with_name("0049_support_tickets.rollback.sql").read_text(encoding="utf-8"))  # references platform_operators
             cur.execute(ROLLBACK_0024.with_name("0045_record_provenance.rollback.sql").read_text(encoding="utf-8"))
             cur.execute(ROLLBACK_0024.with_name("0044_hospital_directory.rollback.sql").read_text(encoding="utf-8"))
             cur.execute(ROLLBACK_0024.with_name("0042_patient_login_phone.rollback.sql").read_text(encoding="utf-8"))

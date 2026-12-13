@@ -66,6 +66,7 @@ BUSINESS_UNIQUE = frozenset(
         ("patient_sessions", "patient_sessions_token_hash"),
         ("platform_operators", "platform_operators_email_unique"),
         ("platform_sessions", "platform_sessions_token_hash_unique"),
+        ("support_ticket_attachments", "support_ticket_attachments_one_per_ticket"),  # migration 0049: one file per ticket
         ("release_events", "release_events_portal_once"),
         ("report_final_artifacts", "uk_report_final_once"),
         ("report_legal_hold_events", "report_legal_hold_placed_once"),

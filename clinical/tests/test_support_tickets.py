@@ -105,8 +105,10 @@ def test_the_compose_file_and_env_example_carry_the_setting():
     compose = yaml.safe_load((ROOT / "docker-compose.clinical.yml").read_text(encoding="utf-8"))
     for name, service in compose["services"].items():
         environment = service.get("environment") or {}
-        if name == "clinical-api":
+        if name in ("clinical-api", "clinical-platform"):
             assert environment[ENV] == "${CLINICAL_SUPPORT_EMAIL:-}"
+            for other in ("CLINICAL_SUPPORT_MAIL_FROM", "CLINICAL_SUPPORT_CONSOLE_URL", "CLINICAL_STAFF_CONSOLE_URL"):
+                assert environment[other] == "${%s:-}" % other, (name, other)
         else:
             assert ENV not in environment, name
     example = (ROOT / ".env.clinical.example").read_text(encoding="utf-8")

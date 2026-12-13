@@ -980,7 +980,7 @@ the Administrator's support screen shows. A value that is not one plain email ad
 `support_email_invalid`. That address is also emailed when a hospital raises, replies on, closes or reopens a ticket, and the
 Administrator who raised a ticket is emailed when GEPER replies or sets it to waiting on the hospital, resolved or closed. The emails
 carry the reference, subject, hospital, status and a link, never the ticket's text or attachment. They use the sign-in codes' SMTP
-settings (`CLINICAL_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM`), which must reach the API for the hospital's acts and the platform
+account (`CLINICAL_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`) and come from `CLINICAL_SUPPORT_MAIL_FROM` (default: the support address), which must reach the API for the hospital's acts and the platform
 service for GEPER's; unset, nothing is sent and nothing fails. The links come from `CLINICAL_SUPPORT_CONSOLE_URL` and
 `CLINICAL_STAFF_CONSOLE_URL` (optional, https:// only). Tickets and routes: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.
 

@@ -126,3 +126,47 @@ def test_an_unknown_event_or_no_ticket_sends_nothing(sent):
 def test_the_email_only_field_is_removed_before_answering():
     view = sm.strip_notice_fields(_ticket())
     assert "notify_email" not in view and view["subject"] == "Reports page empty"
+
+
+def test_the_emails_come_from_the_support_address_by_default():
+    assert sm.mail_from({}) == "support@geper.in"
+    assert sm.mail_from({"CLINICAL_SUPPORT_EMAIL": "Help@GEPER.in"}) == "help@geper.in"
+    assert sm.mail_from({"CLINICAL_SMTP_FROM": "codes@example.org"}) == "support@geper.in"  # the sign-in codes' sender is not used
+
+
+def test_a_sender_setting_is_used_only_when_it_is_one_plain_address():
+    assert sm.mail_from({"CLINICAL_SUPPORT_MAIL_FROM": "no-reply@geper.in"}) == "no-reply@geper.in"
+    for bad in ("two@a.in, b@a.in", "Name <x@a.in>", "x@a.in\nBcc: y@b.in", "not-an-address"):
+        assert sm.mail_from({"CLINICAL_SUPPORT_MAIL_FROM": bad}) == "support@geper.in", bad
+
+
+def test_a_delivered_message_carries_the_support_sender(monkeypatch):
+    seen = []
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, context):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def send_message(self, message):
+            seen.append(message)
+
+    monkeypatch.setenv("CLINICAL_SMTP_HOST", "smtp.example.org")
+    monkeypatch.setenv("CLINICAL_SMTP_USER", "mailer@example.org")
+    monkeypatch.setenv("CLINICAL_SMTP_PASSWORD", "pw")
+    monkeypatch.delenv("CLINICAL_SUPPORT_MAIL_FROM", raising=False)
+    monkeypatch.delenv("CLINICAL_SUPPORT_EMAIL", raising=False)
+    monkeypatch.setattr(sm.smtplib, "SMTP", FakeSMTP)
+    sm._deliver("admin@hospital.example", "subject", "body")
+    assert seen[0]["From"] == "support@geper.in"

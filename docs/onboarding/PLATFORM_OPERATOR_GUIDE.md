@@ -458,3 +458,23 @@ platform session (`POST /platform/auth/login`, section 6). The platform role has
   audited because it shows subjects only. No subject, description, reply or file name is written to the audit log.
 * Ask hospitals not to send patient data. If a ticket holds some, do not copy it anywhere else. Reply asking them to remove it from
   future messages, and record it under your incident process.
+
+### 13.1 The first support staff, the sender address and the console's address
+
+GEPER support staff are platform operators: whoever works tickets signs in here like any operator, and there is no separate support
+account type. For the first phase GEPER support is one person, Kislay (`dev@geper.in`). That account is the FIRST bootstrap operator
+(section 4), created by the person themself, so no password ever exists anywhere but in their head:
+
+    docker compose -f docker-compose.clinical.yml --env-file .env.clinical --profile platform --profile ops run --rm clinical-platform-bootstrap \
+        --email dev@geper.in --display-name "Kislay" --operating-context "First GEPER support operator, <where you run this from>" --yes
+
+Then activate it with the printed code (`POST /platform/auth/activate/begin` and `/complete`) and choose the password and
+authenticator. Nothing in the code or the migrations creates this account: an account written into the repository would be one
+whose first password someone else knew. The bootstrap stays open for ONE more operator, the second custodian; until a second
+`operator_admin` exists, nobody can approve a new operator (a proposal and its approval need two different people, sections 4 and 5), so add the second custodian
+before the team grows.
+
+* The support emails come from `CLINICAL_SUPPORT_MAIL_FROM`, by default the support address `support@geper.in`, never from the
+  hospital Administrator's account. The SMTP account (`CLINICAL_SMTP_USER`) must be allowed to send as that address.
+* Put GEPER's support console on its own host name, for example `https://support.geper.in`, and set `CLINICAL_SUPPORT_CONSOLE_URL`
+  to it so the emails link there. It is GEPER's app, separate from the hospital's staff console (`CLINICAL_STAFF_CONSOLE_URL`).

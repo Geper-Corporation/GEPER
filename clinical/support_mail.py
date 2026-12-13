@@ -43,6 +43,10 @@ _log = logging.getLogger("clinical.support_mail")
 
 SUPPORT_CONSOLE_URL_ENV = "CLINICAL_SUPPORT_CONSOLE_URL"
 STAFF_CONSOLE_URL_ENV = "CLINICAL_STAFF_CONSOLE_URL"
+# The address the support emails come from. Unset, empty or not one plain address = the support address itself
+# (CLINICAL_SUPPORT_EMAIL, default support@geper.in), so they never come from a hospital's or a person's mailbox. The SMTP
+# account (CLINICAL_SMTP_USER) must be allowed to send as it; the sign-in codes keep their own CLINICAL_SMTP_FROM.
+MAIL_FROM_ENV = "CLINICAL_SUPPORT_MAIL_FROM"
 
 # The events, a closed set. Each names who is told (see the module docstring).
 CREATED = "created"
@@ -174,11 +178,20 @@ def recipients(
     return out
 
 
+def mail_from(environ: Optional[Mapping[str, str]] = None) -> str:
+    """Who the support emails are from: CLINICAL_SUPPORT_MAIL_FROM when it is one plain address, else the support address."""
+    env = os.environ if environ is None else environ
+    raw = (env.get(MAIL_FROM_ENV) or "").strip()
+    if raw and support_tickets.configuration_problems({support_tickets.SUPPORT_EMAIL_ENV: raw}) == []:
+        return raw.lower()
+    return support_tickets.support_email(env)
+
+
 def _deliver(to: str, subject: str, body: str) -> None:
-    """One message over STARTTLS, the sign-in codes' settings."""
+    """One message over STARTTLS, the sign-in codes' SMTP account, from `mail_from()`."""
     user = os.environ["CLINICAL_SMTP_USER"].strip()
     message = EmailMessage()
-    message["From"] = os.environ.get("CLINICAL_SMTP_FROM", "").strip() or user
+    message["From"] = mail_from()
     message["To"] = to
     message["Subject"] = subject
     message.set_content(body)

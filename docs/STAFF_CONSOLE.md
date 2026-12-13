@@ -40,7 +40,24 @@ patients (search, register with duplicate handling, MRN, corrected details, cons
 analysis requests), reports (interpretation, sign-off, signed files, release, corrected reports, history), corrected-report notices,
 exceptions, knowledge search and your account. Soma opens at `/soma` in its own tab; it is not framed.
 
-Not in this release, by the owner's choice: the Administrator screens and the audit log. They follow in a later change.
+Also in this release:
+
+* **Administration** (`#/admin`): staff directory, user detail (identity, roles with an authenticator code for Approver and
+  Administrator, disable, unlock, set-up code, two-administrator recovery, password reset invitation), invitations (token shown
+  once), patient portal logins, tests catalogue, organisation and system status (read only), activity, and the hospital network
+  ranges.
+* **GEPER support** (`#/support`): contact (support@geper.in), raise a ticket with an optional screenshot or log, the ticket thread,
+  reply, close and reopen.
+* **Audit and compliance** (`#/audit`): audit log, legal holds, data principal requests, breach incidents and their reports
+  (buttons say "Record that ..." because the console records events and files nothing), final report reconciliation.
+* **Retractions** (`#/retractions`) and **procedure documents** (`#/documents`: list, approve, retire). Uploading a document from the
+  console does not work yet: the API needs an embedding for every chunk, which only GEPER's ingest tool makes today.
+* **Hospital monitors only.** Below 1024 pixels wide the console hides itself and asks for a hospital workstation. Before sign-in it
+  asks `GET /auth/staff-network` and, outside the hospital's allowed networks, says so instead of showing the form.
+
+The interpretation review, sign-off and approval parts are left as they were for the owner to rework.
+
+The GEPER support console for GEPER's own staff is a separate app in `frontend/support-console/` (see its README).
 
 ## Decisions built in
 
@@ -176,5 +193,5 @@ GEPER's operators work the tickets in the platform console; see `docs/onboarding
 
 ## Tests
 
-`node --test frontend/staff-console/tests/foundation.test.mjs frontend/staff-console/tests/views.test.mjs` (also run in CI, in the
-deployment-files job).
+`node --test frontend/staff-console/tests/*.test.mjs` and `node --test frontend/support-console/tests/support.test.mjs` (both run
+in CI, in the deployment-files job).

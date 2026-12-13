@@ -12,7 +12,7 @@ export const SECTIONS = Object.freeze([
   { id: "exceptions", label: "Exceptions", roles: ["administrator", "orderer", "lab_technician", "interpreter", "approver", "auditor"] },
   { id: "knowledge", label: "Knowledge", any: ["knowledge.search", "knowledge.list"] },
   { id: "soma", label: "Soma assistant", any: ["knowledge.search"], href: "/soma", external: true },
-  { id: "retractions", label: "Retractions", any: ["report.approve"], roles: ["legal_and_privacy"] },
+  { id: "retractions", label: "Retractions", any: ["report.approve"], roles: ["auditor", "administrator"] },
   { id: "documents", label: "Procedure documents", any: ["knowledge.upload", "knowledge.approve", "knowledge.retire"] },
   { id: "admin", label: "Administration", roles: ["administrator"] },
   { id: "audit", label: "Audit and compliance", roles: ["auditor", "legal_and_privacy", "administrator"] },

@@ -113,8 +113,10 @@ def test_ci_builds_the_slim_image_runs_it_unprivileged_and_proves_the_legacy_ima
     assert "bash bin/guard-tests.sh" in script and (REPO / "bin" / "guard-tests.sh").is_file()
     assert "node --test frontend/chromosome-explorer/tests/explorer.test.mjs" in script
     assert (REPO / "frontend" / "chromosome-explorer" / "tests" / "explorer.test.mjs").is_file()
-    assert "node --test frontend/staff-console/tests/foundation.test.mjs frontend/staff-console/tests/views.test.mjs" in script
-    for name in ("foundation.test.mjs", "views.test.mjs"):
+    assert "node --test frontend/staff-console/tests/foundation.test.mjs frontend/staff-console/tests/views.test.mjs frontend/staff-console/tests/admin.test.mjs frontend/staff-console/tests/compliance.test.mjs" in script
+    assert "node --test frontend/support-console/tests/support.test.mjs" in script
+    assert (REPO / "frontend" / "support-console" / "tests" / "support.test.mjs").is_file()
+    for name in ("foundation.test.mjs", "views.test.mjs", "admin.test.mjs", "compliance.test.mjs"):
         assert (REPO / "frontend" / "staff-console" / "tests" / name).is_file()
 
 

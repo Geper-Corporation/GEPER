@@ -125,8 +125,9 @@ class TestStructure:
         # 144: 140 + 3 read-only staff-screen handlers (`staff_my_roles`, `list_reports`, `list_order_reports`) + `read_report_document` (staff UI route 3).
         # 147: 144 + 3 for staff UI route 4 (`create_analysis_request`, `read_analysis_request`, `list_sample_analysis_requests`).
         # 148: 147 + 1 for the admin version page (`read_system_update_status` on `admin_endpoints.py`).
-        # 149: 148 + 1 for correcting a patient's details (`update_patient_details` on `clinic_endpoints.py`).
-        assert count == 149, f"the census of route handlers changed: {count} (was 149)"
+        # 149: 148 + 1 for the patient MRN (`set_patient_mrn` on `clinic_endpoints.py`).
+        # 150: 149 + 1 for correcting a patient's details (`update_patient_details` on `clinic_endpoints.py`).
+        assert count == 150, f"the census of route handlers changed: {count} (was 150)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

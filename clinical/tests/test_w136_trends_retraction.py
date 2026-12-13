@@ -605,6 +605,11 @@ class TestTheHeldTrendsWorkIsNotServedHere:
             # not exist. (`GET /clinic/patients/{patient_id}/consents` shares the path already exempted above.)
             # Behavioural halves: `test_staff_read_endpoints.py::TestOrganisationIsolation` and `::TestTheRoleMatrix`.
             "/clinic/patients/{patient_id}",
+            # MRN (gap 3 of the staff-app check), on the SAME property: `PUT /clinic/patients/{patient_id}/mrn` is a STAFF route
+            # behind `_get_session` (the loop below PROVES it); `set_patient_mrn` gates on role first (Orderer), binds `org_id`
+            # from `Session.org_id`, is audited, reads no report, trend or retraction, and answers another organisation's
+            # patient as not found. Behavioural halves: `test_patient_mrn.py`.
+            "/clinic/patients/{patient_id}/mrn",
             # Closure sprint (AUTH-14). TWO ADMINISTRATOR-ONLY CREDENTIAL ROUTES name a patient LOGIN (not a patient's clinical
             # data) in the path: reset a patient's portal password and unlock it. They are staff routes (Administrator role gate
             # first, organisation from `Session.org_id`, a login of another organisation reads exactly like an invented id, the

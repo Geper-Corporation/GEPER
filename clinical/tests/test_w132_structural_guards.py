@@ -642,6 +642,8 @@ class TestTheRouteCensus:
             # the domain method, scoped to the session's organisation, and none takes an organisation.
             ("/clinic/patients", ("GET",)),
             ("/clinic/patients/{patient_id}", ("GET",)),
+            # The hospital record number (MRN), save and change (Orderer, audited); the list filters on it with `?mrn=`.
+            ("/clinic/patients/{patient_id}/mrn", ("PUT",)),
             # Correct a patient's details (Orderer, reason required, earlier values kept in `patient_detail_changes`, migration 0047).
             ("/clinic/patients/{patient_id}", ("PATCH",)),
             ("/clinic/patients/{patient_id}/consents", ("GET",)),
@@ -865,8 +867,9 @@ class TestTheRouteCensus:
         # 168: 164 + 3 read-only routes for the staff screens (`GET /auth/me/roles`, `GET /review/reports`, `GET /clinic/orders/{order_id}/reports`) + the report document a sign-off reads (`GET /review/reports/{report_id}/document`, staff UI route 3).
         # 171: 168 + 3 for staff UI route 4 (migration 0046: `POST`/`GET /lab/samples/{sample_id}/analysis-requests`, `GET /lab/analysis-requests/{request_id}`).
         # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`, the offline update status; founder decision 2026-12-12).
-        # 173: 172 + 1 for correcting a patient's details (`PATCH /clinic/patients/{patient_id}`, migration 0047).
-        assert len(census) == 173, census
+        # 173: 172 + 1 for the patient MRN (`PUT /clinic/patients/{patient_id}/mrn`).
+        # 174: 173 + 1 for correcting a patient's details (`PATCH /clinic/patients/{patient_id}`, migration 0047).
+        assert len(census) == 174, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

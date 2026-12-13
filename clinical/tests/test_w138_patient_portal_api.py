@@ -947,6 +947,11 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
             # and `TestBoundTenancy::test_cross_tenant_...`.
             "/admin/patient-logins/{patient_login_id}/password",
             "/admin/patient-logins/{patient_login_id}/unlock",
+            # MRN (gap 3 of the staff-app check). On the SAME property and nothing else: `PUT /clinic/patients/{patient_id}/mrn`
+            # is a STAFF route behind `clinical.endpoints._get_session` (the loop below PROVES it). `set_patient_mrn` gates on
+            # role first (Orderer), binds `org_id` from `Session.org_id`, is audited, and answers a patient of another
+            # organisation as not found. Behavioural halves: `test_patient_mrn.py`.
+            "/clinic/patients/{patient_id}/mrn",
         }
         assert exempt <= served, (
             f"the exemption names {sorted(exempt - served)}, which this app does not serve -- "

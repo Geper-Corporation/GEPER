@@ -275,3 +275,23 @@ def test_a_negative_result_block_is_kept_when_variants_are_left_out():
     scoped, removed = panel_scope.scope_run_document(negative, CARDIAC)
     assert removed is True and scoped["negative_result"] == negative["negative_result"]
     assert "findings_classification" not in scoped
+
+
+def test_the_panel_scope_the_final_render_writes_does_not_change_the_binding():
+    """The final render writes `report_scope` into the signed JSON; recording what was presented hashes that JSON, so the binding
+    must ignore it (in both copies of the binding), or a signed report could never record its presented artefacts."""
+    import importlib.util
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location(
+        "tool_report_binding", pathlib.Path(__file__).resolve().parents[2] / "geper" / "review" / "report_binding.py"
+    )
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    tool_binding_sha256 = tool.document_binding_sha256
+
+    document = {"assembly": "GRCh38", "variants": [_variant(1, "MYH7")], "variant_count": 1}
+    signed = json.loads(json.dumps(document))
+    signed["report_scope"] = panel_scope.report_scope_block("t-1", "Cardiomyopathy panel", list(CARDIAC))
+    assert document_binding_sha256(signed) == document_binding_sha256(document)
+    assert tool_binding_sha256(signed) == tool_binding_sha256(document) == document_binding_sha256(document)

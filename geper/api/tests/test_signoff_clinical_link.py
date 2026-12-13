@@ -44,8 +44,9 @@ import pytest
 
 from api.submission_worker import CLINICAL_LINK_FILENAME as WORKER_CLINICAL_LINK_FILENAME
 from clinical.data_access import AuthenticationError, AuthorizationError, DataAccess, SystemClock
+from clinical.tests.panel_fixture import record_panel
 from review import signoff as s
-from tests.test_signoff import _make_document
+from tests.test_signoff import _VARIANT_SPECS, _make_document
 from utils.exceptions import SignoffError
 
 
@@ -57,6 +58,9 @@ SIGNATORY_NAME = "Dr. A. Sharma, MD"
 SIGNATORY_REG = "MCI-12345"
 SIGNATORY_HOSPITAL = "ABC Diagnostics"
 HOSPITAL_B = "ABC Diagnostics"
+
+# The genes the synthetic run document reports on; the fixture test orders exactly this panel.
+FIXTURE_DOCUMENT_GENES = tuple(spec[4] for spec in _VARIANT_SPECS)
 
 # w119 fix 2's CLI signatory, whose password is stored as a real bcrypt hash.
 # Its own registration number: users_org_registration_number_unique forbids
@@ -135,6 +139,9 @@ def clinical(dao, clinical_conn):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", now),
         )
+    # Owner rule (clinical/panel_scope.py): a report is limited to the ordered panel, so the fixture test records the genes
+    # of the synthetic run document (tests/test_signoff.py::_VARIANT_SPECS).
+    record_panel(conn, org_id, test_id, admin_id, genes=FIXTURE_DOCUMENT_GENES)
     conn.commit()
     admin = dao.login("admin@org-a.test", org_id, "password")
 

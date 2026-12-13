@@ -1070,7 +1070,7 @@ class TestEveryOrganisationScopedTable:
         # guardian_authorisation_events), request periods (1: data_principal_request_period_versions) and the breach ledger (6: breach_incidents, breach_evidence,
         # breach_reports, breach_report_events, breach_affected_persons, breach_notice_deliveries)
         # MIGRATION 0040 (option B1): 59 -> 60; the new one is `patient_report_summaries`
-        assert len(tables) == 65 and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
+        assert len(tables) == 66 and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
             for t in tables
@@ -1114,8 +1114,9 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0044: `directory_listings` is closed to both roles, so the readable count does not change
         # MIGRATION 0045: `record_provenance` is read by both roles (written by neither): one more
         # MIGRATION 0046: `analysis_requests` is read by both roles: one more
+        # MIGRATION 0048: `patient_detail_changes` is read by both roles: one more
         # MIGRATION 0047: `knowledge_documents` and `knowledge_chunks` are read by both roles: two more
-        assert readable == (61 if role == "web" else 60)  # MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        assert readable == (62 if role == "web" else 61)  # MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1886,6 +1887,8 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 or (privilege == "UPDATE" and attname in ANALYSIS_REQUEST_STATUS_COLUMNS)
             ):
                 continue  # MIGRATION 0046 (staff UI route 4): a NEW table: both roles read and insert, and update the status columns only
+            if relname == "patient_detail_changes" and attname is None and privilege in ("SELECT", "INSERT"):
+                continue  # MIGRATION 0048: a NEW insert-only table: both roles read and insert, never UPDATE or DELETE
             if relname in KNOWLEDGE_TABLES and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (relname == "knowledge_documents" and privilege == "UPDATE" and attname in KNOWLEDGE_DOCUMENT_STATUS_COLUMNS)

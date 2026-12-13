@@ -1801,7 +1801,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 171: 168 + 3 for staff UI route 4 (the analysis requests, migration 0046).
         # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`).
         # 178: 172 + 1 for the patient MRN (`PUT /clinic/patients/{patient_id}/mrn`) + 5 for Soma's knowledge base (migration 0047).
-        assert len(served_routes(app)) == 178, served_routes(app)
+        # 179: 178 + 1 for correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
+        assert len(served_routes(app)) == 179, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

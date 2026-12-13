@@ -857,6 +857,23 @@ class PatientMrnSet(BaseModel):
     mrn: str
 
 
+class PatientDetailsUpdate(BaseModel):
+    """A correction: any of name, dob, sex (at least one), and the reason. Values are checked in the domain method, after its gate."""
+
+    model_config = ConfigDict(extra="forbid")
+    reason: str
+    name: Optional[str] = None
+    dob: Optional[str] = None
+    sex: Optional[str] = None
+
+
+class PatientDetailsUpdated(BaseModel):
+    patient_id: str
+    name: str
+    dob: str
+    sex: str
+
+
 class PatientPage(BaseModel):
     items: list[PatientView]
     total: int
@@ -1015,6 +1032,47 @@ def get_patient(
     if row is None:
         raise _not_found()
     return _patient_view(row)
+
+
+@router.patch(
+    "/patients/{patient_id}",
+    response_model=PatientDetailsUpdated,
+    summary="Correct a patient's name, date of birth or sex (Orderer; reason required; earlier values kept; audited)",
+    responses={
+        400: {"model": ErrorResponse, "description": "No field to change, nothing changed, a missing reason, or a bad name, date or sex"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
+        409: {"description": "The corrected details match another patient of this organisation; nothing was changed"},
+    },
+)
+def update_patient_details(
+    patient_id: str,
+    body: PatientDetailsUpdate,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PatientDetailsUpdated:
+    """`DataAccess.update_patient_details`, and nothing else. The earlier details and the reason go to `patient_detail_changes`."""
+    target = _target(patient_id)
+    try:
+        row = dao.update_patient_details(session, target, body.reason, name=body.name, dob=body.dob, sex=body.sex)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except PossibleDuplicatePatientError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": "The corrected details match another patient of this organisation. Nothing was changed.",
+                "candidates": [
+                    {"patient_id": str(c["patient_id"]), "created_at": c["created_at"].isoformat()} for c in exc.candidates
+                ],
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return PatientDetailsUpdated(patient_id=str(row["patient_id"]), name=row["name"], dob=_iso(row["dob"]), sex=row["sex"])
 
 
 @router.put(

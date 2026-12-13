@@ -184,6 +184,7 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", "/clinic/patients", {"name": "x", "dob": "1990-01-01", "sex": "F"}),
     ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/consents", {"scope": "testing"}),
     ("PUT", f"/clinic/patients/{_UNKNOWN_UUID}/mrn", {"mrn": "w139-1"}),  # the hospital record number (Orderer)
+    ("PATCH", f"/clinic/patients/{_UNKNOWN_UUID}", {"reason": "w139", "name": "x"}),  # correct a patient's details (Orderer)
     ("POST", f"/clinic/consents/{_UNKNOWN_UUID}/withdrawal", None),
     # w164. TOTP ENROLMENT. It is here for the reason every row above is, and
     # the derived comparison below is once again what said so -- it reported
@@ -1851,7 +1852,8 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 135: 132 + the three analysis-request routes (staff UI route 4, migration 0046).
         # 136: 135 + the admin version page (`GET /admin/system/update-status`, the offline update status).
         # 142: 136 + the patient MRN route (`PUT /clinic/patients/{patient_id}/mrn`) + Soma's knowledge base (migration 0047: search, upload, approve, list, retire).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 142, "a staff route left the list without being probed"
+        # 143: 142 + correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 143, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1886,7 +1888,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1136, observed  # 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1144, observed  # 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 

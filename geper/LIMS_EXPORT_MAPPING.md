@@ -273,6 +273,9 @@ cross-reference this export against those reports directly.
 | `variant.variant_allele_fraction_status` | `variant_allele_fraction_status` | derived | **Required; never `null`.** One of `"found"` (a real number is in the value column), `"not_run"` (nothing was ever measured -- the VCF carried no genotype columns, or FORMAT declared neither AD nor AF; this is an absence of measurement, NOT a fraction of zero), `"error"` (FORMAT was present but malformed/unusable for every sample), or `"multiple_samples"` (more than one sample carries a real fraction, so no single cell can represent them -- read the per-sample values from `geper_results.json`). This column is what makes the three empty-value cases distinguishable: `csv.DictWriter` writes `null` as an empty cell, so a consumer reading only the value column cannot tell "never measured" from "measurement failed". **A consumer must branch on this column, not on whether the value is blank.** |
 | `variant.variant_allele_fraction_sample` | -- | derived | The VCF sample column name the fraction came from. Present whenever the status is `"found"`, `null` otherwise -- a fraction never travels without the sample it was measured in, because an unlabelled number on a multi-sample run reads as though it applied to the whole record. |
 | `variant.variant_allele_fraction_reason` | -- | derived | Human-readable explanation of a non-`"found"` status, verbatim from the parser (e.g. which FORMAT field was malformed). `null` when a fraction was found. |
+| `variant.zygosity` | -- | `variants[i]["variant"]["zygosity"]["status"]` | `"heterozygous"` (one copy) \| `"homozygous"` (both copies) \| `"not_determined"`. Read from the single sample's GT only. Never `"hemizygous"`: the platform does not know the patient's sex, so a one-allele GT is `"not_determined"`. A document from before this field reads as `"not_determined"`. JSON export only (no CSV column, so existing CSV column positions are unchanged). |
+| `variant.zygosity_genotype` | -- | `variants[i]["variant"]["zygosity"]["genotype"]` | The GT text the zygosity was read from, e.g. `0/1`; `null` when there was none. |
+| `variant.zygosity_reason` | -- | `variants[i]["variant"]["zygosity"]["reason"]` | Why zygosity is not determined, or a note (e.g. the other copy is a different ALT allele); `null` otherwise. |
 
 ### Gene
 
@@ -429,3 +432,14 @@ When a real hospital/lab's LIMS spec is known:
    the crosswalk source: each row's "GEPER source" column is already the
    traceability audit a FHIR `Provenance`/`DiagnosticReport` mapping
    would need anyway.
+
+
+### Calls not assessed
+
+`calls_not_assessed` (top level of the JSON export; omitted when every call was assessed) carries `geper_results.json`'s
+`vcf_calls_not_assessed`: calls the sequencer could not make -- a no-call genotype (`./.`, `.`, or a partial one such as
+`0/.`) or a record whose FILTER is not `PASS`/`.`. They were not analysed, are never findings, and must never be read as a
+negative result. Fields: `total` and `by_reason` (exact counts; reasons `no_call`, `partial_no_call`, `failed_filter`),
+`calls` (each with chromosome, position, alleles, genotype, `vcf_filter_status`, `reasons`, `reason_text`; the parser lists
+at most the first 1000) and `calls_truncated`. The CSV has no per-call rows; the run-level sentence reaches every CSV row
+through `run_caveats`.

@@ -231,6 +231,38 @@ class LIMSVariant(BaseModel):
     variant_allele_fraction_status: str = _StageStatus.NOT_RUN.value  # found|not_run|error|multiple_samples
     variant_allele_fraction_sample: Optional[str] = None  # sample the fraction came from; never a bare number
     variant_allele_fraction_reason: Optional[str] = None
+    # Zygosity from the sample's GT (pipeline/vcf_parser.py::zygosity_for_allele): heterozygous | homozygous |
+    # not_determined. Never hemizygous: the platform does not know the patient's sex. A document from before this
+    # field reads as not_determined, never as a guessed zygosity.
+    zygosity: str = "not_determined"
+    zygosity_genotype: Optional[str] = None
+    zygosity_reason: Optional[str] = None
+
+
+class LIMSNotAssessedCall(BaseModel):
+    """One call the sequencer could not make (no-call GT, FILTER not PASS): listed, never a finding, never negative."""
+
+    model_config = ConfigDict(frozen=True)
+
+    chromosome: Optional[str] = None
+    position: Optional[int] = None
+    reference_allele: Optional[str] = None
+    alternate_allele: Optional[str] = None
+    genotype: Optional[str] = None
+    vcf_filter_status: Optional[str] = None
+    reasons: List[str] = []
+    reason_text: str = ""
+
+
+class LIMSCallsNotAssessed(BaseModel):
+    """`geper_results.json`'s `vcf_calls_not_assessed`: the exact count by reason and the listed calls."""
+
+    model_config = ConfigDict(frozen=True)
+
+    total: int
+    by_reason: Dict[str, int] = {}
+    calls: List[LIMSNotAssessedCall] = []
+    calls_truncated: bool = False
 
 
 class LIMSGene(BaseModel):
@@ -511,6 +543,9 @@ class LIMSExport(BaseModel):
     # Linked runs only (export_format_version 1.1.0). Excluded from the serialised export when None, so an
     # unlinked run's export is unchanged.
     report_status: Optional[LIMSReportStatus] = None
+    # RULE: calls the sequencer could not make, listed so a LIMS never reads the gap as a negative. Excluded from the
+    # serialised export when None (every call was assessed), so such a run's export is unchanged.
+    calls_not_assessed: Optional[LIMSCallsNotAssessed] = None
 
 
 # ---------------------------------------------------------------------------
@@ -606,6 +641,7 @@ def _variant(variant_result: Dict[str, Any]) -> LIMSVariant:
     norm = variant_result.get("normalization") or {}
     protein_hgvs, protein_hgvs_source = _protein_hgvs(variant_result)
     vaf, vaf_status, vaf_sample, vaf_reason = _variant_allele_fraction(variant_result)
+    zyg = v.get("zygosity") if isinstance(v.get("zygosity"), dict) else {}
     return LIMSVariant(
         chromosome=v.get("chrom"),
         position=v.get("pos"),
@@ -622,6 +658,37 @@ def _variant(variant_result: Dict[str, Any]) -> LIMSVariant:
         variant_allele_fraction_status=vaf_status,
         variant_allele_fraction_sample=vaf_sample,
         variant_allele_fraction_reason=vaf_reason,
+        zygosity=str(zyg.get("status") or "not_determined"),
+        zygosity_genotype=zyg.get("genotype"),
+        zygosity_reason=zyg.get("reason"),
+    )
+
+
+def _calls_not_assessed(document: Dict[str, Any]) -> Optional[LIMSCallsNotAssessed]:
+    from report.clinical_report_builder import not_assessed_reason_text
+
+    summary = document.get("vcf_calls_not_assessed")
+    if not isinstance(summary, dict) or not summary.get("total"):
+        return None
+    calls = [
+        LIMSNotAssessedCall(
+            chromosome=c.get("chrom"),
+            position=c.get("pos"),
+            reference_allele=c.get("ref"),
+            alternate_allele=c.get("alt"),
+            genotype=c.get("genotype"),
+            vcf_filter_status=c.get("filter"),
+            reasons=list(c.get("reasons") or []),
+            reason_text=not_assessed_reason_text(c),
+        )
+        for c in summary.get("calls") or []
+        if isinstance(c, dict)
+    ]
+    return LIMSCallsNotAssessed(
+        total=int(summary["total"]),
+        by_reason=dict(summary.get("by_reason") or {}),
+        calls=calls,
+        calls_truncated=bool(summary.get("calls_truncated")),
     )
 
 
@@ -957,6 +1024,7 @@ def build_lims_export(
         ),
         case_phenotype_ranking_active=any(f.case_prioritization is not None for f in findings),
         findings=findings,
+        calls_not_assessed=_calls_not_assessed(document),
     )
 
 
@@ -993,7 +1061,8 @@ def export_lims_json(
         logger.warning(f"LIMS JSON export to '{output_path}' blocked: {exc}")
         raise
     with open(output_path, "w", encoding="utf-8") as fh:
-        fh.write(export.model_dump_json(indent=2, exclude=None if export.report_status else {"report_status"}))
+        excluded = {name for name in ("report_status", "calls_not_assessed") if getattr(export, name) is None}
+        fh.write(export.model_dump_json(indent=2, exclude=excluded or None))
     logger.info(f"Wrote LIMS JSON export to '{output_path}' ({len(export.findings)} finding(s)).")
     return output_path
 

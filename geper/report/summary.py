@@ -81,6 +81,9 @@ from report.clinical_report_builder import (
     _consent_value_label,
     _offline_sources_caveat_text,
     unanalysed_records_caveat_text,
+    not_assessed_call_rows,
+    not_assessed_calls_caveat_text,
+    zygosity_text,
     _variant_hgvs_or_locus,
     _variant_reviewer_flags,
     # Relocated 2026-08-21 (A7): the QC vocabulary, thresholds and
@@ -1740,6 +1743,53 @@ def _multi_finding_observation_lines(document: Dict[str, Any], variants: List[Di
     return lines
 
 
+def build_not_assessed_flowables(
+    document: Dict[str, Any], styles: Dict[str, ParagraphStyle], limit: Optional[int] = None, more_note: str = ""
+) -> List[Any]:
+    """
+    RULE (owner's decision): the "Not assessed" section -- calls the sequencer could not make (no-call genotype, FILTER not
+    PASS), listed with their reason so the gap is never read as a clear result. Empty when every call was assessed.
+    `limit` caps the rows shown (the short report); `more_note` then says where the rest are. Shared by both PDFs, so
+    they cannot word it differently. Uses only the style names both stylesheets define.
+    """
+    caveat = not_assessed_calls_caveat_text(document)
+    if caveat is None:
+        return []
+    rows = not_assessed_call_rows(document)
+    shown = rows if limit is None else rows[:limit]
+    flow: List[Any] = [
+        KeepTogether(
+            [
+                Paragraph("Not Assessed", styles["SectionHeading"]),
+                Paragraph(esc(caveat), styles["BodyText"]),
+            ]
+        )
+    ]
+    if shown:
+        lbl, val = styles["TableLabel"], styles["TableValue"]
+        data = [[Paragraph("Position", lbl), Paragraph("Genotype (GT)", lbl), Paragraph("Reason", lbl)]]
+        data += [
+            [Paragraph(esc(r["locus"]), val), Paragraph(esc(r["genotype"]), val), Paragraph(esc(r["reason"]), val)]
+            for r in shown
+        ]
+        table = Table(data, colWidths=[62 * mm, 26 * mm, 82 * mm], hAlign="LEFT", repeatRows=1)
+        table.setStyle(
+            TableStyle(
+                [
+                    ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#cccccc")),
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eef2f6")),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ]
+            )
+        )
+        flow.append(Spacer(1, 2 * mm))
+        flow.append(table)
+    if len(shown) < len(rows) and more_note:
+        flow.append(Paragraph(esc(f"{len(rows) - len(shown)} more listed call(s) are not shown here. {more_note}"), styles["BodyText"]))
+    flow.append(Spacer(1, 3 * mm))
+    return flow
+
+
 def _build_clinician_summary_flowables(
     document: Dict[str, Any],
     variants: List[Dict[str, Any]],
@@ -1833,6 +1883,9 @@ def _build_clinician_summary_flowables(
     unanalysed_caveat = unanalysed_records_caveat_text(document)
     if unanalysed_caveat:
         attention_lines.append(unanalysed_caveat)
+    not_assessed_caveat = not_assessed_calls_caveat_text(document)
+    if not_assessed_caveat:
+        attention_lines.append(esc(not_assessed_caveat + " See the Not Assessed section."))
     qc_caveat = qc_unresolved_caveat_text(document)
     if qc_caveat:
         attention_lines.append(esc(qc_caveat))
@@ -1874,6 +1927,7 @@ def _build_clinician_summary_flowables(
             )
         )
 
+    flow.extend(build_not_assessed_flowables(document, styles))
     flow.append(PageBreak())
     return flow
 
@@ -2063,6 +2117,7 @@ def _build_variant_section(idx: int, variant_result: Dict[str, Any], styles: Dic
             styles["BodyText"],
         )
     )
+    flow.append(Paragraph(f"<b>Zygosity:</b> {esc(zygosity_text(variant_result))}", styles["BodyText"]))
 
     # Round 14, B2: per-finding, not report-level -- see
     # report/report_generator.py's identical placement/reasoning.

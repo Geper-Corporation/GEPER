@@ -61,7 +61,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from component_identity import SHORT_NAME
 from pipeline.acmg_rules import mtdna_interpretation_disclaimer_short
@@ -79,6 +79,7 @@ from report.clinical_report_builder import (
     _consent_value_label,
     _offline_sources_caveat_text,
     unanalysed_records_caveat_text,
+    zygosity_text,
     _variant_hgvs_or_locus,
     _variant_reviewer_flags,
     DATA_ATTRIBUTION_HEADING,
@@ -107,11 +108,16 @@ from report.summary import (
     classification_cell_text,
     classification_changing_override,
     engine_summary_suppressed,
+    build_not_assessed_flowables,
 )
 from utils.logger import get_logger
 from utils.timezone_utils import format_ist, format_ist_from_iso
 
 logger = get_logger(__name__)
+
+# The short report lists at most this many not-assessed calls; the full report and the JSON list all of them (up to the
+# parser's own cap, which the caveat sentence states when reached).
+SHORT_NOT_ASSESSED_ROWS = 25
 
 _NAVY = colors.HexColor("#1a3c5e")
 _GRID = colors.HexColor("#cccccc")
@@ -611,6 +617,9 @@ def _build_variant_block(idx: int, variant_result: Dict[str, Any], styles: Dict[
         for err in stage_errors:
             flow.append(Paragraph(f"Warning: {esc(err)}", styles["StatusError"]))
 
+    # Zygosity from GT (after the stage-error lines, which stay directly under the result strip).
+    flow.append(Paragraph(f"Zygosity: {esc(zygosity_text(variant_result))}", styles["BodyText"]))
+
     # Round 14, B2: per-finding, not report-level -- see
     # report/report_generator.py's identical placement/reasoning. Uses
     # the SHORT disclaimer text (no criterion counts) for this report's
@@ -697,9 +706,8 @@ def _build_signoff_block(styles: Dict[str, ParagraphStyle]) -> List[Any]:
     Only the heading + signature table are wrapped in `KeepTogether`
     (so a signature line itself never splits across a page break); the
     trailing disclaimer paragraph is intentionally left outside that
-    atomic unit. It is plain legal boilerplate that reads fine even if
-    it starts on the next page or word-wraps across a page boundary,
-    and folding it into the same KeepTogether as the signature table
+    atomic unit. It is kept whole on its own (it may start on the next
+    page, but a page break never cuts it in two), and folding it into the same KeepTogether as the signature table
     was inflating the block's "must all fit together" height by the
     disclaimer's own ~40pt for no visual benefit -- on a page with
     genuine but tight remaining room (e.g. a 5-variant run), that was
@@ -708,6 +716,7 @@ def _build_signoff_block(styles: Dict[str, ParagraphStyle]) -> List[Any]:
     """
     line = "_" * 32
     lbl, val = styles["SignoffRole"], styles["TableValue"]
+    disclaimer = Paragraph(_DISCLAIMER_LABEL + RESEARCH_USE_DISCLAIMER, styles["Footnote"])
     table = Table(
         [
             [Paragraph(_SIGNOFF_ROLES[0], lbl), Paragraph(_SIGNOFF_ROLES[1], lbl)],
@@ -738,16 +747,28 @@ def _build_signoff_block(styles: Dict[str, ParagraphStyle]) -> List[Any]:
             ]
         ),
         Spacer(1, 3 * mm),
-        Paragraph(
-            _DISCLAIMER_LABEL + RESEARCH_USE_DISCLAIMER,
-            styles["Footnote"],
-        ),
+        # The disclaimer may start on the next page, but a page break never cuts it in two (the running "DRAFT" footer
+        # would otherwise land in the middle of the legal sentence).
+        _RoomFor(disclaimer),
+        disclaimer,
         Spacer(1, 2 * mm),
         Paragraph(
             ISO_RESEARCH_ELEMENT,
             styles["Footnote"],
         ),
     ]
+
+
+class _RoomFor(CondPageBreak):
+    """A page break that happens only when the next flowable would not fit whole in the room left on this page."""
+
+    def __init__(self, flowable) -> None:
+        super().__init__(0)
+        self._flowable = flowable
+
+    def wrap(self, availWidth, availHeight):
+        self.height = self._flowable.wrap(availWidth, availHeight)[1]
+        return super().wrap(availWidth, availHeight)
 
 
 def _make_page_decoration(header_label: str):
@@ -904,6 +925,12 @@ def generate_short_pdf(
     if unanalysed_caveat:
         story.append(Paragraph("! " + esc(unanalysed_caveat), styles["Flag"]))
         story.append(Spacer(1, 1.5 * mm))
+    # RULE: calls the sequencer could not make, listed so the gap is never read as clear.
+    story.extend(
+        build_not_assessed_flowables(
+            document, styles, limit=SHORT_NOT_ASSESSED_ROWS, more_note="The full report lists the rest."
+        )
+    )
     qc_caveat = qc_unresolved_caveat_text(document)
     if qc_caveat:
         story.append(Paragraph("! " + esc(qc_caveat), styles["Flag"]))

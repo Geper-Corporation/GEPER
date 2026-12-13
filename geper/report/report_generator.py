@@ -30,6 +30,9 @@ from report.clinical_report_builder import (
     _consent_value_label,
     _offline_sources_caveat_text,
     unanalysed_records_caveat_text,
+    not_assessed_calls_caveat_text,
+    not_assessed_markdown_lines,
+    zygosity_text,
     _variant_hgvs_or_locus,
     _variant_reviewer_flags,
     variant_allele_fraction_text,
@@ -341,6 +344,13 @@ class ReportGenerator:
         lines.append("---")
         lines.append("")
 
+        # RULE: calls the sequencer could not make are listed, never read as clear.
+        not_assessed = not_assessed_markdown_lines(json_document)
+        if not_assessed:
+            lines.extend(not_assessed)
+            lines.append("---")
+            lines.append("")
+
         lines.extend(self._render_provenance(json_document))
         lines.append("---")
         lines.append("")
@@ -415,6 +425,9 @@ class ReportGenerator:
         unanalysed_caveat = unanalysed_records_caveat_text(json_document)
         if unanalysed_caveat:
             attention.append(unanalysed_caveat)
+        not_assessed_caveat = not_assessed_calls_caveat_text(json_document)
+        if not_assessed_caveat:
+            attention.append(not_assessed_caveat + " See the Not Assessed section.")
         qc_caveat = qc_unresolved_caveat_text(json_document)
         if qc_caveat:
             attention.append(qc_caveat)
@@ -695,6 +708,7 @@ class ReportGenerator:
         # 'n/a'` would print a genuine 0% allele fraction as "n/a", and an
         # absence and a real zero are exactly what must stay apart here.
         lines.append(f"- **Allele fraction (this sample):** {variant_allele_fraction_text(result)}")
+        lines.append(f"- **Zygosity:** {zygosity_text(result)}")
         lines.append("")
 
         # Round 14, B2: per-finding, not report-level -- a reviewer reads

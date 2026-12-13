@@ -27,6 +27,13 @@ def _unanalysed_caveat(summary: Optional[Dict[str, Any]]) -> List[str]:
     return [text] if text else []
 
 
+def _not_assessed_caveat(summary: Optional[Dict[str, Any]]) -> List[str]:
+    from report.clinical_report_builder import not_assessed_calls_caveat_text
+
+    text = not_assessed_calls_caveat_text({"vcf_calls_not_assessed": summary})
+    return [text] if text else []
+
+
 class JSONResultBuilder:
     """Builds the unified JSON output document for a GEPER run."""
 
@@ -45,6 +52,7 @@ class JSONResultBuilder:
         report_revision: Optional[Dict[str, Any]] = None,
         run_fingerprint: Optional[Dict[str, Any]] = None,
         vcf_records_not_analysed: Optional[Dict[str, Any]] = None,
+        vcf_calls_not_assessed: Optional[Dict[str, Any]] = None,
     ):
         self.input_vcf_path = input_vcf_path
         # Identity of the input this document was produced from (pipeline/resume_guard.py): resume reuses a document only if
@@ -52,6 +60,9 @@ class JSONResultBuilder:
         self.run_fingerprint = run_fingerprint
         # PIPE-04: records the VCF parser could not analyse (summary from VCFParser.unanalysed_summary()); None = none skipped.
         self.vcf_records_not_analysed = vcf_records_not_analysed
+        # RULE: calls the sequencer could not make (no-call GT, FILTER not PASS) -- VCFParser.not_assessed_summary(); never
+        # analysed, listed as "not assessed". None = every call was assessed.
+        self.vcf_calls_not_assessed = vcf_calls_not_assessed
         # Genome reference build resolved by the orchestrator's assembly
         # preflight (`validate_assembly`, from the VCF header and/or
         # --assembly) -- previously computed and used internally for
@@ -365,8 +376,11 @@ class JSONResultBuilder:
             # are queued to join it. Appending to a list is additive for
             # every existing consumer; widening a string to a list later
             # would be a breaking type change.
-            "caveats": [RESEARCH_USE_DISCLAIMER] + _unanalysed_caveat(self.vcf_records_not_analysed),
+            "caveats": [RESEARCH_USE_DISCLAIMER]
+            + _unanalysed_caveat(self.vcf_records_not_analysed)
+            + _not_assessed_caveat(self.vcf_calls_not_assessed),
             "vcf_records_not_analysed": self.vcf_records_not_analysed,
+            "vcf_calls_not_assessed": self.vcf_calls_not_assessed,
             # Run-level sequencing/alignment QC -- see this class's own
             # `self.qc_metrics` comment for why it belongs in the
             # document and not only in a renderer argument. `None` when

@@ -1019,8 +1019,12 @@ class GeperPipeline:
         unanalysed = parser.unanalysed_summary()
         if unanalysed is not None and max_variants is not None:
             unanalysed["partial"] = True  # counted only over the records read before --max-variants stopped the parse
+        not_assessed = parser.not_assessed_summary()
+        if not_assessed is not None and max_variants is not None:
+            not_assessed["partial"] = True
         result_builder = JSONResultBuilder(
             vcf_records_not_analysed=unanalysed,
+            vcf_calls_not_assessed=not_assessed,
             run_fingerprint=run_fingerprint,
             input_vcf_path=vcf_path,
             assembly=self.sequence_context_gen.assembly,
@@ -1170,6 +1174,7 @@ class GeperPipeline:
             json_document.get("variants", []),
             qc_assessment=result_builder.qc_assessment,
             run_status=result_builder.run_status,
+            calls_not_assessed=json_document.get("vcf_calls_not_assessed"),
         )
         json_document["findings_classification"] = result_builder.findings_classification
 
@@ -1303,6 +1308,7 @@ class GeperPipeline:
             pipeline_version=self.geper_code_version,
             run_status=None,
             records_not_analysed=parser.unanalysed_summary(),
+            calls_not_assessed=parser.not_assessed_summary(),
             variants=variants,
             provenance=self.provenance.to_list() if self.provenance is not None else [],
         )

@@ -108,6 +108,28 @@ class GeperSessionCheck:
         return {"user_id": user_id, "org_id": org_id}
 
 
+    def roles(self, token):
+        """The staff member's own GEPER roles (`GET /auth/me/roles`), asked fresh each time. Empty when unknown."""
+        if not token:
+            return []
+        try:
+            response = self._http.get(self.base_url + "/auth/me/roles", headers={"Authorization": f"Bearer {token}"},
+                                      timeout=TIMEOUT, allow_redirects=False)
+        except requests.RequestException:
+            log.warning("GEPER could not be reached to check a staff member's roles.")
+            return []
+        if response.status_code != 200:
+            return []
+        try:
+            roles = response.json()["roles"]
+        except (ValueError, KeyError, TypeError):
+            return []
+        return [str(r) for r in roles] if isinstance(roles, list) else []
+
+
+ADMINISTRATOR = "Administrator"
+
+
 class UsageLog:
     """Append-only JSON lines. No question text, answers or patient names."""
 

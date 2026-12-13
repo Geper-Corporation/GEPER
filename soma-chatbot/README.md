@@ -169,6 +169,9 @@ In hospital mode Soma has no sign-in of its own. It uses the GEPER session the s
 - Soma reads the session from GEPER's staff cookie (`clinical_session`). The browser sends that cookie only to GEPER's own host name, so **the proxy must serve Soma on the same host as GEPER and the staff app**: route `/soma`, `/api/`, `/static/` and `/ext/` to Soma, and everything else to GEPER and the staff app. Neither GEPER nor the staff app may use those paths. Staff open Soma at `https://<geper-host>/soma`. Set `SOMA_WEB_PUBLIC_HOSTS` to that host name.
 - Soma's own sign-in and sign-out (`/api/geper/login`, `/api/geper/logout`) answer 409 `sign_in_through_staff_app`. Soma never ends the GEPER session; signing out of the staff app ends Soma's access too.
 - Each staff session gets its own workspace. GEPER decides what that person may read, including which hospital's patients, because Soma calls GEPER with their own session.
+- A new sign-in never signs out somebody who is still using Soma. Soma serves at most `SOMA_WEB_MAX_SESSIONS` people at once (default 10); only sessions past their idle or 12-hour limit make room, and otherwise the newcomer gets 503 `soma_full` and can try again later.
+- The model is shared by every staff member, so only a GEPER Administrator can change it (Soma asks GEPER's `GET /auth/me/roles` each time). Anyone else gets 403 `administrator_required`.
+- All uploaded VCFs together may hold at most `SOMA_WEB_MAX_HELD_VARIANTS` variants in memory (default 1,000,000, about five full-size files), across every person and conversation. A file over that total is refused with 507 `upload_memory_full` and not kept; closing a file or a conversation frees its room.
 - Each `/api/` request is written to `SOMA_USAGE_LOG` as one JSON line: time (UTC), GEPER user id, organisation id, method, path and result code. The log holds no question text, answer, search text or patient name. The compose file keeps it in `/srv/soma/usage-log`; back it up with GEPER's audit records.
 
 Set `SOMA_REQUIRE_GEPER_SESSION=0` only for a single-user computer, where Soma's own GEPER sign-in form is used instead.
@@ -215,6 +218,8 @@ Trying it yourself: [docs/LAPTOP_AND_CLOUD_GPU.md](docs/LAPTOP_AND_CLOUD_GPU.md)
 | `SOMA_ALLOW_REMOTE_OLLAMA` | unset; set to `1` only for an approved model server |
 | `SOMA_CLINVAR_DB` | `data\clinvar_snapshot.sqlite` |
 | `SOMA_WEB_PORT` | `8765` |
+| `SOMA_WEB_MAX_SESSIONS` | `10` |
+| `SOMA_WEB_MAX_HELD_VARIANTS` | `1000000` |
 | `SOMA_MEMORY_DB` | `data\soma_memory.sqlite` |
 | `SOMA_NUM_CTX` | `16384` |
 

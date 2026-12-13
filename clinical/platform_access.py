@@ -234,6 +234,7 @@ _REASONS = frozenset(
         "support_ticket_closed",
         "support_status_unchanged",
         "support_assignment_unchanged",
+        "support_access_not_granted",
     }
 )
 #: constraint name -> the reason a 23505 is reported as
@@ -1185,6 +1186,22 @@ class PlatformAccess:
     def set_support_status(self, op: PlatformSession, ticket_id: uuid.UUID, status: str) -> Dict[str, Any]:
         self._bound(op)
         return self._value("SELECT platform_support_set_status(%s, %s)", (ticket_id, status))
+
+    # ── support access (migration 0049): READ ONLY, and only while the hospital's Administrator has allowed it on this ticket. Without a
+    # live grant each call is `support_access_not_granted` (403). None of them can reach patient records, reports or samples, and each
+    # writes a row to THAT hospital's audit trail with the ticket, the grant and the operator ─────────────────────────────────────────
+
+    def support_access_settings(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_support_access_settings(%s)", (ticket_id,))
+
+    def support_access_users(self, op: PlatformSession, ticket_id: uuid.UUID) -> List[Dict[str, Any]]:
+        self._bound(op)
+        return self._value("SELECT platform_support_access_users(%s)", (ticket_id,)) or []
+
+    def support_access_errors(self, op: PlatformSession, ticket_id: uuid.UUID, days: int = 7, limit: int = 100) -> List[Dict[str, Any]]:
+        self._bound(op)
+        return self._value("SELECT platform_support_access_errors(%s, %s, %s)", (ticket_id, days, limit)) or []
 
     def list_support_assignees(self, op: PlatformSession) -> List[Dict[str, Any]]:
         """The ACTIVE operators a ticket can be assigned to (id and display name only)."""

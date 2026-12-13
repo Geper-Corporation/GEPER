@@ -1281,6 +1281,68 @@ class SupportTicketOut(BaseModel):
     assigned_at: Optional[_dt.datetime] = None
     attachment: Optional[SupportAttachmentOut] = None
     messages: List[SupportMessageOut]
+    #: the hospital's live grant of read access on this ticket, or null (then the `/access/*` reads are 403 `support_access_not_granted`)
+    support_access: Optional["SupportAccessOut"] = None
+
+
+class SupportAccessOut(BaseModel):
+    grant_id: uuid.UUID
+    granted_by_name: Optional[str] = None
+    granted_at: _dt.datetime
+    expires_at: _dt.datetime
+
+
+class SupportAccessSettingsOut(BaseModel):
+    org_id: uuid.UUID
+    name: str
+    org_code: Optional[str] = None
+    status: str
+    timezone: Optional[str] = None
+    address_line1: Optional[str] = None
+    address_line2: Optional[str] = None
+    city: Optional[str] = None
+    region: Optional[str] = None
+    postal_code: Optional[str] = None
+    country: Optional[str] = None
+    general_email: Optional[str] = None
+    deployment_label: Optional[str] = None
+    deployment_notes: Optional[str] = None
+    created_at: _dt.datetime
+    updated_at: Optional[_dt.datetime] = None
+
+
+class SupportAccessUserOut(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    full_name: Optional[str] = None
+    disabled: bool
+    is_system_account: bool
+    locked: bool
+    locked_until: Optional[_dt.datetime] = None
+    failed_login_attempts: Optional[int] = None
+    mfa_enrolled: bool
+    password_reset_required: bool
+    created_at: _dt.datetime
+    roles: List[str]
+
+
+class SupportAccessUserListOut(BaseModel):
+    users: List[SupportAccessUserOut]
+
+
+class SupportAccessErrorOut(BaseModel):
+    timestamp: _dt.datetime
+    action: str
+    resource_type: Optional[str] = None
+    outcome: Optional[str] = None
+    actor_role: Optional[str] = None
+
+
+class SupportAccessErrorListOut(BaseModel):
+    errors: List[SupportAccessErrorOut]
+
+
+SupportTicketOut.model_rebuild()
 
 
 class SupportAssigneeOut(BaseModel):
@@ -1420,3 +1482,54 @@ def set_support_status(
     with _operator(token) as (access, op):
         row = access.set_support_status(op, ticket_id, payload.status)
     return _support_ticket(row, support_mail.GEPER_STATUS)
+
+
+# ── support access: what the hospital's Administrator has allowed on ONE ticket, for a few hours. READ ONLY; never patient records, reports
+# or samples (the database functions cannot reach those tables); each read is in that hospital's audit trail with the ticket and the grant.
+
+_ACCESS_REFUSALS: Dict[Union[int, str], Dict[str, Any]] = {
+    401: {"description": "Authentication failed"},
+    403: {"description": "`support_access_not_granted`: the hospital has not allowed access on this ticket, or it has ended or expired"},
+    404: {"description": "No such ticket"},
+}
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/access/settings",
+    response_model=SupportAccessSettingsOut,
+    summary="The hospital's settings, while it allows support access on this ticket (audited)",
+    responses=_ACCESS_REFUSALS,
+)
+def support_access_settings(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportAccessSettingsOut:
+    with _operator(token) as (access, op):
+        row = access.support_access_settings(op, ticket_id)
+    return SupportAccessSettingsOut(**row)
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/access/users",
+    response_model=SupportAccessUserListOut,
+    summary="The hospital's staff accounts and their sign-in state, while it allows support access on this ticket (audited)",
+    responses=_ACCESS_REFUSALS,
+)
+def support_access_users(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportAccessUserListOut:
+    with _operator(token) as (access, op):
+        rows = access.support_access_users(op, ticket_id)
+    return SupportAccessUserListOut(users=[SupportAccessUserOut(**r) for r in rows])
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/access/errors",
+    response_model=SupportAccessErrorListOut,
+    summary="The hospital's recent failed and refused actions (no record ids or details), while it allows support access (audited)",
+    responses=_ACCESS_REFUSALS,
+)
+def support_access_errors(
+    ticket_id: uuid.UUID,
+    days: int = Query(default=7, ge=1, le=30),
+    limit: int = Query(default=100, ge=1, le=500),
+    token: Optional[str] = Depends(_cookie),
+) -> SupportAccessErrorListOut:
+    with _operator(token) as (access, op):
+        rows = access.support_access_errors(op, ticket_id, days, limit)
+    return SupportAccessErrorListOut(errors=[SupportAccessErrorOut(**r) for r in rows])

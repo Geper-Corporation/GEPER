@@ -18,10 +18,20 @@
 -- (`_platform_audit`, actor_role 'PlatformOperator') with no ticket text in it. Working a ticket gives an operator no access to any patient,
 -- order, sample or report.
 --
+-- SUPPORT ACCESS (`support_access_grants`). GEPER support has NO standing view of any hospital. When a ticket needs it, the hospital's
+-- Administrator presses "Allow support access" on THAT ticket: one grant, for a few hours (the application's setting, 1 to 24 hours), which the
+-- Administrator can end at any time and which ends by itself when it expires or the ticket is closed. While a grant is live, any active operator
+-- can READ three things of that one hospital through `platform_support_access_*`: its settings (the organisation's profile), its staff accounts
+-- (name, email, roles, disabled, locked, MFA enrolled; never a password, TOTP secret or code) and its error log (the audit rows whose outcome
+-- is not `success`: when, which action, which kind of record, the outcome and the actor's role; never the record's id, the details or the
+-- address). Nothing else: no function here reads a patient, order, sample, report, consent or interpretation table, and the platform role holds
+-- no privilege on any of them, grant or no grant. Every read writes an audit row in the hospital's trail naming the ticket, the grant and the
+-- operator; the grant and its end are audited on the hospital side (DataAccess).
+--
 -- PATIENT DATA. Tickets are not meant to hold patient data; the API shows a warning and the description is free text the database does not
 -- inspect. The audit rows never carry a subject, description, reply or file name.
 --
--- ROLLBACK: clinical/migrations_rollback/0049_support_tickets.rollback.sql (refuses while any ticket exists).
+-- ROLLBACK: clinical/migrations_rollback/0049_support_tickets.rollback.sql (refuses while any ticket or grant exists).
 --
 -- MIGRATION-ASSERT: to_regclass('support_tickets') IS NOT NULL AND to_regclass('support_ticket_messages') IS NOT NULL AND to_regclass('support_ticket_attachments') IS NOT NULL
 -- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name IN ('support_tickets', 'support_ticket_messages', 'support_ticket_attachments') AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth', 'clinical_platform') AND privilege_type IN ('DELETE', 'TRUNCATE'))
@@ -30,6 +40,8 @@
 -- MIGRATION-ASSERT: NOT has_any_column_privilege('clinical_platform', 'support_tickets', 'SELECT') AND NOT has_any_column_privilege('clinical_platform', 'support_ticket_messages', 'SELECT') AND NOT has_any_column_privilege('clinical_platform', 'support_ticket_attachments', 'SELECT')
 -- MIGRATION-ASSERT: has_function_privilege('clinical_platform', 'platform_support_reply(uuid,text)', 'EXECUTE') AND NOT has_function_privilege('clinical_web', 'platform_support_reply(uuid,text)', 'EXECUTE')
 -- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('support_tickets', 'support_ticket_messages', 'support_ticket_attachments') AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 3
+-- MIGRATION-ASSERT: to_regclass('support_access_grants') IS NOT NULL AND NOT has_any_column_privilege('clinical_platform', 'support_access_grants', 'SELECT') AND has_table_privilege('clinical_web', 'support_access_grants', 'INSERT') AND NOT has_table_privilege('clinical_web', 'support_access_grants', 'DELETE') AND has_column_privilege('clinical_web', 'support_access_grants', 'ended_at', 'UPDATE') AND NOT has_column_privilege('clinical_web', 'support_access_grants', 'expires_at', 'UPDATE')
+-- MIGRATION-ASSERT: NOT has_table_privilege('clinical_platform', 'patients', 'SELECT') AND NOT has_table_privilege('clinical_platform', 'reports', 'SELECT') AND NOT has_table_privilege('clinical_platform', 'samples', 'SELECT') AND NOT has_table_privilege('clinical_platform', 'users', 'SELECT') AND NOT has_table_privilege('clinical_platform', 'audit_log', 'SELECT')
 
 CREATE TABLE support_tickets (
     org_id                UUID        NOT NULL,
@@ -124,6 +136,40 @@ CREATE POLICY tenant_bound ON support_ticket_attachments FOR ALL TO clinical_web
 CREATE POLICY auth_all ON support_ticket_attachments FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
 CREATE POLICY tenant_bound_retention ON support_ticket_attachments FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
 
+-- ── support access: the hospital lets GEPER look, on one ticket, for a few hours ───────────────────────────────────────────────
+
+CREATE TABLE support_access_grants (
+    org_id           UUID        NOT NULL,
+    grant_id         UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    ticket_id        UUID        NOT NULL,
+    granted_by       UUID        NOT NULL,
+    -- the Administrator's name as it was when they granted it (GEPER's console cannot read `users`)
+    granted_by_name  TEXT        CHECK (char_length(granted_by_name) <= 200),
+    granted_at       TIMESTAMPTZ NOT NULL,
+    expires_at       TIMESTAMPTZ NOT NULL,
+    -- NULL while the grant runs to its expiry; set when the Administrator ends it or the ticket is closed
+    ended_at         TIMESTAMPTZ,
+    ended_by_kind    TEXT        CHECK (ended_by_kind IN ('hospital', 'geper')),
+    ended_by_user    UUID,
+    end_reason       TEXT        CHECK (end_reason IN ('revoked', 'ticket_closed')),
+
+    CONSTRAINT support_access_grants_ticket_fk FOREIGN KEY (org_id, ticket_id) REFERENCES support_tickets (org_id, ticket_id),
+    CONSTRAINT support_access_grants_granted_by_fk FOREIGN KEY (org_id, granted_by) REFERENCES users (org_id, user_id),
+    CONSTRAINT support_access_grants_window CHECK (expires_at > granted_at AND expires_at <= granted_at + interval '24 hours'),
+    CONSTRAINT support_access_grants_end_whole CHECK ((ended_at IS NULL) = (end_reason IS NULL) AND (ended_at IS NULL) = (ended_by_kind IS NULL))
+);
+
+CREATE INDEX support_access_grants_by_ticket ON support_access_grants (ticket_id, granted_at DESC);
+
+GRANT SELECT, INSERT ON support_access_grants TO clinical_web, clinical_worker;
+GRANT UPDATE (ended_at, ended_by_kind, ended_by_user, end_reason) ON support_access_grants TO clinical_web, clinical_worker;
+GRANT SELECT ON support_access_grants TO clinical_retention;
+
+ALTER TABLE support_access_grants ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON support_access_grants FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON support_access_grants FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON support_access_grants FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
 -- ── internal helpers (no role may execute them) ──────────────────────────────────────────────────────────────────────────────
 
 -- What an operator reads back about one ticket: its fields, the organisation's name, the attachment's description (never its bytes) and the
@@ -140,6 +186,13 @@ AS $$
                -- for the email after a GEPER reply or status change (clinical/support_mail.py), never answered to the operator: the address
                -- of the Administrator who raised the ticket, while that account is enabled
                'notify_email', (SELECT u.email FROM public.users u WHERE u.org_id = t.org_id AND u.user_id = t.created_by AND NOT u.disabled),
+               -- the live support-access grant on this ticket, or null (what the operator may open, and until when)
+               'support_access', (SELECT pg_catalog.jsonb_build_object('grant_id', g.grant_id, 'granted_by_name', g.granted_by_name,
+                                                                       'granted_at', g.granted_at, 'expires_at', g.expires_at)
+                                    FROM public.support_access_grants g
+                                   WHERE g.org_id = t.org_id AND g.ticket_id = t.ticket_id AND g.ended_at IS NULL
+                                     AND g.expires_at > pg_catalog.clock_timestamp()
+                                   ORDER BY g.granted_at DESC LIMIT 1),
                'attachment', (SELECT pg_catalog.jsonb_build_object('file_name', a.file_name, 'content_type', a.content_type,
                                                                    'size_bytes', a.size_bytes, 'uploaded_at', a.uploaded_at)
                                 FROM public.support_ticket_attachments a WHERE a.org_id = t.org_id AND a.ticket_id = t.ticket_id),
@@ -151,6 +204,26 @@ AS $$
                                     '[]'::jsonb))
       FROM public.support_tickets t JOIN public.organisations o ON o.org_id = t.org_id
      WHERE t.ticket_id = p_ticket
+$$;
+
+-- The live grant on one ticket (not ended, not expired), or 42501 `support_access_not_granted`; P0002 for an unknown ticket. The ONE gate of
+-- every `platform_support_access_*` read.
+CREATE FUNCTION public._support_access_grant(p_ticket UUID) RETURNS public.support_access_grants
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE g public.support_access_grants;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM public.support_tickets t WHERE t.ticket_id = p_ticket) THEN
+        RAISE EXCEPTION 'no such ticket' USING ERRCODE = 'P0002';
+    END IF;
+    SELECT * INTO g FROM public.support_access_grants x
+     WHERE x.ticket_id = p_ticket AND x.ended_at IS NULL AND x.expires_at > pg_catalog.clock_timestamp()
+     ORDER BY x.granted_at DESC LIMIT 1;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'support_access_not_granted: the hospital has not allowed support access on this ticket' USING ERRCODE = '42501';
+    END IF;
+    RETURN g;
+END;
 $$;
 
 -- lock one ticket for a change, or P0002 (an unknown ticket)
@@ -308,11 +381,99 @@ BEGIN
     VALUES (r.org_id, p_ticket, 'status_change', r.status, p_status, 'geper', a.operator_id, v_name, pg_catalog.clock_timestamp());
     UPDATE public.support_tickets SET status = p_status, status_changed_at = pg_catalog.clock_timestamp(), updated_at = pg_catalog.clock_timestamp()
      WHERE ticket_id = p_ticket;
+    IF p_status = 'closed' THEN
+        -- closing the ticket ends any support access the hospital gave on it
+        UPDATE public.support_access_grants SET ended_at = pg_catalog.clock_timestamp(), ended_by_kind = 'geper', end_reason = 'ticket_closed'
+         WHERE ticket_id = p_ticket AND ended_at IS NULL AND expires_at > pg_catalog.clock_timestamp();
+    END IF;
     PERFORM public._platform_audit(r.org_id, a.operator_id, 'PlatformOperator', 'support_ticket_status_changed', 'support_ticket', p_ticket::text,
                                    'success', pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'from', r.status, 'to', p_status), NULL);
     RETURN public._support_ticket_view(p_ticket);
 END;
 $$;
+
+-- ── support access reads (any ACTIVE operator, and ONLY while the hospital's grant on that ticket is live) ─────────────────────────
+-- Each read: the bound operator, the live grant (`_support_access_grant`), the hospital of THAT ticket only, and one audit row in the
+-- hospital's trail (`support_access_*_read`, with the ticket, the grant and the operator). Read only: nothing here changes the hospital.
+
+-- The hospital's settings: the organisation's own profile (no patient, staff or report data).
+CREATE FUNCTION public.platform_support_access_settings(p_ticket UUID) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD; g public.support_access_grants; v JSONB;
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    g := public._support_access_grant(p_ticket);
+    SELECT pg_catalog.jsonb_build_object(
+               'org_id', o.org_id, 'name', o.name, 'org_code', o.org_code, 'status', o.status, 'timezone', o.timezone,
+               'address_line1', o.address_line1, 'address_line2', o.address_line2, 'city', o.city, 'region', o.region,
+               'postal_code', o.postal_code, 'country', o.country, 'general_email', o.general_email,
+               'deployment_label', o.deployment_label, 'deployment_notes', o.deployment_notes,
+               'created_at', o.created_at, 'updated_at', o.updated_at)
+      INTO v FROM public.organisations o WHERE o.org_id = g.org_id;
+    PERFORM public._platform_audit(g.org_id, a.operator_id, 'PlatformOperator', 'support_access_settings_read', 'support_ticket', p_ticket::text,
+                                   'success', pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'grant_id', g.grant_id), NULL);
+    RETURN v;
+END;
+$$;
+
+-- The hospital's staff accounts: who, which roles, and the state support is asked about (disabled, locked, MFA, password reset due).
+-- Never a password hash, TOTP secret, backup code, registration number or session.
+CREATE FUNCTION public.platform_support_access_users(p_ticket UUID) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD; g public.support_access_grants; v JSONB;
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    g := public._support_access_grant(p_ticket);
+    SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+               'user_id', u.user_id, 'email', u.email, 'full_name', u.full_name, 'disabled', u.disabled,
+               'is_system_account', u.is_system_account,
+               'locked', (u.locked_until IS NOT NULL AND u.locked_until > pg_catalog.clock_timestamp()), 'locked_until', u.locked_until,
+               'failed_login_attempts', u.failed_login_attempts, 'mfa_enrolled', (u.totp_enrolled_at IS NOT NULL),
+               'password_reset_required', u.password_reset_required, 'created_at', u.created_at,
+               'roles', COALESCE((SELECT pg_catalog.jsonb_agg(r.role ORDER BY r.role) FROM public.role_assignments r
+                                   WHERE r.org_id = u.org_id AND r.user_id = u.user_id AND r.revoked_at IS NULL), '[]'::jsonb))
+               ORDER BY u.email), '[]'::jsonb)
+      INTO v FROM public.users u WHERE u.org_id = g.org_id;
+    PERFORM public._platform_audit(g.org_id, a.operator_id, 'PlatformOperator', 'support_access_users_read', 'support_ticket', p_ticket::text,
+                                   'success', pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'grant_id', g.grant_id), NULL);
+    RETURN v;
+END;
+$$;
+
+-- The hospital's error log: its audit rows whose outcome is not `success`, newest first (at most p_limit, 1 to 500, from the last p_days, 1 to
+-- 30). Only when, which action, which kind of record, the outcome and the actor's role: never the record's id, the details, the user or the
+-- address, which can name a patient or a sample.
+CREATE FUNCTION public.platform_support_access_errors(p_ticket UUID, p_days INTEGER, p_limit INTEGER) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE a RECORD; g public.support_access_grants; v JSONB;
+BEGIN
+    SELECT * INTO a FROM public._platform_operator();
+    g := public._support_access_grant(p_ticket);
+    SELECT COALESCE(pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
+               'timestamp', e."timestamp", 'action', e.action, 'resource_type', e.resource_type, 'outcome', e.outcome,
+               'actor_role', e.actor_role) ORDER BY e."timestamp" DESC, e.log_id DESC), '[]'::jsonb)
+      INTO v FROM (
+        SELECT l.log_id, l."timestamp", l.action, l.resource_type, l.outcome, l.actor_role FROM public.audit_log l
+         WHERE l.org_id = g.org_id AND l.outcome IS DISTINCT FROM 'success'
+           AND l."timestamp" > pg_catalog.clock_timestamp() - pg_catalog.make_interval(days => LEAST(GREATEST(COALESCE(p_days, 7), 1), 30))
+         ORDER BY l."timestamp" DESC, l.log_id DESC
+         LIMIT LEAST(GREATEST(COALESCE(p_limit, 100), 1), 500)) e;
+    PERFORM public._platform_audit(g.org_id, a.operator_id, 'PlatformOperator', 'support_access_errors_read', 'support_ticket', p_ticket::text,
+                                   'success', pg_catalog.jsonb_build_object('actor_kind', 'platform_operator', 'grant_id', g.grant_id), NULL);
+    RETURN v;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public._support_access_grant(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_support_access_settings(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_support_access_users(UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.platform_support_access_errors(UUID, INTEGER, INTEGER) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.platform_support_access_settings(UUID) TO clinical_platform;
+GRANT EXECUTE ON FUNCTION public.platform_support_access_users(UUID) TO clinical_platform;
+GRANT EXECUTE ON FUNCTION public.platform_support_access_errors(UUID, INTEGER, INTEGER) TO clinical_platform;
 
 REVOKE ALL ON FUNCTION public._support_ticket_view(UUID) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public._support_lock(UUID) FROM PUBLIC;

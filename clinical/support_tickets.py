@@ -8,6 +8,14 @@ THE SUPPORT CONTACT. `CLINICAL_SUPPORT_EMAIL` is the address a hospital's Admini
 `support@geper.in`). There is deliberately no telephone number. An invalid value REFUSES TO START the service, with the setting's name, and
 `/readyz` repeats the check (`support_email_invalid`), the same rule as the other settings.
 
+SUPPORT ACCESS. On one open ticket an Administrator may let GEPER support READ that hospital's settings, staff accounts and error log for a
+few hours (`CLINICAL_SUPPORT_ACCESS_HOURS`, default 4, at most 24), and end it at any time; closing the ticket ends it too. Patient records,
+reports and samples are never reachable this way (migration 0049, `platform_support_access_*`).
+
+OFFLINE INSTALLS. A hospital that runs GEPER on its own servers without a link to GEPER sets `CLINICAL_SUPPORT_TICKETS=off`: the contact
+route still shows the support address, and raising a ticket is refused with `support_tickets_off` instead of storing a ticket nobody at
+GEPER can read. The default is `on`.
+
 PATIENT DATA. A ticket is a message to GEPER's staff, who are not the hospital's clinical team: the contact and the create answers carry
 `PATIENT_DATA_WARNING`. The repository defines no MRN format that a server-side check could match without refusing ordinary text, so the
 text is not scanned; it is never written to a log or an audit row either.
@@ -21,6 +29,10 @@ from typing import List, Mapping, Optional
 
 SUPPORT_EMAIL_ENV = "CLINICAL_SUPPORT_EMAIL"
 DEFAULT_SUPPORT_EMAIL = "support@geper.in"
+ACCESS_HOURS_ENV = "CLINICAL_SUPPORT_ACCESS_HOURS"
+DEFAULT_ACCESS_HOURS = 4
+MAX_ACCESS_HOURS = 24  # the database refuses a longer grant too (support_access_grants_window)
+TICKETS_ENV = "CLINICAL_SUPPORT_TICKETS"
 
 PATIENT_DATA_WARNING = "Do not include patient names, MRNs, dates of birth or report contents."
 
@@ -32,6 +44,8 @@ PRIORITIES = ("low", "normal", "high", "urgent")
 STATUSES = ("open", "in_progress", "waiting_on_hospital", "resolved", "closed")
 # a hospital may reply only while GEPER is still working the ticket; a resolved or closed ticket is reopened first
 HOSPITAL_REPLY_STATUSES = ("open", "in_progress", "waiting_on_hospital")
+# support access may be granted only while GEPER is still working the ticket
+ACCESS_STATUSES = HOSPITAL_REPLY_STATUSES
 # a hospital may reopen a resolved or closed ticket within this many days of the status change
 REOPEN_WINDOW_DAYS = 14
 
@@ -56,6 +70,11 @@ NOT_OPEN = "support_ticket_not_open"
 ALREADY_CLOSED = "support_ticket_already_closed"
 NOT_REOPENABLE = "support_ticket_not_reopenable"
 REOPEN_WINDOW_PASSED = "support_reopen_window_passed"
+INVALID_ACCESS_HOURS = "invalid_support_access_hours"
+ACCESS_ALREADY_GRANTED = "support_access_already_granted"
+ACCESS_NOT_ACTIVE = "support_access_not_active"
+ACCESS_TICKET_NOT_OPEN = "support_access_ticket_not_open"
+TICKETS_OFF = "support_tickets_off"
 
 MESSAGES = {
     INVALID_SUBJECT: f"A subject of 1 to {SUBJECT_MAX} characters is required.",
@@ -71,6 +90,11 @@ MESSAGES = {
     ALREADY_CLOSED: "This ticket is already closed.",
     NOT_REOPENABLE: "Only a resolved or closed ticket can be reopened.",
     REOPEN_WINDOW_PASSED: f"This ticket was resolved or closed more than {REOPEN_WINDOW_DAYS} days ago. Raise a new ticket instead.",
+    INVALID_ACCESS_HOURS: f"Support access lasts a whole number of hours from 1 to {MAX_ACCESS_HOURS}.",
+    ACCESS_ALREADY_GRANTED: "GEPER support already has access on this ticket. End it first to grant it again.",
+    ACCESS_NOT_ACTIVE: "GEPER support has no access on this ticket to end.",
+    ACCESS_TICKET_NOT_OPEN: "Support access can be granted only while the ticket is open with GEPER.",
+    TICKETS_OFF: "Tickets are turned off on this installation. Email GEPER support at the address shown instead.",
 }
 # the codes answered 400 (the request itself is wrong); the others are 409 (the ticket's state refuses it)
 BAD_REQUEST_CODES = frozenset(
@@ -84,6 +108,7 @@ BAD_REQUEST_CODES = frozenset(
         INVALID_ATTACHMENT,
         ATTACHMENT_TOO_LARGE,
         ATTACHMENT_TYPE_REFUSED,
+        INVALID_ACCESS_HOURS,
     }
 )
 
@@ -105,23 +130,43 @@ def support_email(environ: Optional[Mapping[str, str]] = None) -> str:
     return raw.lower() if raw else DEFAULT_SUPPORT_EMAIL
 
 
+def access_hours(environ: Optional[Mapping[str, str]] = None) -> int:
+    """How long a grant of support access lasts when the Administrator names no length (`CLINICAL_SUPPORT_ACCESS_HOURS`, default 4)."""
+    env = os.environ if environ is None else environ
+    raw = (env.get(ACCESS_HOURS_ENV) or "").strip()
+    if raw.isdigit() and 1 <= int(raw) <= MAX_ACCESS_HOURS:
+        return int(raw)
+    return DEFAULT_ACCESS_HOURS
+
+
+def tickets_enabled(environ: Optional[Mapping[str, str]] = None) -> bool:
+    """False on an installation that has turned tickets off (`CLINICAL_SUPPORT_TICKETS=off`, for a hospital with no link to GEPER)."""
+    env = os.environ if environ is None else environ
+    return (env.get(TICKETS_ENV) or "").strip().lower() not in ("off", "false", "0", "no")
+
+
 def configuration_problems(environ: Optional[Mapping[str, str]] = None) -> List[str]:
     env = os.environ if environ is None else environ
+    found: List[str] = []
     raw = (env.get(SUPPORT_EMAIL_ENV) or "").strip()
-    if not raw:
-        return []
-    if len(raw) > 254 or not _EMAIL.match(raw) or ".." in raw:
-        return [f"{SUPPORT_EMAIL_ENV} is not a single email address"]
-    return []
+    if raw and (len(raw) > 254 or not _EMAIL.match(raw) or ".." in raw):
+        found.append(f"{SUPPORT_EMAIL_ENV} is not a single email address")
+    hours = (env.get(ACCESS_HOURS_ENV) or "").strip()
+    if hours and not (hours.isdigit() and 1 <= int(hours) <= MAX_ACCESS_HOURS):
+        found.append(f"{ACCESS_HOURS_ENV} is not a whole number of hours from 1 to {MAX_ACCESS_HOURS}")
+    tickets = (env.get(TICKETS_ENV) or "").strip().lower()
+    if tickets and tickets not in ("on", "off", "true", "false", "1", "0", "yes", "no"):
+        found.append(f"{TICKETS_ENV} is not on or off")
+    return found
 
 
 def require_valid_configuration(environ: Optional[Mapping[str, str]] = None) -> None:
     found = configuration_problems(environ)
     if found:
         raise SupportConfigError(
-            "Refusing to start: the GEPER support contact configuration is invalid (docs/CLINICAL_DEPLOYMENT.md). "
+            "Refusing to start: the GEPER support configuration is invalid (docs/CLINICAL_DEPLOYMENT.md). "
             + "; ".join(found)
-            + f". Set one address such as {DEFAULT_SUPPORT_EMAIL}, or unset it to use that default."
+            + ". Fix the named setting, or unset it to use its default."
         )
 
 
@@ -134,6 +179,9 @@ def contact(environ: Optional[Mapping[str, str]] = None) -> dict:
         "max_attachment_bytes": ATTACHMENT_MAX_BYTES,
         "attachment_types": list(ATTACHMENT_TYPES),
         "patient_data_warning": PATIENT_DATA_WARNING,
+        "tickets_enabled": tickets_enabled(environ),
+        "support_access_default_hours": access_hours(environ),
+        "support_access_max_hours": MAX_ACCESS_HOURS,
     }
 
 

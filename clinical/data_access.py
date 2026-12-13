@@ -14875,6 +14875,7 @@ class DataAccess:
 
         status_ = row[5]
         changed = row[10]
+        grant = self._support_live_grant(session, ticket_id)
         reopen_until = changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS) if status_ in ("resolved", "closed") else None
         return {
             "ticket_id": row[0],
@@ -14912,7 +14913,29 @@ class DataAccess:
             "can_close": status_ != "closed",
             "can_reopen": reopen_until is not None and self._clock.now() <= reopen_until,
             "reopen_until": reopen_until,
+            # GEPER support's read access to this hospital's settings, users and error log on this ticket (never patient data), or None
+            "support_access": (
+                {"grant_id": grant[0], "granted_by_name": grant[1], "granted_at": grant[2], "expires_at": grant[3]} if grant else None
+            ),
+            "can_grant_access": grant is None and status_ in st.ACCESS_STATUSES and st.tickets_enabled(),
         }
+
+    def _support_live_grant(self, session: Session, ticket_id: uuid.UUID) -> Optional[tuple]:
+        """The live grant of support access on one ticket (not ended, not expired): (grant_id, granted_by_name, granted_at, expires_at)."""
+        return self._query_one(
+            "SELECT grant_id, granted_by_name, granted_at, expires_at FROM support_access_grants WHERE org_id = %s AND ticket_id = %s "
+            "AND ended_at IS NULL AND expires_at > %s ORDER BY granted_at DESC LIMIT 1",
+            (session.org_id, ticket_id, self._clock.now()),
+        )
+
+    def _support_end_access(self, session: Session, ticket_id: uuid.UUID, reason: str, now: Any) -> Optional[uuid.UUID]:
+        """End the live grant on one ticket, if any, as the hospital; the ended grant's id."""
+        row = self._query_one(
+            "UPDATE support_access_grants SET ended_at = %s, ended_by_kind = 'hospital', ended_by_user = %s, end_reason = %s "
+            "WHERE org_id = %s AND ticket_id = %s AND ended_at IS NULL AND expires_at > %s RETURNING grant_id",
+            (now, session.user_id, reason, session.org_id, ticket_id, now),
+        )
+        return row[0] if row else None
 
     @auditable(action="support_contact_read", resource_type="support_ticket", requires_session=True)
     @transactional
@@ -14991,6 +15014,8 @@ class DataAccess:
         from clinical import support_tickets as st
 
         self._require_role(session, "Administrator")
+        if not st.tickets_enabled():
+            raise SupportTicketError(st.TICKETS_OFF)  # an offline installation: no one at GEPER would see the ticket
         clean_subject = st.clean_text(subject, st.SUBJECT_MAX)
         if clean_subject is None:
             raise SupportTicketError(st.INVALID_SUBJECT)
@@ -15138,8 +15163,80 @@ class DataAccess:
         current, _changed, _assignee = self._support_lock(session, target)
         if current == "closed":
             raise SupportTicketError(st.ALREADY_CLOSED)
-        self._support_status_change(session, target, current, "closed", self._clock.now())
+        now = self._clock.now()
+        self._support_end_access(session, target, "ticket_closed", now)  # closing the ticket ends GEPER's access on it
+        self._support_status_change(session, target, current, "closed", now)
         return self._support_view_after_write(session, target)
+
+    @auditable(
+        action="support_access_granted",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: (
+            {"grant_id": str(result["support_access"]["grant_id"]), "hours": result.get("granted_hours")}
+            if result and result.get("support_access")
+            else {}
+        ),
+    )
+    @transactional
+    def grant_support_access(self, session: Session, ticket_id: Any, hours: Any = None) -> dict[str, Any]:
+        """
+        The hospital lets GEPER support READ its settings, staff accounts and error log while it works this ticket, for `hours` (default
+        `CLINICAL_SUPPORT_ACCESS_HOURS`, 1 to 24). Never patient records, reports or samples (the platform functions cannot reach them).
+        Only on a ticket GEPER is still working (`support_access_ticket_not_open`), one grant at a time (`support_access_already_granted`).
+        Administrator only.
+        """
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        if not st.tickets_enabled():
+            raise SupportTicketError(st.TICKETS_OFF)
+        if hours is None:
+            length = st.access_hours()
+        elif isinstance(hours, int) and not isinstance(hours, bool) and 1 <= hours <= st.MAX_ACCESS_HOURS:
+            length = hours
+        else:
+            raise SupportTicketError(st.INVALID_ACCESS_HOURS)
+        target = self._support_target(ticket_id)
+        current, _changed, _assignee = self._support_lock(session, target)
+        if current not in st.ACCESS_STATUSES:
+            raise SupportTicketError(st.ACCESS_TICKET_NOT_OPEN)
+        if self._support_live_grant(session, target) is not None:
+            raise SupportTicketError(st.ACCESS_ALREADY_GRANTED)
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO support_access_grants (org_id, ticket_id, granted_by, granted_by_name, granted_at, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (session.org_id, target, session.user_id, self._support_author_name(session), now, now + _datetime.timedelta(hours=length)),
+        )
+        view = self._support_view_after_write(session, target)
+        view["granted_hours"] = length
+        return view
+
+    @auditable(
+        action="support_access_revoked",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"grant_id": str(result["ended_grant_id"])} if result and result.get("ended_grant_id") else {},
+    )
+    @transactional
+    def revoke_support_access(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """The hospital ends GEPER support's access on this ticket now (`support_access_not_active` when there is none). Administrator only."""
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        target = self._support_target(ticket_id)
+        self._support_lock(session, target)
+        ended = self._support_end_access(session, target, "revoked", self._clock.now())
+        if ended is None:
+            raise SupportTicketError(st.ACCESS_NOT_ACTIVE)
+        view = self._support_view_after_write(session, target)
+        view["ended_grant_id"] = ended
+        return view
 
     @auditable(
         action="support_ticket_reopened",

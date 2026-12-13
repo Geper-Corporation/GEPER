@@ -491,6 +491,7 @@ class TestResponseHeaders:
         no_echo_422 = {
             ("POST", "/admin/support/tickets"),
             ("POST", "/admin/support/tickets/{ticket_id}/replies"),
+            ("POST", "/admin/support/tickets/{ticket_id}/access"),
         }
         allowed += [w for w in with_headers if (w[0], w[1]) in no_echo_422 and w[2] == 422 and w[3] == ["cache-control"]]
         # Patient portal port: every `/portal/` answer is private to one patient, so `PrivateRoute` sets `Cache-Control: no-store` on it, refusals included.

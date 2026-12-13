@@ -1390,6 +1390,7 @@ class TestTheCatalogueSaysWhatTheBehaviourProved:
             # foreign keys are the composite (org_id, ticket_id) into `support_tickets` and (org_id, user_id) into `users`
             "support_ticket_messages",
             "support_ticket_attachments",
+            "support_access_grants",  # keyed by grant_id; its foreign keys are the composite ones into `support_tickets` and `users`
         }, still_lacking
         # `tests` LEFT THIS LIST AT MIGRATION 0007, which gave it
         # UNIQUE (test_id, org_id) as the target of orders_test_org_fk.

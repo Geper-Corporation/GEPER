@@ -257,6 +257,13 @@ class ClientTests(unittest.TestCase):
                 {"subject": "s", "category": "other", "priority": "normal", "description": "d"})
         self.assertIn("subject", str(caught.exception))
 
+    def test_an_installation_with_tickets_off_is_told_plainly(self):
+        with self.assertRaises(SomaError) as caught:
+            self.client(Response(409, {"detail": "Tickets are turned off on this installation.", "code": "support_tickets_off"})).raise_ticket(
+                {"subject": "s", "category": "other", "priority": "normal", "description": "d"})
+        self.assertEqual(caught.exception.code, "support_tickets_off")
+        self.assertIn("email", str(caught.exception))
+
     def test_a_remote_geper_must_use_https(self):
         with self.assertRaises(SomaError):
             support.SupportClient("http://geper.example", "t")

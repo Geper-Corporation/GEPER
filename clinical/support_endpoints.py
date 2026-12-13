@@ -77,6 +77,9 @@ class SupportContact(BaseModel):
     max_attachment_bytes: int
     attachment_types: List[str]
     patient_data_warning: str
+    tickets_enabled: bool  # False on an installation with no link to GEPER (CLINICAL_SUPPORT_TICKETS=off): email the address instead
+    support_access_default_hours: int
+    support_access_max_hours: int
 
 
 class AttachmentView(BaseModel):
@@ -95,6 +98,23 @@ class MessageView(BaseModel):
     author_kind: str  # hospital | geper
     author: str  # the hospital user's name, or "GEPER support (<operator name>)"
     created_at: str
+
+
+class SupportAccessView(BaseModel):
+    """GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data."""
+
+    grant_id: str
+    granted_by_name: Optional[str]
+    granted_at: str
+    expires_at: str
+
+
+class SupportAccessGrant(BaseModel):
+    """`extra="forbid"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hours: Any = None
 
 
 class TicketView(BaseModel):
@@ -117,6 +137,8 @@ class TicketView(BaseModel):
     can_close: bool
     can_reopen: bool
     reopen_until: Optional[str]
+    support_access: Optional[SupportAccessView]
+    can_grant_access: bool
     patient_data_warning: str
 
 
@@ -182,7 +204,7 @@ _REFUSALS = {
 _BY_ID = {**_REFUSALS, 404: {"model": ErrorResponse, "description": "No such ticket in this organisation"}}
 _CODED = {
     400: {"model": CodedErrorResponse, "description": "An invalid field or attachment"},
-    409: {"model": CodedErrorResponse, "description": "The ticket's status refuses the act"},
+    409: {"model": CodedErrorResponse, "description": "The ticket's status refuses the act, or tickets are turned off here"},
 }
 
 
@@ -338,6 +360,50 @@ def reopen_support_ticket(
 ):
     try:
         return _ticket(dao.reopen_support_ticket(session, _target(ticket_id)), support_mail.HOSPITAL_REOPENED)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except SupportTicketError as exc:
+        return _coded(exc)
+
+
+@router.post(
+    "/tickets/{ticket_id}/access",
+    response_model=TicketView,
+    summary="Let GEPER support read this hospital's settings, users and error log for a few hours (Administrator)",
+    responses={**_BY_ID, **_CODED},
+)
+def grant_support_access(
+    ticket_id: str,
+    body: Optional[SupportAccessGrant] = None,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    """`DataAccess.grant_support_access`. Never patient records, reports or samples; it ends by itself, on revoke, or when the ticket
+    closes, and every read GEPER makes under it is in this hospital's audit trail."""
+    hours = body.hours if body is not None else None
+    try:
+        return _ticket(dao.grant_support_access(session, _target(ticket_id), hours))
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except SupportTicketError as exc:
+        return _coded(exc)
+
+
+@router.post(
+    "/tickets/{ticket_id}/access/revoke",
+    response_model=TicketView,
+    summary="End GEPER support's access on this ticket now (Administrator)",
+    responses={**_BY_ID, 409: _CODED[409]},
+)
+def revoke_support_access(
+    ticket_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    try:
+        return _ticket(dao.revoke_support_access(session, _target(ticket_id)))
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:

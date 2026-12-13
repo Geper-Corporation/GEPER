@@ -417,9 +417,15 @@ class SupportClient:
             error.status = 403
             raise error
         detail = ""
+        code = ""
         try:
             data = response.json()
             detail = data.get("detail") if isinstance(data, dict) and isinstance(data.get("detail"), str) else ""
+            code = data.get("code") if isinstance(data, dict) and isinstance(data.get("code"), str) else ""
         except ValueError:
             pass
+        if response.status_code == 409 and code == "support_tickets_off":
+            # an installation with no link to GEPER: the draft stays with the Administrator, who emails it instead
+            raise SomaError("Tickets are turned off on this installation, so the ticket was not raised. "
+                            "Copy the draft into an email to GEPER support instead.", code="support_tickets_off")
         raise SomaError(f"GEPER did not raise the ticket ({detail or response.status_code}).", code="ticket_refused")

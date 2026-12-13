@@ -149,6 +149,10 @@ SUPPORT_FUNCTIONS = (
     "platform_support_set_status",
     "_support_ticket_view",
     "_support_lock",
+    "platform_support_access_settings",
+    "platform_support_access_users",
+    "platform_support_access_errors",
+    "_support_access_grant",
 )
 
 

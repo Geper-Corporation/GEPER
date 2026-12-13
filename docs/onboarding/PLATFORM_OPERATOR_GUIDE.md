@@ -459,6 +459,31 @@ platform session (`POST /platform/auth/login`, section 6). The platform role has
 * Ask hospitals not to send patient data. If a ticket holds some, do not copy it anywhere else. Reply asking them to remove it from
   future messages, and record it under your incident process.
 
+### 13.0 Support access: what the hospital lets you see, and for how long
+
+GEPER support has NO standing access to any hospital. When a ticket needs it, the hospital's Administrator presses "Allow support
+access" on that one ticket (`POST /admin/support/tickets/{ticket_id}/access`, with `{"hours": 1 to 24}` or nothing for
+`CLINICAL_SUPPORT_ACCESS_HOURS`, default 4). While that grant is live you may READ three things of that hospital only:
+
+| Request | Answer |
+|---|---|
+| `GET /platform/support/tickets/{ticket_id}/access/settings` | the hospital's profile: name, code, status, time zone, address, general email, deployment label and notes |
+| `GET /platform/support/tickets/{ticket_id}/access/users` | each staff account: email, name, roles, disabled, locked, failed sign-ins, MFA enrolled, password reset due; never a password hash, authenticator secret or backup code |
+| `GET /platform/support/tickets/{ticket_id}/access/errors?days=1-30&limit=1-500` | its failed and refused actions (default the last 7 days, 100 rows): when, which action, which kind of record, the outcome and the role; never the record's id, the details or the address |
+
+* Patient records, reports, samples, orders and results are never reachable this way. The functions behind these three reads cannot
+  name those tables, and the platform role holds no privilege on them; tests pin both.
+* Nothing here changes the hospital. To change a setting or an account, tell the Administrator what to do in a reply.
+* Without a live grant each read is `403 support_access_not_granted`. The grant ends at its expiry, when the Administrator presses "End
+  access" (`POST /admin/support/tickets/{ticket_id}/access/revoke`), or when the ticket is closed by either side. The ticket shows the
+  live grant as `support_access` (who granted it, when, until when).
+* A grant is only possible while the ticket is `open`, `in_progress` or `waiting_on_hospital`, one at a time.
+* Audit: each read writes `support_access_settings_read`, `support_access_users_read` or `support_access_errors_read` to THAT
+  hospital's trail with the ticket, the grant and you as the actor. The hospital's own `support_access_granted` and
+  `support_access_revoked` rows record who allowed and ended it.
+* The onboarding powers operators already had (registering hospitals, suspending, MFA recovery of operators) are unchanged by this;
+  support access adds read-only views and nothing else.
+
 ### 13.1 The first support staff, the sender address and the console's address
 
 GEPER support staff are platform operators: whoever works tickets signs in here like any operator, and there is no separate support

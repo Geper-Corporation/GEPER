@@ -11,6 +11,7 @@ The hospital side is clinical/tests/test_support_tickets.py.
 
 from __future__ import annotations
 
+import re
 import uuid
 
 import pytest
@@ -252,6 +253,173 @@ class TestTheConsole:
         del sent[:]
         assert op.client.post(f"/platform/support/tickets/{ticket}/status", json={"status": "closed"}).status_code == 200
         assert sent == []  # a disabled account is not emailed
+
+
+def seed_grant(su, org, ticket, *, hours=4):
+    """SETUP ONLY: the hospital's Administrator allows support access on the ticket (as the hospital's API writes it)."""
+    admin = su.execute("SELECT created_by FROM support_tickets WHERE ticket_id = %s", (ticket,)).fetchone()[0]
+    return su.execute(
+        "INSERT INTO support_access_grants (org_id, ticket_id, granted_by, granted_by_name, granted_at, expires_at) "
+        "VALUES (%s, %s, %s, 'Dr Admin', now(), now() + %s * interval '1 hour') RETURNING grant_id",
+        (org, ticket, admin, hours),
+    ).fetchone()[0]
+
+
+ACCESS_READS = ("settings", "users", "errors")
+#: every table that holds or points at patient data; the support-access functions must not name any of them
+PATIENT_TABLES = ("patients", "reports", "samples", "orders", "consents", "sequencing_runs", "genomic_result_documents")
+
+
+class TestSupportAccess:
+    def test_without_a_grant_every_read_is_refused(self, stack, cast):
+        *_, op = cast
+        _org, ticket, _ = seed_ticket(stack.su)
+        since = last_log_id(stack.su)
+        assert op.client.get(f"/platform/support/tickets/{ticket}").json()["support_access"] is None
+        for read in ACCESS_READS:
+            refused = op.client.get(f"/platform/support/tickets/{ticket}/access/{read}")
+            assert refused.status_code == 403 and refused.json() == {"detail": "support_access_not_granted"}, (read, refused.text)
+        assert op.client.get(f"/platform/support/tickets/{uuid.uuid4()}/access/users").status_code == 404
+        assert not [r for r in audit_for(stack.su, since=since) if r[4].startswith("support_access_")]
+
+    def test_with_a_grant_the_three_reads_answer_and_each_is_audited_in_the_hospitals_trail(self, stack, cast):
+        *_, op = cast
+        org, ticket, _ = seed_ticket(stack.su)
+        grant = seed_grant(stack.su, org, ticket)
+        since = last_log_id(stack.su)
+
+        shown = op.client.get(f"/platform/support/tickets/{ticket}").json()["support_access"]
+        assert shown["grant_id"] == str(grant) and shown["granted_by_name"] == "Dr Admin"
+        settings = op.client.get(f"/platform/support/tickets/{ticket}/access/settings")
+        assert settings.status_code == 200 and settings.json()["org_id"] == str(org), settings.text
+        users = op.client.get(f"/platform/support/tickets/{ticket}/access/users")
+        assert users.status_code == 200, users.text
+        listed = users.json()["users"]
+        assert listed and all(u for u in listed)
+        assert not [k for u in listed for k in u if "hash" in k or "secret" in k or "token" in k]
+        assert "password_hash" not in users.text and "totp_secret" not in users.text
+        errors = op.client.get(f"/platform/support/tickets/{ticket}/access/errors?days=30&limit=5")
+        assert errors.status_code == 200, errors.text
+        for row in errors.json()["errors"]:
+            assert set(row) == {"timestamp", "action", "resource_type", "outcome", "actor_role"}  # no record id, details or address
+        assert op.client.get(f"/platform/support/tickets/{ticket}/access/errors?days=31").status_code == 422
+
+        for action in ("support_access_settings_read", "support_access_users_read", "support_access_errors_read"):
+            rows = audit_for(stack.su, action, since)
+            assert len(rows) == 1, (action, rows)
+            row = rows[0]
+            assert row[1] == org and row[2] == op.operator_id and row[3] == "PlatformOperator"
+            assert row[5] == "support_ticket" and row[6] == str(ticket) and row[7] == "success"
+            assert row[8] == {"actor_kind": "platform_operator", "grant_id": str(grant)}
+
+    def test_a_grant_reaches_only_its_own_hospital(self, stack, cast):
+        *_, op = cast
+        org_a, ticket_a, _ = seed_ticket(stack.su)
+        org_b, _ticket_b, _ = seed_ticket(stack.su)
+        seed_grant(stack.su, org_a, ticket_a)
+        settings = op.client.get(f"/platform/support/tickets/{ticket_a}/access/settings").json()
+        assert settings["org_id"] == str(org_a) != str(org_b)
+        emails_b = {
+            r[0] for r in stack.su.execute("SELECT email FROM users WHERE org_id = %s", (org_b,)).fetchall()
+        }
+        users = op.client.get(f"/platform/support/tickets/{ticket_a}/access/users").json()["users"]
+        assert emails_b and not emails_b & {u["email"] for u in users}
+
+    def test_an_expired_grant_is_refused(self, stack, cast):
+        *_, op = cast
+        org, ticket, _ = seed_ticket(stack.su)
+        grant = seed_grant(stack.su, org, ticket, hours=1)
+        assert op.client.get(f"/platform/support/tickets/{ticket}/access/settings").status_code == 200
+        stack.su.execute(
+            "UPDATE support_access_grants SET granted_at = granted_at - interval '2 hours', expires_at = expires_at - interval '2 hours' "
+            "WHERE grant_id = %s",
+            (grant,),
+        )
+        refused = op.client.get(f"/platform/support/tickets/{ticket}/access/settings")
+        assert refused.status_code == 403 and refused.json() == {"detail": "support_access_not_granted"}
+        assert op.client.get(f"/platform/support/tickets/{ticket}").json()["support_access"] is None
+
+    def test_a_revoked_grant_is_refused(self, stack, cast):
+        *_, op = cast
+        org, ticket, _ = seed_ticket(stack.su)
+        grant = seed_grant(stack.su, org, ticket)
+        assert op.client.get(f"/platform/support/tickets/{ticket}/access/users").status_code == 200
+        stack.su.execute(
+            "UPDATE support_access_grants SET ended_at = now(), ended_by_kind = 'hospital', end_reason = 'revoked' WHERE grant_id = %s",
+            (grant,),
+        )
+        assert op.client.get(f"/platform/support/tickets/{ticket}/access/users").status_code == 403
+
+    def test_closing_the_ticket_ends_the_grant(self, stack, cast):
+        *_, op = cast
+        org, ticket, _ = seed_ticket(stack.su)
+        grant = seed_grant(stack.su, org, ticket)
+        assert op.client.post(f"/platform/support/tickets/{ticket}/status", json={"status": "closed"}).status_code == 200
+        ended = stack.su.execute(
+            "SELECT ended_at IS NOT NULL, ended_by_kind, end_reason FROM support_access_grants WHERE grant_id = %s", (grant,)
+        ).fetchone()
+        assert tuple(ended) == (True, "geper", "ticket_closed")
+        assert op.client.get(f"/platform/support/tickets/{ticket}/access/errors").status_code == 403
+
+    def test_a_grant_longer_than_a_day_is_refused_by_the_database(self, stack):
+        org, ticket, _ = seed_ticket(stack.su)
+        with pytest.raises(Exception) as caught:
+            seed_grant(stack.su, org, ticket, hours=25)
+        assert getattr(caught.value, "sqlstate", None) == "23514"
+
+    def test_patient_data_is_never_reachable(self, stack):
+        # the platform role holds no privilege on any patient table, nor on the grants themselves
+        for table in PATIENT_TABLES + ("users", "audit_log", "support_access_grants"):
+            if stack.su.execute("SELECT to_regclass(%s)", (table,)).fetchone()[0] is None:
+                continue
+            for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+                held = stack.su.execute("SELECT has_table_privilege(%s, %s, %s)", (PLATFORM, table, privilege)).fetchone()[0]
+                assert held is False, (table, privilege)
+        # the definer functions that run with the owner's rights read only the organisation, its users and roles, and its audit rows
+        sources = stack.su.execute(
+            "SELECT proname, prosrc FROM pg_proc WHERE proname LIKE 'platform_support_access_%' OR proname = '_support_access_grant'"
+        ).fetchall()
+        assert {r[0] for r in sources} == {
+            "platform_support_access_settings",
+            "platform_support_access_users",
+            "platform_support_access_errors",
+            "_support_access_grant",
+        }
+        for name, source in sources:
+            named = set(re.findall(r"public\.([a-z_]+)", source))
+            assert not named & set(PATIENT_TABLES), (name, named)
+            assert named <= {
+                "_platform_operator",
+                "_support_access_grant",
+                "_platform_audit",
+                "support_tickets",
+                "support_access_grants",
+                "organisations",
+                "users",
+                "role_assignments",
+                "audit_log",
+            }, (name, named)
+        # and the console's access routes are exactly the three reads, none of them a write
+        from clinical.platform_endpoints import router
+
+        access_routes = sorted(
+            (sorted(r.methods), r.path) for r in router.routes if "/access" in getattr(r, "path", "")
+        )
+        assert access_routes == [
+            (["GET"], "/platform/support/tickets/{ticket_id}/access/errors"),
+            (["GET"], "/platform/support/tickets/{ticket_id}/access/settings"),
+            (["GET"], "/platform/support/tickets/{ticket_id}/access/users"),
+        ], access_routes
+
+    def test_the_hospital_role_cannot_call_the_access_functions(self, stack):
+        for signature in (
+            "platform_support_access_settings(uuid)",
+            "platform_support_access_users(uuid)",
+            "platform_support_access_errors(uuid,integer,integer)",
+            "_support_access_grant(uuid)",
+        ):
+            assert stack.su.execute("SELECT has_function_privilege(%s, %s, 'EXECUTE')", (WEB, signature)).fetchone()[0] is False
+        assert stack.su.execute("SELECT has_function_privilege(%s, '_support_access_grant(uuid)', 'EXECUTE')", (PLATFORM,)).fetchone()[0] is False
 
 
 class TestThePlatformRole:

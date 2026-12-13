@@ -480,7 +480,8 @@ def readyz() -> JSONResponse:
     # Migration 0049: the GEPER support contact address (it also refuses to start the service).
     support_problems = support_tickets.configuration_problems()
     if support_problems:
-        return _not_ready("support_email_invalid", "; ".join(support_problems))
+        name = "support_email_invalid" if support_problems[0].startswith(support_tickets.SUPPORT_EMAIL_ENV) else "support_settings_invalid"
+        return _not_ready(name, "; ".join(support_problems))
 
     # VF-11: an ambient S3 endpoint override (AWS_ENDPOINT_URL...) or the test-only override in a production configuration, or a
     # half-configured final-artefact store, is NOT READY. Pure configuration check: it does not touch the network.

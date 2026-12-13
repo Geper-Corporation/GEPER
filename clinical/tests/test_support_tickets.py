@@ -15,6 +15,7 @@ The platform side (GEPER's operators) is clinical/tests/test_support_platform.py
 from __future__ import annotations
 
 import base64
+import datetime as _datetime
 import pathlib
 import subprocess
 import sys
@@ -116,6 +117,21 @@ def test_the_compose_file_and_env_example_carry_the_setting():
 
 
 # ── A2. the attachment rules ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_support_access_length_and_the_offline_switch():
+    assert st.access_hours({}) == 4 and st.access_hours({st.ACCESS_HOURS_ENV: "8"}) == 8
+    assert st.access_hours({st.ACCESS_HOURS_ENV: "25"}) == 4  # invalid: the default (and a named problem below)
+    assert st.tickets_enabled({}) is True and st.tickets_enabled({st.TICKETS_ENV: "on"}) is True
+    assert st.tickets_enabled({st.TICKETS_ENV: "off"}) is False and st.tickets_enabled({st.TICKETS_ENV: "OFF "}) is False
+    for bad in ("0", "25", "two", "-1", "4.5"):
+        found = st.configuration_problems({st.ACCESS_HOURS_ENV: bad})
+        assert found and found[0].startswith(st.ACCESS_HOURS_ENV), bad
+    assert st.configuration_problems({st.TICKETS_ENV: "maybe"})[0].startswith(st.TICKETS_ENV)
+    assert st.configuration_problems({st.ACCESS_HOURS_ENV: "24", st.TICKETS_ENV: "off"}) == []
+    contact = st.contact({st.TICKETS_ENV: "off"})
+    assert contact["tickets_enabled"] is False and contact["email"] == "support@geper.in"
+    assert contact["support_access_default_hours"] == 4 and contact["support_access_max_hours"] == 24
 
 
 def test_the_attachment_rules():
@@ -400,6 +416,104 @@ class TestTheAttachment:
         assert missing.status_code == 404
 
 
+class TestSupportAccess:
+    """The Administrator lets GEPER support READ this hospital's settings, staff accounts and error log while it works one ticket. GEPER's
+    side of the same grant (the reads themselves, and that patient data is never reachable) is in test_support_platform.py."""
+
+    def test_grant_show_and_revoke_each_audited(self, env, make_client):
+        hospital = Hospital(env)
+        client = _client(make_client, hospital.session)
+        ticket = _raise(client, uuid.uuid4().hex)
+        assert ticket["support_access"] is None and ticket["can_grant_access"] is True
+        since = env.last_log()
+
+        granted = client.post(f"/admin/support/tickets/{ticket['ticket_id']}/access", json={})
+        assert granted.status_code == 200, granted.text
+        access = granted.json()["support_access"]
+        assert access and granted.json()["can_grant_access"] is False
+        length = _datetime.datetime.fromisoformat(access["expires_at"]) - _datetime.datetime.fromisoformat(access["granted_at"])
+        assert length == _datetime.timedelta(hours=st.DEFAULT_ACCESS_HOURS)
+        assert "granted_hours" not in granted.json()
+        assert client.get(f"/admin/support/tickets/{ticket['ticket_id']}").json()["support_access"]["grant_id"] == access["grant_id"]
+        row = env.audit(hospital.org, "support_access_granted", since)
+        assert row and row[0][1] == hospital.admin and str(row[0][4]) == ticket["ticket_id"] and row[0][3] == "success"
+        assert row[0][5] == {"grant_id": access["grant_id"], "hours": st.DEFAULT_ACCESS_HOURS} or (
+            {"grant_id": access["grant_id"], "hours": st.DEFAULT_ACCESS_HOURS}.items() <= (row[0][5] or {}).items()
+        )
+
+        again = client.post(f"/admin/support/tickets/{ticket['ticket_id']}/access", json={"hours": 2})
+        assert again.status_code == 409 and again.json()["code"] == st.ACCESS_ALREADY_GRANTED
+
+        revoked = client.post(f"/admin/support/tickets/{ticket['ticket_id']}/access/revoke")
+        assert revoked.status_code == 200 and revoked.json()["support_access"] is None and revoked.json()["can_grant_access"] is True
+        ended = env.rows(
+            "SELECT ended_by_kind, ended_by_user, end_reason FROM support_access_grants WHERE grant_id = %s", (access["grant_id"],)
+        )
+        assert [tuple(r) for r in ended] == [("hospital", hospital.admin, "revoked")]
+        rows = env.audit(hospital.org, "support_access_revoked", since)
+        assert rows and rows[0][1] == hospital.admin and (rows[0][5] or {}).get("grant_id") == access["grant_id"]
+        nothing = client.post(f"/admin/support/tickets/{ticket['ticket_id']}/access/revoke")
+        assert nothing.status_code == 409 and nothing.json()["code"] == st.ACCESS_NOT_ACTIVE
+
+        shorter = client.post(f"/admin/support/tickets/{ticket['ticket_id']}/access", json={"hours": 2})
+        assert shorter.status_code == 200, shorter.text
+        span = shorter.json()["support_access"]
+        assert _datetime.datetime.fromisoformat(span["expires_at"]) - _datetime.datetime.fromisoformat(
+            span["granted_at"]
+        ) == _datetime.timedelta(hours=2)
+
+    def test_the_length_is_checked(self, env, make_client):
+        hospital = Hospital(env)
+        client = _client(make_client, hospital.session)
+        ticket = _raise(client, uuid.uuid4().hex)["ticket_id"]
+        for hours in (0, 25, -1, "3", 2.5, True):
+            refused = client.post(f"/admin/support/tickets/{ticket}/access", json={"hours": hours})
+            assert refused.status_code == 400 and refused.json()["code"] == st.INVALID_ACCESS_HOURS, (hours, refused.text)
+        assert client.post(f"/admin/support/tickets/{ticket}/access", json={"hours": 2, "org_id": "x"}).status_code == 422
+        assert env.scalar("SELECT count(*) FROM support_access_grants WHERE ticket_id = %s", (ticket,)) == 0
+        assert client.post(f"/admin/support/tickets/{uuid.uuid4()}/access", json={}).status_code == 404
+
+    def test_an_expired_grant_is_not_shown_and_may_be_granted_again(self, env, make_client):
+        hospital = Hospital(env)
+        client = _client(make_client, hospital.session)
+        ticket = _raise(client, uuid.uuid4().hex)["ticket_id"]
+        assert client.post(f"/admin/support/tickets/{ticket}/access", json={"hours": 1}).status_code == 200
+        env.execute(
+            "UPDATE support_access_grants SET granted_at = granted_at - interval '2 hours', expires_at = expires_at - interval '2 hours' "
+            "WHERE ticket_id = %s",
+            (ticket,),
+        )
+        view = client.get(f"/admin/support/tickets/{ticket}").json()
+        assert view["support_access"] is None and view["can_grant_access"] is True
+        assert client.post(f"/admin/support/tickets/{ticket}/access/revoke").json()["code"] == st.ACCESS_NOT_ACTIVE
+        assert client.post(f"/admin/support/tickets/{ticket}/access", json={}).status_code == 200
+
+    def test_closing_ends_it_and_a_closed_ticket_cannot_grant_it(self, env, make_client):
+        hospital = Hospital(env)
+        client = _client(make_client, hospital.session)
+        ticket = _raise(client, uuid.uuid4().hex)["ticket_id"]
+        grant = client.post(f"/admin/support/tickets/{ticket}/access", json={}).json()["support_access"]["grant_id"]
+        closed = client.post(f"/admin/support/tickets/{ticket}/close")
+        assert closed.status_code == 200 and closed.json()["support_access"] is None and closed.json()["can_grant_access"] is False
+        ended = env.rows("SELECT ended_by_kind, end_reason FROM support_access_grants WHERE grant_id = %s", (grant,))
+        assert [tuple(r) for r in ended] == [("hospital", "ticket_closed")]
+        refused = client.post(f"/admin/support/tickets/{ticket}/access", json={})
+        assert refused.status_code == 409 and refused.json()["code"] == st.ACCESS_TICKET_NOT_OPEN
+
+
+class TestAnOfflineInstallation:
+    def test_tickets_off_still_shows_the_address_and_refuses_a_ticket(self, env, make_client, monkeypatch):
+        monkeypatch.setenv(st.TICKETS_ENV, "off")
+        hospital = Hospital(env)
+        client = _client(make_client, hospital.session)
+        contact = client.get("/admin/support/contact").json()
+        assert contact["tickets_enabled"] is False and contact["email"] == "support@geper.in"
+        before = env.scalar("SELECT count(*) FROM support_tickets WHERE org_id = %s", (hospital.org,))
+        refused = client.post("/admin/support/tickets", json=_ticket_body(uuid.uuid4().hex))
+        assert refused.status_code == 409 and refused.json()["code"] == st.TICKETS_OFF
+        assert env.scalar("SELECT count(*) FROM support_tickets WHERE org_id = %s", (hospital.org,)) == before
+
+
 class TestWhoMay:
     def test_any_other_role_is_refused_and_the_refusal_is_audited(self, env, make_client):
         hospital = Hospital(env)
@@ -417,13 +531,15 @@ class TestWhoMay:
                 client.post(f"/admin/support/tickets/{ticket}/replies", json={"body": "x"}),
                 client.post(f"/admin/support/tickets/{ticket}/close"),
                 client.post(f"/admin/support/tickets/{ticket}/reopen"),
+                client.post(f"/admin/support/tickets/{ticket}/access", json={}),
+                client.post(f"/admin/support/tickets/{ticket}/access/revoke"),
             ]
-            assert [c.status_code for c in calls] == [403] * 8, (role, [c.text for c in calls])
+            assert [c.status_code for c in calls] == [403] * 10, (role, [c.text for c in calls])
             denied = env.rows(
                 "SELECT action FROM audit_log WHERE org_id = %s AND user_id = %s AND outcome = 'denied' AND log_id > %s",
                 (hospital.org, user, since),
             )
-            assert len(denied) == 8, (role, denied)
+            assert len(denied) == 10, (role, denied)
         assert env.scalar("SELECT status FROM support_tickets WHERE ticket_id = %s", (ticket,)) == "open"
 
     def test_an_anonymous_caller_gets_the_one_refusal(self, make_client):
@@ -448,6 +564,8 @@ class TestOrganisationIsolation:
             client_b.get(f"/admin/support/tickets/{ticket}/attachment"),
             client_b.post(f"/admin/support/tickets/{ticket}/replies", json={"body": "x"}),
             client_b.post(f"/admin/support/tickets/{ticket}/close"),
+            client_b.post(f"/admin/support/tickets/{ticket}/access", json={}),
+            client_b.post(f"/admin/support/tickets/{ticket}/access/revoke"),
         ):
             assert response.status_code == 404 and response.json() == {"detail": "Not found."}, response.text
         # the same answer as an id that names nothing

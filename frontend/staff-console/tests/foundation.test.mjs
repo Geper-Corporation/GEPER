@@ -36,10 +36,10 @@ test("qs skips empty values and repeats arrays", () => {
 test("labels fall back to the raw value and draft marking holds until release", () => {
   assert.equal(label(REPORT_STATE_LABELS, "under_review"), "Awaiting approval");
   assert.equal(label(REPORT_STATE_LABELS, "mystery"), "mystery");
-  assert.equal(label(REPORT_STATE_LABELS, null), "—");
+  assert.equal(label(REPORT_STATE_LABELS, null), "Not recorded");
   for (const s of ["draft", "under_review", "returned", "approved"]) assert.equal(isDraftState(s), true);
   assert.equal(isDraftState("released"), false);
-  assert.equal(fmtDate("not a date"), "—");
+  assert.equal(fmtDate("not a date"), "Not recorded");
 });
 
 test("parseError reads bare codes, coded errors and validation lists", () => {
@@ -91,12 +91,12 @@ test("network failure becomes a readable error", async () => {
   await assert.rejects(api.get("/x"), (e) => e.code === "network_error" && e.status === 0);
 });
 
-test("sections follow capabilities; audit is the Auditor's", () => {
+test("sections follow capabilities; admin and audit are not in this release", () => {
   const approver = { roles: ["Approver"], capabilities: ["report.list", "report.read", "report.approve", "patient.read", "order.read", "sample.read", "knowledge.search"] };
   const ids = visibleSections(approver).map((s) => s.id);
   assert.ok(ids.includes("reports") && ids.includes("worklist") && ids.includes("exceptions"));
   assert.ok(!ids.includes("audit") && !ids.includes("admin"));
-  assert.ok(visibleSections({ roles: ["Auditor"], capabilities: [] }).some((s) => s.id === "audit"));
+  assert.ok(ids.includes("soma"));
   assert.deepEqual(visibleSections({ roles: [], capabilities: [] }), []);
   assert.equal(can(approver, "report.approve"), true);
   assert.equal(can(approver, "order.create"), false);

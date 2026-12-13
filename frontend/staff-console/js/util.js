@@ -14,9 +14,9 @@ export function esc(value) {
 // Dates come back as ISO strings in UTC. Show them in the viewer's own zone,
 // with the zone named, so a sign-off time is never ambiguous.
 export function fmtDateTime(iso, locale) {
-  if (!iso) return "—";
+  if (!iso) return "Not recorded";
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
+  if (Number.isNaN(d.getTime())) return "Not recorded";
   return d.toLocaleString(locale || undefined, {
     year: "numeric", month: "short", day: "2-digit",
     hour: "2-digit", minute: "2-digit", timeZoneName: "short",
@@ -24,9 +24,9 @@ export function fmtDateTime(iso, locale) {
 }
 
 export function fmtDate(iso, locale) {
-  if (!iso) return "—";
+  if (!iso) return "Not recorded";
   const d = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
-  if (Number.isNaN(d.getTime())) return "—";
+  if (Number.isNaN(d.getTime())) return "Not recorded";
   return d.toLocaleDateString(locale || undefined, { year: "numeric", month: "short", day: "2-digit", timeZone: "UTC" });
 }
 
@@ -53,7 +53,7 @@ export const QC_LABELS = Object.freeze({ pending: "QC pending", passed: "QC pass
 export const SEX_LABELS = Object.freeze({ M: "Male", F: "Female", O: "Other", U: "Unknown" });
 
 export function label(map, value) {
-  if (value === null || value === undefined || value === "") return "—";
+  if (value === null || value === undefined || value === "") return "Not recorded";
   return Object.prototype.hasOwnProperty.call(map, value) ? map[value] : String(value);
 }
 

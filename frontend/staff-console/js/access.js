@@ -3,7 +3,7 @@
 // every action again, so hiding a section is about clarity, never security.
 
 export const SECTIONS = Object.freeze([
-  { id: "worklist", label: "Worklist", any: ["report.list", "order.read", "sample.read", "data_request.inbox"] },
+  { id: "worklist", label: "Worklist", any: ["report.list", "order.read", "sample.read", "report.corrected_notice.read"] },
   { id: "patients", label: "Patients", any: ["patient.read"] },
   { id: "orders", label: "Orders", any: ["order.read"] },
   { id: "lab", label: "Lab", any: ["sample.read"] },
@@ -11,8 +11,8 @@ export const SECTIONS = Object.freeze([
   { id: "corrected", label: "Corrected reports", any: ["report.corrected_notice.read"] },
   { id: "exceptions", label: "Exceptions", roles: ["administrator", "orderer", "lab_technician", "interpreter", "approver", "auditor"] },
   { id: "knowledge", label: "Knowledge", any: ["knowledge.search", "knowledge.list"] },
-  { id: "audit", label: "Audit log", roles: ["auditor"] },
-  { id: "admin", label: "Administration", any: ["user.roles.manage", "system.update_status.read"] },
+  { id: "soma", label: "Soma assistant", any: ["knowledge.search"], href: "/soma", external: true },
+  // Administration (14) and Audit (15) follow in a later release, by the owner's choice of 13 Dec 2026.
 ]);
 
 function norm(s) {

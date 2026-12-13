@@ -45,6 +45,7 @@ import functools
 import hashlib
 import inspect
 import json
+import math
 import os
 import re
 import secrets
@@ -102,6 +103,23 @@ STAFF_REPORT_CLINICAL_ROLES = ("Interpreter", "Approver")
 # requests. Real patient data go only to GEPER's own Bij AI service (decision D7, docs/FOUNDER_ENGINEERING_DECISIONS.md).
 ANALYSIS_REQUEST_ROLES = ("Lab technician", "Interpreter")
 ANALYSIS_REQUEST_READ_ROLES = ("Lab technician", "Interpreter", "Approver", "Auditor")
+# Migration 0047 (Soma knowledge base, prototype): any staff member searches their organisation's APPROVED documents; an Administrator uploads a
+# document as a draft and an Approver (a second person, the clinical sign-off) approves it before anyone can find it
+KNOWLEDGE_SEARCH_ROLES = ("Orderer", "Lab technician", "Interpreter", "Approver", "Administrator", "Auditor")
+KNOWLEDGE_UPLOAD_ROLES = ("Administrator",)
+KNOWLEDGE_APPROVE_ROLES = ("Approver",)
+# the document list (every status, newest first) for the people who manage, approve and audit it; removal retires a document (no row is
+# ever deleted) and is the Administrator's, as uploading is
+KNOWLEDGE_LIST_ROLES = ("Administrator", "Approver", "Auditor")
+KNOWLEDGE_RETIRE_ROLES = ("Administrator",)
+KNOWLEDGE_DOCUMENT_STATUSES = ("draft", "approved", "retired")
+KNOWLEDGE_LIST_LIMIT = 200
+KNOWLEDGE_EMBEDDING_DIM = 1024  # BGE-M3, run on GEPER's own servers
+KNOWLEDGE_MAX_CHUNKS = 200  # the table's CHECK; a document of 200 chunks with embeddings fits the 4 MiB request ceiling
+KNOWLEDGE_CHUNK_MAX = 4000
+KNOWLEDGE_SEARCH_TEXT_MIN = 2
+KNOWLEDGE_SEARCH_TEXT_MAX = 500
+KNOWLEDGE_SEARCH_LIMIT_MAX = 10
 ANALYSIS_REQUEST_ASSEMBLIES = ("GRCh37", "GRCh38")
 ANALYSIS_REQUEST_VCF_PATH_MAX = 1024
 ANALYSIS_REQUEST_SAMPLE_REF_MAX = 256
@@ -129,11 +147,18 @@ STAFF_CAPABILITIES = {
     "patient_summary.seal": ("Approver",),
     "analysis.request": ANALYSIS_REQUEST_ROLES,
     "analysis.read": ANALYSIS_REQUEST_READ_ROLES,
+    "knowledge.search": KNOWLEDGE_SEARCH_ROLES,
+    "knowledge.upload": KNOWLEDGE_UPLOAD_ROLES,
+    "knowledge.approve": KNOWLEDGE_APPROVE_ROLES,
+    "knowledge.list": KNOWLEDGE_LIST_ROLES,
+    "knowledge.retire": KNOWLEDGE_RETIRE_ROLES,
     "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
     "user.roles.manage": ("Administrator",),
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
-    "report.amend": ("Approver",),
-    "report.corrected_notice.read": ("Orderer",),  # the ordering clinician's corrected-report notices (`/clinic/corrected-reports`)  # start a corrected report (`POST /review/reports/{report_id}/amendment`)
+    "patient.mrn.set": ("Orderer",),  # the hospital record number (`PUT /clinic/patients/{patient_id}/mrn`)
+    "patient.details.update": ("Orderer",),  # correct a patient's name, date of birth or sex (`PATCH /clinic/patients/{patient_id}`)
+    "report.amend": ("Approver",),  # start a corrected report (`POST /review/reports/{report_id}/amendment`)
+    "report.corrected_notice.read": ("Orderer",),  # the ordering clinician's corrected-report notices (`/clinic/corrected-reports`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -152,9 +177,16 @@ STAFF_CAPABILITY_GATES = {
     "patient_summary.seal": "seal_patient_summary",
     "analysis.request": "create_analysis_request",
     "analysis.read": "read_analysis_request",
+    "knowledge.search": "search_knowledge",
+    "knowledge.upload": "create_knowledge_document",
+    "knowledge.approve": "approve_knowledge_document",
+    "knowledge.list": "list_knowledge_documents",
+    "knowledge.retire": "retire_knowledge_document",
     "data_request.inbox": "get_data_principal_request_inbox",
     "user.roles.manage": "assign_role",
     "system.update_status.read": "read_system_update_status",
+    "patient.mrn.set": "set_patient_mrn",
+    "patient.details.update": "update_patient_details",
     "report.amend": "create_amendment",
     "report.corrected_notice.read": "list_corrected_report_notices",
 }
@@ -162,6 +194,11 @@ STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200
 STAFF_LIST_MAX_OFFSET = 1_000_000_000  # AUTH-09: well inside bigint; beyond it a list is not being paged
 STAFF_PATIENT_NAME_MAX = 300  # AUTH-09
+# The hospital's own record number for a patient (MRN), kept in `external_identifiers` with id_type 'MRN': one per patient, unique in the
+# organisation. Letters, digits and . / - _, 1 to 64 characters, first one a letter or digit (the same form Soma accepts).
+PATIENT_MRN_ID_TYPE = "MRN"
+PATIENT_MRN_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9./_-]{0,63}$")
+PATIENT_DETAIL_CHANGE_REASON_MAX = 1000  # migration 0048: why a patient's details were corrected
 # QA-BUG-001 (docs/qa/BUG_REPORT.md, approved requirement "reject `dob > today`"): a date of birth is never later than TODAY, where today is the
 # date of the service's injected clock (UTC); the system has no per-organisation timezone to read a local date from. The age bound below is
 # the report's "ideally also an upper age sanity bound": the longest verified human lifespan is 122 years, so a date more than 150 years back
@@ -880,6 +917,30 @@ class AnalysisRequestRefusedError(ValueError):
 
 
 
+class KnowledgeRefusedError(ValueError):
+    """Migration 0047 (Soma knowledge base): a knowledge document or a search was refused. `code` is one of a closed set (the HTTP layer
+    returns it as a 400's `code`). The text is fixed and echoes nothing the caller sent."""
+
+    CODES = (
+        "title_refused",
+        "source_label_refused",
+        "version_label_refused",
+        "language_refused",
+        "chunks_refused",
+        "chunk_text_refused",
+        "heading_refused",
+        "embedding_refused",
+        "search_text_refused",
+        "limit_refused",
+        "status_refused",
+    )
+
+    def __init__(self, code: str, message: str):
+        assert code in self.CODES, code
+        super().__init__(message)
+        self.code = code
+
+
 QC_CORRECTION_REQUESTER_ROLE = "Lab technician"
 QC_CORRECTION_REVIEWER_ROLE = "Approver"  # a PRODUCT choice (the second person); the database enforces only "a different person"
 QC_CORRECTION_REASON_MAX = 2000
@@ -958,6 +1019,10 @@ class SelfRoleGrantError(AuthorizationError):
     FOUNDER DECISION (AUTH-04): an Administrator cannot grant THEMSELVES the Approver role; a different, authorised person
     must. Raised only after the Administrator gate, so it is visible to an Administrator and no one else.
     """
+
+
+class PatientMrnInUseError(Exception):
+    """The MRN is already recorded for another patient of the same organisation (a likely duplicate record)."""
 
 
 class NotFoundError(Exception):
@@ -2437,6 +2502,10 @@ ORG_SCOPED_TABLES = (
     "idempotency_keys",
     # Migration 0046 (staff UI route 4): every statement against it binds `org_id = %s`.
     "analysis_requests",
+    # Migration 0047 (Soma knowledge base): every statement against them binds `org_id = %s`.
+    "knowledge_documents",
+    "knowledge_chunks",
+    "patient_detail_changes",  # migration 0048: who changed a patient's name, date of birth or sex, and why
     # DBP-32 / migration 0013. `test_genes` gained `org_id` (backfilled from its parent test, NOT NULL, composite FK
     # (test_id, org_id) -> tests), so it is no longer exempt: the interlock above permits an exemption only where the
     # column does not exist. Every statement against it binds org_id: the INSERT in create_test writes it and the
@@ -7826,6 +7895,107 @@ class DataAccess:
             )
         return patient_id
 
+    @auditable(
+        action="patient_details_updated",
+        resource_type="patient",
+        requires_session=True,
+        resource_id_param="patient_id",
+        denied_on=(NotFoundError,),
+        # AUTH-07: the audit row names the patient and WHICH fields changed, never their values; the values before and after, and the
+        # reason, are in `patient_detail_changes` (migration 0048). The reason's text is free text, so only whether one was given.
+        details_builder=lambda params, result: {
+            "fields": sorted(k for k in ("name", "dob", "sex") if params.get(k) is not None),
+            "reason_recorded": bool(str(params.get("reason") or "").strip()),
+        },
+    )
+    @transactional
+    def update_patient_details(
+        self,
+        session: Session,
+        patient_id: uuid.UUID,
+        reason: Any,
+        name: Any = None,
+        dob: Any = None,
+        sex: Any = None,
+    ) -> dict[str, Any]:
+        """
+        Correct a patient's name, date of birth or sex, in the caller's organisation. ORDERER ONLY, the role that registers patients
+        (`create_patient`); the gate is the first statement. A reason is required. Each correction is recorded in `patient_detail_changes`
+        with the details before and after, who made it and when; the patient row is then updated in place. The same checks as
+        registration apply to the new values (name length, an ISO date that is not in the future or too old, M/F/O/U). If the corrected
+        details match another active patient of the organisation, `PossibleDuplicatePatientError` is raised and nothing is written.
+        A request that changes nothing is refused (ValueError). Returns the patient's id and corrected details.
+        """
+        self._require_role(session, "Orderer")
+        if name is None and dob is None and sex is None:
+            raise ValueError("Give at least one of name, dob or sex to change.")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A reason for the correction is required.")
+        if len(reason) > PATIENT_DETAIL_CHANGE_REASON_MAX or "\x00" in reason:
+            raise ValueError(f"The reason is at most {PATIENT_DETAIL_CHANGE_REASON_MAX} characters and cannot contain NUL bytes.")
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("A patient name cannot be empty.")
+            if len(name) > STAFF_PATIENT_NAME_MAX or "\x00" in name:
+                raise ValueError(f"A patient name is at most {STAFF_PATIENT_NAME_MAX} characters and cannot contain NUL bytes.")
+        if dob is not None:
+            if isinstance(dob, str):
+                try:
+                    dob = _datetime.date.fromisoformat(dob)
+                except ValueError:
+                    raise ValueError("Date of birth must be an ISO-8601 date (YYYY-MM-DD).")
+            if isinstance(dob, _datetime.datetime) or not isinstance(dob, _datetime.date):
+                raise ValueError("Date of birth must be a date (YYYY-MM-DD).")
+            today = self._dob_today(session)
+            if dob > today:
+                raise ValueError("Date of birth cannot be in the future.")
+            try:
+                oldest = today.replace(year=today.year - PATIENT_MAX_AGE_YEARS)
+            except ValueError:
+                oldest = today.replace(year=today.year - PATIENT_MAX_AGE_YEARS, day=28)
+            if dob < oldest:
+                raise ValueError(f"Date of birth cannot be more than {PATIENT_MAX_AGE_YEARS} years ago.")
+        if sex is not None and sex not in ("M", "F", "O", "U"):
+            raise ValueError("Sex must be one of M/F/O/U.")
+
+        current = self._query_one(
+            "SELECT name, dob, sex FROM patients WHERE org_id = %s AND patient_id = %s FOR NO KEY UPDATE",
+            (session.org_id, patient_id),
+        )
+        if current is None:
+            raise NotFoundError(f"Patient {patient_id} not found")
+        before_name, before_dob, before_sex = current
+        after_name = before_name if name is None else name
+        after_dob = before_dob if dob is None else dob
+        after_sex = before_sex if sex is None else sex
+        if (after_name, after_dob, after_sex) == (before_name, before_dob, before_sex):
+            raise ValueError("These are already the patient's details; nothing to change.")
+
+        # The same serialisation as registration (QA-BUG-002), on the CORRECTED details, so a correction and a registration of the same
+        # person at the same moment cannot both miss each other.
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (patient_registration_lock_key(session.org_id, after_dob, after_sex, after_name),),
+        )
+        others = [c for c in self._duplicate_patient_candidates(session, after_name, after_dob, after_sex) if c["patient_id"] != patient_id]
+        if others:
+            raise PossibleDuplicatePatientError(others)
+
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO patient_detail_changes (org_id, patient_id, previous_name, previous_dob, previous_sex, new_name, new_dob, new_sex, "
+            "reason, changed_by, changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                session.org_id, patient_id, before_name, before_dob, before_sex, after_name, after_dob, after_sex,
+                reason.strip(), session.user_id, now,
+            ),
+        )
+        self._execute(
+            "UPDATE patients SET name = %s, dob = %s, sex = %s WHERE org_id = %s AND patient_id = %s",
+            (after_name, after_dob, after_sex, session.org_id, patient_id),
+        )
+        return {"patient_id": patient_id, "name": after_name, "dob": after_dob, "sex": after_sex}
+
     def _dob_today(self, session: Session) -> "_datetime.date":
         """
         "Today" for the date-of-birth check. UTC (the injected clock's date, exactly as before) unless `CLINICAL_DOB_USE_ORG_TIMEZONE` is on; then the
@@ -12302,9 +12472,11 @@ class DataAccess:
         # INDIA-READINESS / DPDP s.9: a portal credential for a MINOR sits under a guardian's authority (any scope); see `_guardian_gate`
         self._guardian_gate(session.org_id, patient_id, None, now)
         self._execute(
+            # AUTH-14: a password an Administrator chose is a hand-over password; the patient must replace it
+            # before anything else, exactly as create_staff_user and reset_patient_password already require.
             "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, password_hash, "
-            "                            password_changed_at, enrolled_by, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            "                            password_changed_at, password_reset_required, enrolled_by, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s)",
             (
                 patient_login_id,
                 patient_id,
@@ -12713,7 +12885,10 @@ class DataAccess:
     def read_patient(self, session: Session, patient_id: uuid.UUID) -> Optional[dict[str, Any]]:
         """One patient of the caller's organisation, or None (absent, malformed and foreign read the same)."""
         self._require_any_role(session, STAFF_PATIENT_READ_ROLES)
-        return self.get_patient(session, patient_id)
+        row = self.get_patient(session, patient_id)
+        if row is not None:
+            row["mrn"] = self._patient_mrn(session, patient_id)
+        return row
 
     @auditable(action="staff_patient_list", resource_type="patient", requires_session=True)
     @transactional
@@ -12725,14 +12900,17 @@ class DataAccess:
         disabled: Any = None,
         limit: Any = None,
         offset: Any = None,
+        mrn: Any = None,
     ) -> dict[str, Any]:
         """A page of the caller's organisation's patients, newest first, disabled patients INCLUDED unless
-        `disabled` says otherwise. `q` is a case-insensitive CONTAINS match on the NAME only."""
+        `disabled` says otherwise. `q` is a case-insensitive CONTAINS match on the NAME only. `mrn` is an EXACT match on the
+        hospital record number; each item carries `mrn` (None when none is recorded)."""
         self._require_any_role(session, STAFF_PATIENT_READ_ROLES)
         lim, off = self._staff_page(limit, offset)
         pattern = self._staff_like(q)
         want_sex = self._staff_text_filter(sex)
         want_disabled = self._staff_bool_filter(disabled, "disabled")
+        want_mrn = None if mrn is None or mrn == "" else self._patient_mrn_value(mrn)
         conditions, params = ["org_id = %s"], [session.org_id]
         if pattern is not None:
             conditions.append("name ILIKE %s ESCAPE '\\'")
@@ -12743,9 +12921,15 @@ class DataAccess:
         if want_disabled is not None:
             conditions.append("disabled = %s")
             params.append(want_disabled)
+        if want_mrn is not None:
+            conditions.append(
+                "EXISTS (SELECT 1 FROM external_identifiers e WHERE e.org_id = patients.org_id AND e.patient_id = patients.patient_id"
+                " AND e.id_type = %s AND e.id_value = %s)"
+            )
+            params.extend([PATIENT_MRN_ID_TYPE, want_mrn])
         total, rows = self._staff_page_of(
             "patients",
-            "patient_id, name, dob, sex, created_at, disabled",
+            "patient_id, name, dob, sex, created_at, disabled, " + self._PATIENT_MRN_COLUMN,
             conditions,
             params,
             "created_at DESC, patient_id DESC",
@@ -12753,10 +12937,79 @@ class DataAccess:
             off,
         )
         items = [
-            {"patient_id": r[0], "name": r[1], "dob": r[2], "sex": r[3], "created_at": r[4], "disabled": r[5]}
+            {"patient_id": r[0], "name": r[1], "dob": r[2], "sex": r[3], "created_at": r[4], "disabled": r[5], "mrn": r[6]}
             for r in rows
         ]
         return {"items": items, "total": total, "limit": lim, "offset": off}
+
+    # The patient's MRN, as one column of a patients query (NULL when none is recorded). A fixed fragment: no value is spliced in.
+    _PATIENT_MRN_COLUMN = (
+        "(SELECT e.id_value FROM external_identifiers e WHERE e.org_id = patients.org_id AND e.patient_id = patients.patient_id"
+        " AND e.id_type = 'MRN' ORDER BY e.created_at DESC LIMIT 1)"
+    )
+
+    @staticmethod
+    def _patient_mrn_value(mrn: Any) -> str:
+        """The MRN as stored, or ValueError. Surrounding spaces are dropped; case is kept (hospitals differ)."""
+        text = mrn.strip() if isinstance(mrn, str) else ""
+        if not PATIENT_MRN_PATTERN.fullmatch(text):
+            raise ValueError("mrn must be 1 to 64 letters, digits or . / - _, starting with a letter or digit.")
+        return text
+
+    def _patient_mrn(self, session: Session, patient_id: uuid.UUID) -> Optional[str]:
+        row = self._query_one(
+            "SELECT id_value FROM external_identifiers WHERE org_id = %s AND patient_id = %s AND id_type = %s "
+            "ORDER BY created_at DESC LIMIT 1",
+            (session.org_id, patient_id, PATIENT_MRN_ID_TYPE),
+        )
+        return row[0] if row else None
+
+    @auditable(
+        action="patient_mrn_set",
+        resource_type="patient",
+        requires_session=True,
+        resource_id_param="patient_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def set_patient_mrn(self, session: Session, patient_id: uuid.UUID, mrn: Any) -> dict[str, Any]:
+        """
+        Record or change the hospital's record number (MRN) for one patient of the caller's organisation. Orderer only, the role that
+        registers patients. One MRN per patient, and one patient per MRN in the organisation: an MRN another patient holds is refused
+        (`PatientMrnInUseError`), which is how a duplicate record shows itself. Setting the same value again changes nothing.
+
+        The audit row names the patient, not the MRN (the number is an identifier of the person; the record says THAT it was set).
+        """
+        self._require_role(session, "Orderer")
+        value = self._patient_mrn_value(mrn)
+        if self._query_one(
+            "SELECT patient_id FROM patients WHERE org_id = %s AND patient_id = %s FOR NO KEY UPDATE", (session.org_id, patient_id)
+        ) is None:
+            raise NotFoundError(f"Patient {patient_id} not found")
+        # Two people giving the same MRN to two patients at once take turns, so the second sees the first and is refused.
+        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"patient-mrn:{session.org_id}:{value}",))
+        holder = self._query_one(
+            "SELECT patient_id FROM external_identifiers WHERE org_id = %s AND id_type = %s AND id_value = %s",
+            (session.org_id, PATIENT_MRN_ID_TYPE, value),
+        )
+        if holder is not None and holder[0] != patient_id:
+            raise PatientMrnInUseError("This MRN is already recorded for another patient in this organisation.")
+        if holder is None:
+            current = self._query_one(
+                "SELECT identifier_id FROM external_identifiers WHERE org_id = %s AND patient_id = %s AND id_type = %s",
+                (session.org_id, patient_id, PATIENT_MRN_ID_TYPE),
+            )
+            if current is None:
+                self._execute(
+                    "INSERT INTO external_identifiers (org_id, patient_id, id_type, id_value, created_at) VALUES (%s, %s, %s, %s, %s)",
+                    (session.org_id, patient_id, PATIENT_MRN_ID_TYPE, value, self._clock.now()),
+                )
+            else:
+                self._execute(
+                    "UPDATE external_identifiers SET id_value = %s WHERE org_id = %s AND identifier_id = %s",
+                    (value, session.org_id, current[0]),
+                )
+        return {"patient_id": patient_id, "mrn": value}
 
     @staticmethod
     def _staff_bool_filter(value: Any, name: str) -> Optional[bool]:
@@ -14912,6 +15165,201 @@ class DataAccess:
             ),
         )
         return changed is not None
+
+    # ─── Soma's knowledge base (migration 0047, prototype) ──────────────────────────────────────────────────────────────────────────────
+    # A hospital's own procedure documents, searched by Soma (soma-chatbot/soma/knowledge.py) for the signed-in staff member. The
+    # organisation is the session's; row-level security holds it too. Only APPROVED documents are ever searched. Embeddings are made by
+    # the caller on GEPER's own servers (BGE-M3 through Ollama) and arrive as numbers; this layer stores and compares them and never
+    # calls a model. NOT FOR PATIENT DATA: a document is procedure or reference text.
+
+    @staticmethod
+    def _knowledge_text_ok(value: Any, max_len: int, allow_none: bool = False) -> bool:
+        if value is None:
+            return allow_none
+        return isinstance(value, str) and bool(value.strip()) and len(value) <= max_len
+
+    @staticmethod
+    def _knowledge_vector(value: Any) -> Optional[str]:
+        """The pgvector literal for one embedding, or None when it is not KNOWLEDGE_EMBEDDING_DIM finite numbers."""
+        if not isinstance(value, (list, tuple)) or len(value) != KNOWLEDGE_EMBEDDING_DIM:
+            return None
+        out = []
+        for x in value:
+            if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+                return None
+            out.append(repr(float(x)))
+        return "[" + ",".join(out) + "]"
+
+    @auditable(
+        action="knowledge_document_uploaded",
+        resource_type="knowledge_document",
+        requires_session=True,
+        resource_id_from_result=lambda result: result["document_id"],
+        details_builder=lambda params, result: {"chunk_count": result["chunk_count"]} if result else {},
+    )
+    @transactional
+    def create_knowledge_document(
+        self, session: Session, title: Any, source_label: Any, version_label: Any, language: Any, chunks: Any
+    ) -> dict[str, Any]:
+        """Upload one knowledge document, as a DRAFT nobody can find until an Approver approves it. Administrator. `chunks` is a list of
+        {heading, text, embedding}; their order is their position. Refusals are KnowledgeRefusedError (its `code`)."""
+        self._require_any_role(session, KNOWLEDGE_UPLOAD_ROLES)
+        if not self._knowledge_text_ok(title, 300):
+            raise KnowledgeRefusedError("title_refused", "The title must be given, in at most 300 characters.")
+        if not self._knowledge_text_ok(source_label, 200):
+            raise KnowledgeRefusedError("source_label_refused", "The source must be given, in at most 200 characters.")
+        if not self._knowledge_text_ok(version_label, 100):
+            raise KnowledgeRefusedError("version_label_refused", "The version must be given, in at most 100 characters.")
+        if language not in ("en", "hi"):
+            raise KnowledgeRefusedError("language_refused", "The language must be en or hi.")
+        if not isinstance(chunks, (list, tuple)) or not 1 <= len(chunks) <= KNOWLEDGE_MAX_CHUNKS:
+            raise KnowledgeRefusedError("chunks_refused", "A document has between 1 and 200 chunks.")
+        rows = []
+        for chunk in chunks:
+            if not isinstance(chunk, dict):
+                raise KnowledgeRefusedError("chunks_refused", "Each chunk has a heading, a text and an embedding.")
+            if not self._knowledge_text_ok(chunk.get("text"), KNOWLEDGE_CHUNK_MAX):
+                raise KnowledgeRefusedError("chunk_text_refused", "Each chunk's text must be given, in at most 4000 characters.")
+            if not self._knowledge_text_ok(chunk.get("heading"), 500, allow_none=True):
+                raise KnowledgeRefusedError("heading_refused", "A chunk's heading is at most 500 characters.")
+            vector = self._knowledge_vector(chunk.get("embedding"))
+            if vector is None:
+                raise KnowledgeRefusedError("embedding_refused", "Each chunk's embedding must be 1024 finite numbers.")
+            rows.append((chunk.get("heading"), chunk["text"], vector))
+        now = self._clock.now()
+        created = self._query_one(
+            "INSERT INTO knowledge_documents (org_id, title, source_label, version_label, language, chunk_count, uploaded_by, uploaded_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING document_id",
+            (session.org_id, title, source_label, version_label, language, len(rows), session.user_id, now),
+        )
+        document_id = created[0]
+        for index, (heading, text, vector) in enumerate(rows):
+            self._execute(
+                "INSERT INTO knowledge_chunks (org_id, document_id, chunk_index, heading, body, embedding) "
+                "VALUES (%s, %s, %s, %s, %s, %s::vector)",
+                (session.org_id, document_id, index, heading, text, vector),
+            )
+        return {"document_id": document_id, "status": "draft", "chunk_count": len(rows)}
+
+    @auditable(
+        action="knowledge_document_approved",
+        resource_type="knowledge_document",
+        requires_session=True,
+        resource_id_param="document_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def approve_knowledge_document(self, session: Session, document_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """Approve a draft knowledge document so staff can find it. Approver. An already approved document stays as it was (its first
+        approval is the record). None for an unknown or another organisation's document, and for a retired one (a removed document is
+        not brought back by approving it: upload it again)."""
+        self._require_any_role(session, KNOWLEDGE_APPROVE_ROLES)
+        row = self._query_one(
+            "UPDATE knowledge_documents SET status = 'approved', approved_by = %s, approved_at = %s "
+            "WHERE org_id = %s AND document_id = %s AND status = 'draft' RETURNING document_id",
+            (session.user_id, self._clock.now(), session.org_id, document_id),
+        )
+        if row is None:
+            row = self._query_one(
+                "SELECT document_id FROM knowledge_documents WHERE org_id = %s AND document_id = %s AND status = 'approved'",
+                (session.org_id, document_id),
+            )
+            if row is None:
+                return None
+        return {"document_id": row[0], "status": "approved"}
+
+    @auditable(
+        action="knowledge_document_retired",
+        resource_type="knowledge_document",
+        requires_session=True,
+        resource_id_param="document_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def retire_knowledge_document(self, session: Session, document_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """Remove a knowledge document from search: it is retired (who and when are kept) and Soma stops finding it at once. Administrator.
+        Nothing is deleted, so the audit trail can still show what Soma could find on any day. A retired document stays retired (its first
+        retirement is the record). None for an unknown or another organisation's document."""
+        self._require_any_role(session, KNOWLEDGE_RETIRE_ROLES)
+        row = self._query_one(
+            "UPDATE knowledge_documents SET status = 'retired', retired_by = %s, retired_at = %s "
+            "WHERE org_id = %s AND document_id = %s AND status <> 'retired' RETURNING document_id",
+            (session.user_id, self._clock.now(), session.org_id, document_id),
+        )
+        if row is None:
+            row = self._query_one(
+                "SELECT document_id FROM knowledge_documents WHERE org_id = %s AND document_id = %s AND status = 'retired'",
+                (session.org_id, document_id),
+            )
+            if row is None:
+                return None
+        return {"document_id": row[0], "status": "retired"}
+
+    @auditable(action="knowledge_document_list", resource_type="knowledge_document", requires_session=True)
+    @transactional
+    def list_knowledge_documents(self, session: Session, status: Any = None) -> dict[str, Any]:
+        """The caller's organisation's knowledge documents, newest first, at most 200: each one's title, source, version, language, status,
+        chunk count and who uploaded, approved and retired it and when. Administrator, Approver or Auditor. `status` narrows the list to
+        draft, approved or retired. The passages themselves are not listed."""
+        self._require_any_role(session, KNOWLEDGE_LIST_ROLES)
+        if status is not None and (not isinstance(status, str) or status not in KNOWLEDGE_DOCUMENT_STATUSES):
+            raise KnowledgeRefusedError("status_refused", "The status must be draft, approved or retired.")
+        rows = self._query(
+            "SELECT document_id, title, source_label, version_label, language, status, chunk_count, uploaded_by, uploaded_at, "
+            "approved_by, approved_at, retired_by, retired_at FROM knowledge_documents "
+            "WHERE org_id = %s AND (%s::text IS NULL OR status = %s::text) ORDER BY uploaded_at DESC, document_id DESC LIMIT %s",
+            (session.org_id, status, status, KNOWLEDGE_LIST_LIMIT),
+        )
+        names = ("document_id", "title", "source_label", "version_label", "language", "status", "chunk_count", "uploaded_by", "uploaded_at",
+                 "approved_by", "approved_at", "retired_by", "retired_at")
+        return {"documents": [dict(zip(names, row)) for row in rows]}
+
+    @auditable(
+        action="knowledge_searched",
+        resource_type="knowledge_document",
+        requires_session=True,
+        # the search text is never recorded (it may carry what a staff member typed about a patient); only how many passages came back
+        details_builder=lambda params, result: {"result_count": len(result)} if result is not None else {},
+    )
+    @transactional
+    def search_knowledge(self, session: Session, search_text: Any, embedding: Any = None, limit: Any = 5) -> list[dict[str, Any]]:
+        """The passages of the caller's organisation's APPROVED knowledge documents that best match `search_text`: full-text and, when an
+        embedding is given, vector similarity, merged by reciprocal rank fusion (k = 60). Any staff role. Without an embedding the
+        search is full-text only. Full-text matches ANY of the words (staff ask in sentences), and the ranking puts passages with more of them first."""
+        self._require_any_role(session, KNOWLEDGE_SEARCH_ROLES)
+        if not isinstance(search_text, str) or not KNOWLEDGE_SEARCH_TEXT_MIN <= len(search_text.strip()) <= KNOWLEDGE_SEARCH_TEXT_MAX:
+            raise KnowledgeRefusedError("search_text_refused", "The search text must be between 2 and 500 characters.")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= KNOWLEDGE_SEARCH_LIMIT_MAX:
+            raise KnowledgeRefusedError("limit_refused", "The limit must be between 1 and 10.")
+        vector = None
+        if embedding is not None:
+            vector = self._knowledge_vector(embedding)
+            if vector is None:
+                raise KnowledgeRefusedError("embedding_refused", "The embedding must be 1024 finite numbers.")
+        rows = self._query(
+            "WITH vec AS ("
+            " SELECT c.chunk_id, row_number() OVER (ORDER BY c.embedding <=> %s::vector, c.chunk_id) AS r"
+            " FROM knowledge_chunks c JOIN knowledge_documents d ON d.org_id = c.org_id AND d.document_id = c.document_id"
+            " WHERE c.org_id = %s AND d.status = 'approved' AND %s::vector IS NOT NULL"
+            " ORDER BY c.embedding <=> %s::vector, c.chunk_id LIMIT 40"
+            "), txt AS ("
+            " SELECT c.chunk_id, row_number() OVER (ORDER BY ts_rank_cd(c.body_tsv, q.query) DESC, c.chunk_id) AS r"
+            " FROM knowledge_chunks c JOIN knowledge_documents d ON d.org_id = c.org_id AND d.document_id = c.document_id"
+            " CROSS JOIN (SELECT replace(websearch_to_tsquery('simple'::regconfig, %s)::text, ' & ', ' | ')::tsquery AS query) q"
+            " WHERE c.org_id = %s AND d.status = 'approved' AND c.body_tsv @@ q.query"
+            " ORDER BY ts_rank_cd(c.body_tsv, q.query) DESC, c.chunk_id LIMIT 40"
+            "), fused AS ("
+            " SELECT u.chunk_id, sum(1.0 / (60 + u.r)) AS score FROM (SELECT chunk_id, r FROM vec UNION ALL SELECT chunk_id, r FROM txt) u"
+            " GROUP BY u.chunk_id"
+            ")"
+            " SELECT c.chunk_id, c.document_id, d.title, d.version_label, c.heading, c.body, f.score"
+            " FROM fused f JOIN knowledge_chunks c ON c.org_id = %s AND c.chunk_id = f.chunk_id"
+            " JOIN knowledge_documents d ON d.org_id = c.org_id AND d.document_id = c.document_id"
+            " ORDER BY f.score DESC, c.chunk_id LIMIT %s",
+            (vector, session.org_id, vector, vector, search_text, session.org_id, session.org_id, limit),
+        )
+        keys = ("chunk_id", "document_id", "title", "version_label", "heading", "text", "score")
+        return [dict(zip(keys, (*r[:6], float(r[6])))) for r in rows]
 
     @auditable(
         action="report_revision_read",

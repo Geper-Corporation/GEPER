@@ -156,8 +156,22 @@ Voice settings:
 | `SOMA_TTS_URL` | Voice service, for example `http://soma-tts:9002` |
 | `SOMA_VOICE_ALLOWED_HOSTS` | Comma-separated hosts the two services may run on |
 | `SOMA_WEB_PUBLIC_HOSTS` | Host names staff use to reach Soma behind GEPER's proxy |
+| `SOMA_REQUIRE_GEPER_SESSION` | `1`: use the staff app's GEPER sign-in (default with `SOMA_LOCAL_ONLY=1`) |
+| `SOMA_USAGE_LOG` | Usage log file in staff sign-in mode |
 
 Without `SOMA_STT_URL` the microphone button is hidden; without `SOMA_TTS_URL` answers are not read aloud.
+
+### Staff sign-in
+
+In hospital mode Soma has no sign-in of its own. It uses the GEPER session the staff member already has in the staff app (`SOMA_REQUIRE_GEPER_SESSION=1`, on by default with `SOMA_LOCAL_ONLY=1`):
+
+- Every `/api/` request needs a live GEPER staff session, which Soma checks with GEPER's `GET /auth/me` (an answer is trusted for one minute). Without one, Soma answers 401 `geper_sign_in_required`, so chat, voice, files and the model switch are closed to anyone who is not signed in.
+- Soma reads the session from GEPER's staff cookie (`clinical_session`). The browser sends that cookie only to GEPER's own host name, so **the proxy must serve Soma on the same host as GEPER and the staff app**: route `/soma`, `/api/`, `/static/` and `/ext/` to Soma, and everything else to GEPER and the staff app. Neither GEPER nor the staff app may use those paths. Staff open Soma at `https://<geper-host>/soma`. Set `SOMA_WEB_PUBLIC_HOSTS` to that host name.
+- Soma's own sign-in and sign-out (`/api/geper/login`, `/api/geper/logout`) answer 409 `sign_in_through_staff_app`. Soma never ends the GEPER session; signing out of the staff app ends Soma's access too.
+- Each staff session gets its own workspace. GEPER decides what that person may read, including which hospital's patients, because Soma calls GEPER with their own session.
+- Each `/api/` request is written to `SOMA_USAGE_LOG` as one JSON line: time (UTC), GEPER user id, organisation id, method, path and result code. The log holds no question text, answer, search text or patient name. The compose file keeps it in `/srv/soma/usage-log`; back it up with GEPER's audit records.
+
+Set `SOMA_REQUIRE_GEPER_SESSION=0` only for a single-user computer, where Soma's own GEPER sign-in form is used instead.
 
 ### Running it
 
@@ -166,9 +180,30 @@ Without `SOMA_STT_URL` the microphone button is hidden; without `SOMA_TTS_URL` a
 - the Ollama model under `/srv/soma/ollama`: run `deploy/prepare-model.sh` (or `--fallback` for E4B) on a GEPER machine that may download, then copy the folder over
 - a faster-whisper model folder (for example `large-v3`) under `/srv/soma/models/whisper`
 - the Chatterbox Multilingual files (`ve.pt`, `t3_mtl23ls_v2.safetensors`, `s3gen.pt`, `grapheme_mtl_merged_expanded_v1.json`) under `/srv/soma/models/chatterbox`
-- the voice sample, about 10 seconds of clean speech as WAV, at `/srv/soma/voice/sample.wav`
+- optionally, another voice sample (about 10 seconds of clean speech as WAV) at `/srv/soma/voice/sample.wav`, with `SOMA_TTS_VOICE_SAMPLE=/voice/sample.wav`. Without it SOMA speaks in the bundled prototype voice, `voice_services/voices/soma-male.wav` (the founder's own recording, kept in git for the prototype; remove it from the repository's history before the repository is shared more widely or goes to production)
 
 The voice services read only local files (`HF_HUB_OFFLINE=1`). Plan on a GPU with about 20 GB for Gemma 4 26B plus its context cache, or about 10 GB for E4B, plus about 8 GB for speech-to-text and the voice together. Ollama is pinned to the release in `soma/model.json`. After the stack starts, run `python scripts/check_model.py --url http://ollama:11434` from the soma-web container; staff should not use a model that fails it. Chatterbox is MIT licensed and adds an inaudible watermark to every reply it speaks. Only use a voice sample from someone who has agreed to have their voice cloned.
+
+## Hospital knowledge base (prototype)
+
+Staff can ask Soma about the hospital's own procedures (sample labelling, tubes, transport, contacts). Soma's `search_knowledge_base` tool searches the hospital's documents in GEPER and cites the passages it used as [K1], [K2] ...; a citation that the search did not return is removed, and a Sources list is added. The tool is offered in hospital mode too, because it only talks to the local Ollama and to GEPER.
+
+- Search uses the staff member's own GEPER session, from the chat request's `Authorization: Bearer` header, for that request only. GEPER decides the hospital from that session. The token is never logged, stored or put in a prompt.
+- GEPER searches only documents that an Approver has approved. Uploads start as drafts.
+- `SOMA_GEPER_URL` must be set; without it, or without a sign-in, Soma says the knowledge base is not connected.
+- `SOMA_EMBED_MODEL` (default `bge-m3`, 1024 numbers per embedding) runs in the same Ollama: `ollama pull bge-m3`. If embedding fails, the search falls back to GEPER's full-text search.
+
+To upload a document (as an Administrator), put your GEPER session token in `SOMA_GEPER_TOKEN` (used by the ingest script only, never on the command line) and run:
+
+```powershell
+python scripts/ingest_knowledge.py my-sop.md --title "Sample labelling SOP" --source-label "Lab SOP binder" --version-label "v3" --language en
+```
+
+`--dry-run` only chunks and prints counts, with no network call. `knowledge/synthetic/` holds made-up test documents; they are not real hospital procedures.
+
+`scripts/knowledge_admin.py list | approve <id> | retire <id>` lists the hospital's documents, approves a draft (an Approver's token) or removes a document from search (an Administrator's token; GEPER keeps the record, nothing is deleted).
+
+Trying it yourself: [docs/LAPTOP_AND_CLOUD_GPU.md](docs/LAPTOP_AND_CLOUD_GPU.md) covers a 16 GB laptop (Gemma 4 E4B, picked by `setup.ps1 -Auto`), the one end-to-end check (`scripts/check_everything.py`), the 20-question English and Hindi evaluation (`scripts/run_eval.py`), and renting a GPU in AWS Mumbai for a few hours to test 26B and the voice.
 
 ## Settings
 

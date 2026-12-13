@@ -689,9 +689,13 @@ class TestEnforcedPasswordResetBoundMode:
         a = world["a"]
         r = http.post("/portal/login", json={"email": "portal@org.test", "org_id": str(a), "password": "a-portal-password-1"})
         assert r.status_code == 204, r.text
-        assert http.get("/portal/me").status_code == 200
-        conn.execute("UPDATE patient_logins SET password_reset_required = TRUE WHERE patient_login_id = %s", (patient_login_a["login_id"],))
-        conn.commit()
+        # QA round 4: the Administrator chose this password at enrolment, so the gate is already on (AUTH-14);
+        # before the fix the patient got straight in with the hand-over password.
+        assert http.get("/portal/me").status_code == 403
+        flag = conn.execute(
+            "SELECT password_reset_required FROM patient_logins WHERE patient_login_id = %s", (patient_login_a["login_id"],)
+        ).fetchone()[0]
+        assert flag is True, "a newly enrolled patient must replace the Administrator's password first"
         for method, path in _logout_last(set(_authenticated_operations(http, PATIENT_COOKIE))):
             resp = http.request(method, _fill(path), json={} if method != "GET" else None)
             if (method, path) in ALLOWED_WHILE_RESET_IS_REQUIRED:

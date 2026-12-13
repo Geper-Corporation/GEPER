@@ -427,6 +427,14 @@ class TestTheSurfaceIsMounted:
         release, every gate inside the domain method. It is declared here
         rather than absorbed by a looser predicate, and it is not
         administrative either.
+
+        THE SOMA KNOWLEDGE BASE ADDED THE EIGHTH FAMILY (migration 0047), AND
+        THE GUARD FIRED A FOURTH TIME. `/knowledge/` is the hospital's
+        procedure and reference library: search for any staff role, and
+        upload, approve, list and retire gated inside the domain method
+        (Administrator, Approver or Auditor). It holds no patient's record and
+        is declared here rather than absorbed by a looser predicate; it is not
+        under `/admin/` because search is open to every staff role.
         """
         from clinical.app import app
         from clinical.tests.test_w132_structural_guards import served_routes
@@ -437,7 +445,9 @@ class TestTheSurfaceIsMounted:
             # prefix, which would match every path.
             path == "/"
             or path.startswith(
-                ("/auth/", "/portal/", "/exceptions/", "/lab/", "/clinic/", "/review/", "/healthz", "/readyz")
+                (
+                    "/auth/", "/portal/", "/exceptions/", "/lab/", "/clinic/", "/review/", "/knowledge/", "/healthz", "/readyz",
+                )
             )
             for path in non_admin
         ), sorted(non_admin)

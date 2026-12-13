@@ -23,7 +23,8 @@ MAX_TREE_ITEMS = 250
 CACHE_TTL_SECONDS = 24 * 60 * 60
 
 CACHE_DIR = Path(__file__).resolve().parent / ".soma_github_cache"
-CACHE_DIR.mkdir(parents=True, exist_ok=True)
+# QA round 1: made on first write, never at import. In the hospital image the app folder belongs to root and SOMA runs as an
+# unprivileged user, so a mkdir here raised PermissionError while soma_web.py imported soma_agent: the service never started.
 
 HEADERS = {
     "Accept": "application/vnd.github+json",
@@ -81,12 +82,16 @@ def github_request(endpoint, params=None, force_refresh=False):
             }
         response.raise_for_status()
         payload = response.json()
-        cache_file.write_text(
-            json.dumps(
-                {"fetched_at": now, "payload": payload}, ensure_ascii=False
-            ),
-            encoding="utf-8",
-        )
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(
+                json.dumps(
+                    {"fetched_at": now, "payload": payload}, ensure_ascii=False
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass  # a cache that cannot be written only costs a later re-fetch
         return payload
     except requests.exceptions.Timeout:
         if cached:

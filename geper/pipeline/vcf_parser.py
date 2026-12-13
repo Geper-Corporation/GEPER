@@ -317,6 +317,10 @@ class VCFParser:
         # run document so "no call" can be told apart from "call not analysable". Bounded: the COUNTS are exact, the list of
         # examples keeps the first MAX_SKIPPED_EXAMPLES.
         self.skipped_records: List[Dict[str, Any]] = []
+        # QA round 5: ALT alleles the sample's own genotype (GT) shows it does not carry, e.g. the second ALT of a
+        # 0/1 multi-allelic record or every ALT of a 0/0 row. They are not an analysis gap, so they are counted here
+        # and not in the unanalysed summary.
+        self.not_carried_count = 0
 
     MAX_SKIPPED_EXAMPLES = 200
 
@@ -455,6 +459,7 @@ class VCFParser:
         # alleles; normalize to one Variant per ALT allele so every
         # downstream stage only ever deals with a single ref/alt pair.
         alt_alleles = alt_field.split(",") if alt_field != "." else ["."]
+        carried = self._carried_allele_indexes(format_keys, sample_columns, record_error)
         # `alt_index` is established HERE, over the original ALT list, and
         # is what FORMAT/AD is indexed by. The `continue`s below skip
         # ALTs without advancing it, which is the point: deriving the
@@ -464,6 +469,11 @@ class VCFParser:
             if alt == "." or ref == "":
                 logger.warning(f"Skipping line {line_no}: missing REF/ALT allele.")
                 self._note_skip("missing_ref_alt", chrom, pos, ref, alt, line_no)
+                continue
+
+            if carried is not None and alt_index not in carried:
+                # The sample's fully called genotype does not include this ALT: the patient does not carry it.
+                self.not_carried_count += 1
                 continue
 
             alt_upper = alt.upper()
@@ -521,6 +531,26 @@ class VCFParser:
                 info=info,
                 allele_fractions=self._allele_fractions(format_keys, sample_columns, alt_index, record_error),
             )
+
+    @staticmethod
+    def _carried_allele_indexes(
+        format_keys: List[str], sample_columns: List[str], record_error: Optional[str]
+    ) -> Optional[set]:
+        """
+        The allele indexes the single sample's GT calls (e.g. {0, 1} for '0/1', {0} for '0/0'), or None when the
+        genotype does not settle it: no GT field, more or fewer than one sample column, a malformed record, or any
+        no-call ('.') allele such as './.' or './1'. None keeps every ALT, exactly as before this check.
+        """
+        if record_error is not None or len(sample_columns) != 1 or "GT" not in format_keys:
+            return None
+        values = sample_columns[0].split(":")
+        position = format_keys.index("GT")
+        if position >= len(values):
+            return None
+        alleles = re.split(r"[/|]", values[position].strip())
+        if not alleles or any(not a.isdigit() for a in alleles):
+            return None
+        return {int(a) for a in alleles}
 
     def _sample_column_count_error(self, sample_columns: List[str], line_no: int) -> Optional[str]:
         """

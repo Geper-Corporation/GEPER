@@ -364,6 +364,11 @@ class TestTheCreatorsStillRecordTheirIds:
 # verbatim; they now write '<none>'. Giving each of them a real identifier is
 # carded separately and deliberately NOT done here.
 NO_RESOURCE_ID = {
+    # Soma's knowledge search (migration 0047): a search across the organisation's approved documents, not an act on one resource. Only
+    # the result count is recorded; the search text never is, because staff may type patient details into a question.
+    "search_knowledge",
+    # The knowledge document list (migration 0047): a page of the organisation's documents, not one resource, like the staff lists.
+    "list_knowledge_documents",
     # A login that failed created no session, so there is no session id to
     # name. The submitted email is recorded in `details`, where it belongs.
     "log_failed_login",

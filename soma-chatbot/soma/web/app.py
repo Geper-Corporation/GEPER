@@ -10,15 +10,16 @@ import mimetypes
 import threading
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import Busy, SomaError, __version__
+from .. import Busy, SomaError, __version__, knowledge
 from ..backend import GeperClient
 from ..local_only import local_only
 from ..session import ChatSession, MAX_MESSAGE_CHARS
@@ -27,6 +28,7 @@ from .deps import (
     get_conversation, get_workspace,
 )
 from .features import STATIC, load_features
+from . import staff_sign_in
 
 log = logging.getLogger("soma.web")
 
@@ -59,13 +61,15 @@ def _host_name(value):
 class Guard:
     """ASGI middleware: allowed hosts, request origin, security headers, session cookie."""
 
-    def __init__(self, app, settings):
+    def __init__(self, app, settings, session_check=None, usage_log=None):
         self.app = app
         self.settings = settings
         self.hosts = LOOPBACK | {settings.host.strip("[]")} | set(getattr(settings, "public_hosts", []) or [])
+        self.session_check = session_check
+        self.usage_log = usage_log
 
-    async def _refuse(self, send, status, detail):
-        body = json.dumps({"detail": detail, "code": "request_refused"}).encode()
+    async def _refuse(self, send, status, detail, code="request_refused"):
+        body = json.dumps({"detail": detail, "code": code}).encode()
         await send({"type": "http.response.start", "status": status, "headers": [
             (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
@@ -86,26 +90,55 @@ class Guard:
                 return await self._refuse(send, 403, "This request came from another website.")
         state = scope.setdefault("state", {})
         secure = scope.get("scheme") == "https"
+        identity = None
+        if self.session_check and path.startswith("/api/"):
+            # Hospital mode: one sign-in, the staff app's GEPER session (soma/web/staff_sign_in.py).
+            token = staff_sign_in.staff_cookie(headers)
+            identity = await run_in_threadpool(self.session_check.identity, token)
+            if identity is None:
+                self._log(None, scope, 401)
+                return await self._refuse(send, 401, "Sign in to the GEPER staff app first.",
+                                          code="geper_sign_in_required")
+            if path in staff_sign_in.OWN_SIGN_IN_PATHS:
+                self._log(identity, scope, 409)
+                return await self._refuse(send, 409, "Sign in and out through the GEPER staff app.",
+                                          code="sign_in_through_staff_app")
+            state["geper_session"] = token
+            state["geper_identity"] = identity
+        result = {"status": 500}
 
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
+                result["status"] = message["status"]
                 out = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     if name not in out:
                         out[name] = value
-                if path.startswith("/api/") or path == "/":
+                if path.startswith("/api/") or path in ("/", "/soma"):
                     out["cache-control"] = "no-store"
                 elif path.startswith(("/static/", "/ext/")):
                     out["cache-control"] = "no-cache"
                 token = state.get("soma_new_token")
-                if token:
+                if token and not identity:
                     cookie = f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict"
                     out.append("set-cookie", cookie + ("; Secure" if secure else ""))
                 if state.get("soma_session_reset"):
                     out["x-soma-session"] = "new"
             await send(message)
 
-        await self.app(scope, receive, send_wrapper)
+        try:
+            await self.app(scope, receive, send_wrapper)
+        finally:
+            if identity:
+                self._log(identity, scope, result["status"])
+
+    def _log(self, identity, scope, status):
+        if not self.usage_log:
+            return
+        try:
+            self.usage_log.write(identity, scope["method"], scope["path"], status)
+        except OSError:
+            log.exception("Could not write Soma's usage log.")
 
 
 class NewConversation(BaseModel):
@@ -125,7 +158,7 @@ def _sse(event):
     return "data: " + json.dumps(event, default=str) + "\n\n"
 
 
-def create_app(settings, ask, llm=None, client_factory=GeperClient, features=None):
+def create_app(settings, ask, llm=None, client_factory=GeperClient, features=None, session_check=None):
     """Build the server. `ask` answers chat turns (see ChatSession); `llm` is an OllamaChat."""
     if features is None:
         features = load_features(settings.features, settings.extra_features)
@@ -174,6 +207,7 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         return status
 
     @app.get("/", include_in_schema=False)
+    @app.get("/soma", include_in_schema=False)
     def index():
         return FileResponse(STATIC / "index.html", media_type="text/html")
 
@@ -222,7 +256,7 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         return {"stopping": bool(event)}
 
     @app.post("/api/conversations/{cid}/messages")
-    async def send_message(body: ChatMessage, workspace: Workspace = Depends(get_workspace),
+    async def send_message(body: ChatMessage, request: Request, workspace: Workspace = Depends(get_workspace),
                            conversation=Depends(get_conversation)):
         if not body.text.strip():
             raise SomaError("Type a message first.", code="empty_message")
@@ -231,6 +265,12 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         loop = asyncio.get_running_loop()
         events = asyncio.Queue()
         stop_event = workspace.stop_event(conversation.id)
+        # The staff member's own GEPER session, for the knowledge base. It is
+        # kept for this turn's thread only: never logged, stored or prompted.
+        # In hospital mode the Guard has already checked the staff app's sign-in
+        # cookie and left that session here; otherwise it comes as a Bearer header.
+        token = (request.scope.get("state") or {}).get("geper_session") or knowledge.bearer_token(
+            request.headers.get("authorization"))
 
         def emit(event):
             try:
@@ -240,11 +280,12 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
 
         def work():
             try:
-                message = workspace.session.chat(
-                    conversation, body.text,
-                    on_event=lambda kind, data: emit({"type": kind, **data}),
-                    cancel=stop_event.is_set, retry_of=body.retry_of or None,
-                )
+                with knowledge.staff_token(token):
+                    message = workspace.session.chat(
+                        conversation, body.text,
+                        on_event=lambda kind, data: emit({"type": kind, **data}),
+                        cancel=stop_event.is_set, retry_of=body.retry_of or None,
+                    )
                 emit({"type": "message", "message": message})
             except SomaError as error:
                 emit({"type": "error", "message": str(error), "code": error.code})
@@ -283,5 +324,10 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         if feature.static_dir:
             app.mount(f"/ext/{feature.id}", StaticFiles(directory=str(feature.static_dir)), name=f"ext-{feature.id}")
     app.mount("/static", StaticFiles(directory=str(STATIC)), name="static")
-    app.add_middleware(Guard, settings=settings)
+    check = log_writer = None
+    if getattr(settings, "staff_sign_in", False):
+        check = session_check or staff_sign_in.GeperSessionCheck(settings.geper_url)
+        log_writer = staff_sign_in.UsageLog(getattr(settings, "usage_log", ""))
+    app.state.staff_sign_in = check is not None
+    app.add_middleware(Guard, settings=settings, session_check=check, usage_log=log_writer)
     return app

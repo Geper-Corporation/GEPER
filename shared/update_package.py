@@ -447,6 +447,12 @@ def verify_package(package_dir: str, registry: Dict[str, Dict[str, Any]]) -> Pac
     top_level = sorted(os.listdir(package_dir))
     if top_level != sorted([MANIFEST_NAME, SIGNATURE_NAME, PAYLOAD_DIR]):
         raise UpdateError(f"the package holds something besides {MANIFEST_NAME}, {SIGNATURE_NAME} and {PAYLOAD_DIR}/")
+    # QA round 1: os.walk follows a top directory that is itself a link, so a `payload` linked outside the package verified
+    # and was staged with the link intact; whoever could write the target could swap bytes after verification. The three
+    # top-level entries are checked with lstat: two plain files and one real folder.
+    for name, want in ((MANIFEST_NAME, stat.S_ISREG), (SIGNATURE_NAME, stat.S_ISREG), (PAYLOAD_DIR, stat.S_ISDIR)):
+        if not want(os.lstat(os.path.join(package_dir, name)).st_mode):
+            raise UpdateError(f"{name} is a link or not the expected kind of entry; packages carry plain files only")
     expected = {spec["path"]: spec for spec in manifest["files"]}
     seen = set()
     for rel, full in _walk_files(os.path.join(package_dir, PAYLOAD_DIR)):
@@ -559,6 +565,7 @@ class Host:
         try:
             unpacked = os.path.join(work, "package")
             if os.path.isdir(source):
+                # symlinks=True copies a link as a link (never its target), so the verification below sees and refuses it
                 shutil.copytree(source, unpacked, symlinks=True)
             else:
                 os.makedirs(unpacked)
@@ -703,7 +710,14 @@ class Host:
                 raise UpdateError(f"releases/{package.version} already exists")
             tmp_dir = release_dir + ".tmp"
             shutil.rmtree(tmp_dir, ignore_errors=True)
-            shutil.copytree(package.path, tmp_dir)
+            shutil.copytree(package.path, tmp_dir, symlinks=True)
+            # QA round 1: the copy is what gets installed, so the copy is what is verified; nothing can change between
+            # this check and the switch below except under releases/, which only this locked process writes.
+            try:
+                verify_package(tmp_dir, load_registry(self.root))
+            except UpdateError:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+                raise
             if base_dir is not None:
                 for component in ("bundle", "models"):
                     os.symlink(

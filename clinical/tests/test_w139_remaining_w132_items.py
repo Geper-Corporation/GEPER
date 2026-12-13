@@ -183,6 +183,8 @@ AUTHENTICATED_STAFF_ROUTES = (
     # patient identifier sat in the URL -- the same argument w155's row makes.
     ("POST", "/clinic/patients", {"name": "x", "dob": "1990-01-01", "sex": "F"}),
     ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/consents", {"scope": "testing"}),
+    ("PUT", f"/clinic/patients/{_UNKNOWN_UUID}/mrn", {"mrn": "w139-1"}),  # the hospital record number (Orderer)
+    ("PATCH", f"/clinic/patients/{_UNKNOWN_UUID}", {"reason": "w139", "name": "x"}),  # correct a patient's details (Orderer)
     ("POST", f"/clinic/consents/{_UNKNOWN_UUID}/withdrawal", None),
     # w164. TOTP ENROLMENT. It is here for the reason every row above is, and
     # the derived comparison below is once again what said so -- it reported
@@ -362,6 +364,12 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/admin/staff", None),
     ("GET", "/admin/activity", None),
     ("GET", "/admin/system/update-status", None),  # the admin version page: the offline update status (read-only)
+    # Soma's knowledge base (migration 0047, prototype): behind the same staff session dependency.
+    ("POST", "/knowledge/search", {"search_text": "tubes"}),
+    ("POST", "/knowledge/documents", {"title": "T", "source_label": "S", "version_label": "v1", "language": "en", "chunks": []}),
+    ("POST", f"/knowledge/documents/{_UNKNOWN_UUID}/approve", None),
+    ("GET", "/knowledge/documents", None),
+    ("POST", f"/knowledge/documents/{_UNKNOWN_UUID}/retire", None),
 )
 
 # The administrative paths whose role gate is NOT Administrator. The fixture
@@ -1846,8 +1854,10 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 132: 128 + the three read-only staff-screen routes (`/auth/me/roles`, `/review/reports`, `/clinic/orders/{id}/reports`) + the report document a sign-off reads (staff UI route 3).
         # 135: 132 + the three analysis-request routes (staff UI route 4, migration 0046).
         # 136: 135 + the admin version page (`GET /admin/system/update-status`, the offline update status).
-        # 139: 136 + the corrected-report route and the two corrected-report notice routes (D8).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 139, "a staff route left the list without being probed"
+        # 142: 136 + the patient MRN route (`PUT /clinic/patients/{patient_id}/mrn`) + Soma's knowledge base (migration 0047: search, upload, approve, list, retire).
+        # 143: 142 + correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
+        # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 146, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1882,7 +1892,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1112, observed  # 139 x 8 (+1 corrected-report route, +2 notice routes); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1168, observed  # 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 

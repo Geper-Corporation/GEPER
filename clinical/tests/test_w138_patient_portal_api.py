@@ -1036,6 +1036,9 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
             # The patient's own mobile number for text-message sign-in codes: status, ask-for-a-code, confirm, forget.
             "/portal/phone",
             "/portal/phone/confirm",
+            # Changing that number needs a code to the CURRENT number or e-mail first: ask for it, and hand it back. No identifier.
+            "/portal/phone/authorise",
+            "/portal/phone/authorise/confirm",
         }, served
 
     def test_no_administrative_operation_is_reachable_from_a_NON_administrative_module(self):

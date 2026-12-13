@@ -1085,7 +1085,7 @@ class TestStructure:
             if isinstance(n, ast.FunctionDef)
             and any(isinstance(d, ast.Call) and getattr(d.func, "attr", "") == "post" for d in n.decorator_list)
         ]
-        assert len(routes) == 12  # 7 AUTH-14 routes, with AUTH-15 the enrolment-code and two recovery routes, and the patient portal port's two phone POSTs
+        assert len(routes) == 14  # 7 AUTH-14 routes, with AUTH-15 the enrolment-code and two recovery routes, the patient portal port's two phone POSTs, and the two POSTs of the permission a phone change needs
         uses_auth = set()
         for fn in routes:
             text = ast.unparse(fn)
@@ -1110,6 +1110,8 @@ class TestStructure:
             # the patient portal port: confirming the patient's own sign-in phone writes columns only the authenticator may touch
             # (`portal_phone_start` only sends the code and keeps it in memory; it writes nothing, so it uses the session's own connection)
             "portal_phone_confirm",
+            # asking for the permission code reads the CURRENT verified number, a column only the authenticator may read
+            "portal_phone_authorise_start",
         }
         # the login routes' pinned count is untouched: this module is where the other authenticator users live
         auth_source = (ROOT / "clinical/auth_endpoints.py").read_text(encoding="utf-8")

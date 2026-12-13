@@ -778,6 +778,9 @@ class TestTheRouteCensus:
             ("/portal/phone", ("GET",)),
             ("/portal/phone", ("POST",)),
             ("/portal/phone/confirm", ("POST",)),
+            # setting, changing or removing that number needs the owner's permission first: a code to the CURRENT number or e-mail
+            ("/portal/phone/authorise", ("POST",)),
+            ("/portal/phone/authorise/confirm", ("POST",)),
             ("/admin/users", ("POST",)),
             ("/admin/users/{user_id}/password", ("POST",)),
             ("/admin/users/{user_id}/unlock", ("POST",)),
@@ -875,7 +878,8 @@ class TestTheRouteCensus:
         # 172: 171 + 1 for the admin version page (`GET /admin/system/update-status`, the offline update status; founder decision 2026-12-12).
         # 178: 172 + 1 for the patient MRN (`PUT /clinic/patients/{patient_id}/mrn`) + 5 for Soma's knowledge base (migration 0047: search, upload, approve, the document list and removal by retiring).
         # 179: 178 + 1 for correcting a patient's details (`PATCH /clinic/patients/{patient_id}`, migration 0048).
-        assert len(census) == 179, census
+        # 181: 179 + 2 for the owner's permission before a change of the sign-in phone (`POST /portal/phone/authorise` and its `/confirm`).
+        assert len(census) == 181, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

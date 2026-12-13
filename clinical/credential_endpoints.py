@@ -39,7 +39,7 @@ THE SAME DISCIPLINE AS LOGIN
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -263,6 +263,13 @@ def change_own_portal_password(
 
 
 # ─── the patient's mobile number, for text-message sign-in codes ─────────────
+#
+# SETTING, CHANGING OR REMOVING THE NUMBER NEEDS THE OWNER'S PERMISSION FIRST (`clinical/phone_verify.py`): a code sent to
+# where the account's sign-in codes go today -- its confirmed number, or its e-mail address (which is how a patient who
+# signs in with Google or Microsoft, and has no password, proves it) -- comes back through `/portal/phone/authorise/confirm`.
+# Without it a stolen session could point every later sign-in code at a phone of its own and keep the account. The
+# permission belongs to the session that earned it, lasts ten minutes, and is spent by the one change it allowed. No code
+# is ever returned, logged or audited; the audit row of the change names only which of the two the permission came from.
 
 _portal_phone_router = APIRouter(route_class=PrivateRoute)
 
@@ -283,34 +290,111 @@ class PhoneConfirmRequest(BaseModel):
     code: str = Field(min_length=1, max_length=12)
 
 
+class PhoneAuthoriseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Where the code should go; by default the confirmed number if there is one, else the e-mail address.
+    via: Optional[Literal["phone", "email"]] = None
+
+
+def _phone_keys(patient_session: PatientSession) -> tuple[str, str]:
+    return str(patient_session.patient_login_id), str(patient_session.session_id)
+
+
+def _permission_required() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="current_contact_code_required")
+
+
 @_portal_phone_router.get("/portal/phone", summary="Whether a number is saved for sign-in codes, and where a code is waiting")
 def portal_phone_status(
     patient_session: PatientSession = Depends(_get_patient_session),
     auth: DataAccess = Depends(_get_auth_data_access),
 ) -> dict:
     phone = auth.patient_login_phone(patient_session.patient_login_id, patient_session.org_id)
+    account, session_key = _phone_keys(patient_session)
     return {
         "available": sms_gateway.enabled(),
         "saved": sms_gateway.hint(phone) if phone else None,
-        "code_sent_to": phone_verify.waiting_for(str(patient_session.patient_login_id)),
+        "code_sent_to": phone_verify.waiting_for(account),
+        "change_code_sent_to": phone_verify.authorise_waiting_for(account),
+        "change_allowed": phone_verify.authorised(account, session_key),
     }
+
+
+@_portal_phone_router.post(
+    "/portal/phone/authorise",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Sends a code to the account's CURRENT number or e-mail address: its return allows the sign-in number to be changed",
+    responses={
+        409: {"model": ErrorResponse, "description": "`no_way_to_send_code`: no confirmed number or e-mail address a code can reach"},
+        429: {"description": "Too many codes asked for"},
+        503: {"description": "The code could not be sent"},
+    },
+)
+def portal_phone_authorise_start(
+    payload: PhoneAuthoriseRequest,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    _throttle_check: None = Depends(_rate_limit_patient_phone),
+    web: DataAccess = Depends(_get_data_access),
+    auth: DataAccess = Depends(_get_auth_data_access),
+) -> dict:
+    account, session_key = _phone_keys(patient_session)
+    current_phone = auth.patient_login_phone(patient_session.patient_login_id, patient_session.org_id)
+    email = web.get_my_account(patient_session)["email"]
+    try:
+        sent_to = phone_verify.authorise_start(account, session_key, current_phone, email, payload.via)
+    except phone_verify.NowhereToSend:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="no_way_to_send_code")
+    except phone_verify.PhoneNotSent as failure:
+        code = status.HTTP_429_TOO_MANY_REQUESTS if str(failure) == "too_many" else status.HTTP_503_SERVICE_UNAVAILABLE
+        raise HTTPException(status_code=code, detail="code_not_sent")
+    return {"code_sent_to": sent_to}
+
+
+@_portal_phone_router.post(
+    "/portal/phone/authorise/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="The code sent to the current number or e-mail address: allows THIS session one change of the number, for ten minutes",
+    responses={400: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 429: {"description": "Too many attempts"}},
+)
+def portal_phone_authorise_confirm(
+    payload: PhoneConfirmRequest,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    _throttle_check: None = Depends(_rate_limit_patient_phone),
+) -> Response:
+    account, session_key = _phone_keys(patient_session)
+    try:
+        phone_verify.authorise_confirm(account, session_key, payload.code)
+    except phone_verify.PhoneCodeWrong:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="wrong_code")
+    except phone_verify.PhoneCodeSpent:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="code_expired")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @_portal_phone_router.post(
     "/portal/phone",
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Texts a confirmation code to a mobile number the patient wants to use for sign-in codes",
-    responses={400: {"model": ErrorResponse}, 429: {"description": "Too many codes asked for"}, 503: {"description": "The text could not be sent"}},
+    summary="Texts a confirmation code to a mobile number the patient wants to use for sign-in codes (after `/portal/phone/authorise`)",
+    responses={
+        400: {"model": ErrorResponse},
+        403: {"model": ErrorResponse, "description": "`current_contact_code_required`"},
+        429: {"description": "Too many codes asked for"},
+        503: {"description": "The text could not be sent"},
+    },
 )
 def portal_phone_start(
     payload: PhoneStartRequest,
     patient_session: PatientSession = Depends(_get_patient_session),
     _throttle_check: None = Depends(_rate_limit_patient_phone),
 ) -> dict:
+    account, session_key = _phone_keys(patient_session)
+    if not phone_verify.authorised(account, session_key):
+        raise _permission_required()
     if sms_gateway.normalise_phone(payload.phone) is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid_phone")
     try:
-        phone = phone_verify.start(str(patient_session.patient_login_id), payload.phone)
+        phone = phone_verify.start(account, payload.phone)
     except phone_verify.PhoneNotSent as failure:
         code = status.HTTP_429_TOO_MANY_REQUESTS if str(failure) == "too_many" else status.HTTP_503_SERVICE_UNAVAILABLE
         raise HTTPException(status_code=code, detail="code_not_sent")
@@ -320,8 +404,13 @@ def portal_phone_start(
 @_portal_phone_router.post(
     "/portal/phone/confirm",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="The code texted to the number: saves it for sign-in codes",
-    responses={400: {"model": ErrorResponse}, 401: {"model": ErrorResponse}, 429: {"description": "Too many attempts"}},
+    summary="The code texted to the new number: saves it for sign-in codes, and spends the permission",
+    responses={
+        400: {"model": ErrorResponse},
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse, "description": "`current_contact_code_required`"},
+        429: {"description": "Too many attempts"},
+    },
 )
 def portal_phone_confirm(
     payload: PhoneConfirmRequest,
@@ -329,23 +418,41 @@ def portal_phone_confirm(
     _throttle_check: None = Depends(_rate_limit_patient_phone),
     auth: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
+    account, session_key = _phone_keys(patient_session)
+    if not phone_verify.authorised(account, session_key):
+        raise _permission_required()
     try:
-        phone = phone_verify.confirm(str(patient_session.patient_login_id), payload.code)
+        phone = phone_verify.confirm(account, payload.code)
     except phone_verify.PhoneCodeWrong:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="wrong_code")
     except phone_verify.PhoneCodeSpent:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="code_expired")
-    auth.set_own_patient_phone(patient_session, phone)
+    try:
+        channel = phone_verify.spend_permission(account, session_key)
+    except phone_verify.NotAuthorised:
+        raise _permission_required()
+    auth.set_own_patient_phone(patient_session, phone, authorised_by=channel)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@_portal_phone_router.delete("/portal/phone", status_code=status.HTTP_204_NO_CONTENT, summary="Forget the saved number: sign-in codes go to e-mail again")
+@_portal_phone_router.delete(
+    "/portal/phone",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Forget the saved number (after `/portal/phone/authorise`): sign-in codes go to e-mail again",
+    responses={403: {"model": ErrorResponse, "description": "`current_contact_code_required`"}},
+)
 def portal_phone_remove(
     patient_session: PatientSession = Depends(_get_patient_session),
     _throttle_check: None = Depends(_rate_limit_patient_phone),
     auth: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
-    auth.set_own_patient_phone(patient_session, None)
+    account, session_key = _phone_keys(patient_session)
+    try:
+        channel = phone_verify.spend_permission(account, session_key)
+    except phone_verify.NotAuthorised:
+        raise _permission_required()
+    phone_verify.forget_new_number(account)
+    auth.set_own_patient_phone(patient_session, None, authorised_by=channel)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

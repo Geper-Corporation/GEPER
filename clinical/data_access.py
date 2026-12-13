@@ -11922,17 +11922,23 @@ class DataAccess:
         details_builder=lambda params, result: {
             "self_service": True,
             "removed": params.get("phone") is None,
+            # Where the code that allowed the change was sent: the account's CURRENT number or its e-mail address.
+            "authorised_by_code_to": params.get("authorised_by"),
             "org_id": str(getattr(params.get("patient_session"), "org_id", None)),
         },
     )
     @transactional
-    def set_own_patient_phone(self, patient_session: "PatientSession", phone: Optional[str]) -> uuid.UUID:
+    def set_own_patient_phone(self, patient_session: "PatientSession", phone: Optional[str], *, authorised_by: str) -> uuid.UUID:
         """
-        Saves (or, with None, removes) the number of the patient the session belongs to. The caller has ALREADY confirmed the
-        number with a code sent to it (`clinical/phone_verify.py`); this method trusts that and checks only the format.
+        Saves (or, with None, removes) the number of the patient the session belongs to. The caller has ALREADY (1) had the
+        owner's permission from a code sent to the account's CURRENT number or e-mail address, named by `authorised_by`
+        ("phone" or "email"), and (2) confirmed a NEW number with a code sent to it (`clinical/phone_verify.py`); this method
+        trusts both and checks only that the permission is named and the format.
         """
         self._require_authenticator("set_own_patient_phone")
         self._require_patient_session(patient_session)
+        if authorised_by not in ("phone", "email"):
+            raise ValueError("A change of the sign-in number needs a code sent to the current number or e-mail address.")
         if phone is not None and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise ValueError("The phone number must be international, like +919876543210.")
         now = self._clock.now()

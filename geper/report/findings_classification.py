@@ -110,6 +110,7 @@ def classify_findings(
     qc_assessment: Optional[Mapping[str, Any]] = None,
     run_status: Optional[Mapping[str, Any]] = None,
     negative_outcome: Optional[str] = None,
+    calls_not_assessed: Optional[Mapping[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Classify a run's findings. `variants` are the engine's variant results; `qc_assessment` is ``evaluate_qc``'s output;
     `run_status` the PIPE-13 run status; `negative_outcome` the outcome code of a negative-result block when the document has one
@@ -151,6 +152,10 @@ def classify_findings(
         category = CATEGORY_NO_REPORTABLE
     else:
         category = CATEGORY_NO_FINDINGS
+    # RULE: calls the sequencer could not make (no-call GT, FILTER not PASS) are listed as not assessed and are never read as
+    # a negative. A run that would otherwise be negative-eligible is therefore incomplete; a P/LP or VUS finding is unchanged.
+    if category in NEGATIVE_ELIGIBLE and isinstance(calls_not_assessed, Mapping) and calls_not_assessed.get("total"):
+        category = CATEGORY_INCOMPLETE
     return {
         "schema": SCHEMA,
         "category": category,

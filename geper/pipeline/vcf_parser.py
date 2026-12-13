@@ -70,6 +70,93 @@ _VAF_NO_AD_OR_AF_REASON = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Calls that were not assessed, and zygosity.
+#
+# RULE (owner's decision): a call the sequencer could not make -- a no-call genotype ('./.', '.', or a partial one such
+# as '0/.') or a record whose FILTER is not PASS / '.' -- is NOT analysed. It never becomes a Variant, so it can never be
+# counted or interpreted as a finding, and it is listed in the report as "not assessed" with its reason so nobody reads
+# the gap as a clear (negative) result.
+#
+# Zygosity is read from the single sample's GT only. Hemizygous is never stated: the platform does not know the
+# patient's sex (it is never inferred), so a one-allele GT on chrX/Y is "not determined", never guessed.
+# ---------------------------------------------------------------------------
+
+NOT_ASSESSED_NO_CALL = "no_call"
+NOT_ASSESSED_PARTIAL_NO_CALL = "partial_no_call"
+NOT_ASSESSED_FAILED_FILTER = "failed_filter"
+
+ZYGOSITY_HETEROZYGOUS = "heterozygous"
+ZYGOSITY_HOMOZYGOUS = "homozygous"
+ZYGOSITY_NOT_DETERMINED = "not_determined"
+
+ZYGOSITY_LABELS = {
+    ZYGOSITY_HETEROZYGOUS: "Heterozygous (one copy)",
+    ZYGOSITY_HOMOZYGOUS: "Homozygous (both copies)",
+    ZYGOSITY_NOT_DETERMINED: "Not determined",
+}
+
+
+_ZYGOSITY_STATES: Dict[tuple, Dict[str, Any]] = {}
+
+
+def _zygosity_state(status: str, genotype: Optional[str], reason: Optional[str] = None) -> Dict[str, Any]:
+    """
+    QA-OBS-007: every Variant is kept for the run, and nearly all of them share a handful of zygosity states ('0/1', '1/1'
+    ...), so one dict per distinct state is shared rather than one per record. Shared, so treat it as read-only:
+    `Variant.to_dict` hands out a copy.
+    """
+    key = (status, genotype, reason)
+    state = _ZYGOSITY_STATES.get(key)
+    if state is None:
+        state = {"status": status, "label": ZYGOSITY_LABELS[status], "genotype": genotype, "reason": reason}
+        if len(_ZYGOSITY_STATES) < 4096:  # bounded: a pathological file cannot grow it without limit
+            _ZYGOSITY_STATES[key] = state
+    return state
+
+
+def zygosity_for_allele(
+    alleles: Optional[List[str]], genotype: Optional[str], alt_index: int, not_determined_reason: Optional[str]
+) -> Dict[str, Any]:
+    """
+    Zygosity of ALT number `alt_index` (1-based, over the record's original ALT list) from the sample's GT alleles.
+    `alleles` is None when GT cannot be read; `not_determined_reason` then says why.
+    """
+    if alleles is None:
+        return _zygosity_state(ZYGOSITY_NOT_DETERMINED, genotype, not_determined_reason)
+    copies = sum(1 for a in alleles if a == str(alt_index))
+    if len(alleles) == 1:
+        return _zygosity_state(
+            ZYGOSITY_NOT_DETERMINED,
+            genotype,
+            "The genotype lists a single allele. Whether this is one copy on a single X or Y chromosome (hemizygous) "
+            "depends on the patient's sex, which this analysis does not know, so it is not stated.",
+        )
+    if len(alleles) != 2:
+        return _zygosity_state(
+            ZYGOSITY_NOT_DETERMINED,
+            genotype,
+            f"The genotype lists {len(alleles)} alleles; only two-allele calls are read.",
+        )
+    if copies == 2:
+        return _zygosity_state(ZYGOSITY_HOMOZYGOUS, genotype)
+    if copies == 1:
+        other = next(a for a in alleles if a != str(alt_index))
+        note = (
+            None
+            if other == "0"
+            else "The other copy carries a different variant at the same position (another alternate allele)."
+        )
+        return _zygosity_state(ZYGOSITY_HETEROZYGOUS, genotype, note)
+    # Not reached for a carried allele (the parser drops ALTs the GT does not list); kept so the function is total.
+    return _zygosity_state(ZYGOSITY_NOT_DETERMINED, genotype, "The genotype does not list this allele.")
+
+
+def filter_failed(filter_status: str) -> bool:
+    """True when the record's FILTER column names a failed filter (anything other than PASS or '.')."""
+    return filter_status.strip() not in ("PASS", ".", "")
+
+
 def _vaf_state(
     status: StageStatus,
     *,
@@ -267,6 +354,13 @@ class Variant:
     # three states and why an empty mapping (no genotype columns at all)
     # is a distinct, honest reading rather than a missing number.
     allele_fractions: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    # Zygosity read from the sample's GT (see `zygosity_for_allele`): {status, label, genotype, reason}. The default is
+    # "not determined" so a Variant built without a genotype never claims one.
+    zygosity: Dict[str, Any] = field(
+        default_factory=lambda: _zygosity_state(
+            ZYGOSITY_NOT_DETERMINED, None, "No genotype was supplied for this call."
+        )
+    )
 
     @property
     def variant_type(self) -> str:
@@ -295,6 +389,8 @@ class Variant:
             # reading `report/clinical_report_builder.py::
             # variant_allele_fraction_text` renders it as.
             "variant_allele_fractions": self.allele_fractions,
+            # Additive key: heterozygous / homozygous / not determined, from GT only (never hemizygous: sex is not known).
+            "zygosity": dict(self.zygosity),
         }
 
 
@@ -321,8 +417,55 @@ class VCFParser:
         # 0/1 multi-allelic record or every ALT of a 0/0 row. They are not an analysis gap, so they are counted here
         # and not in the unanalysed summary.
         self.not_carried_count = 0
+        # Calls the sequencer could not make (no-call GT) or that failed a FILTER: never analysed, listed in the report as
+        # "not assessed". The COUNTS are exact; the list keeps the first MAX_NOT_ASSESSED_LISTED records.
+        self.not_assessed_counts: Dict[str, int] = defaultdict(int)
+        self.not_assessed_total = 0
+        self.not_assessed_records: List[Dict[str, Any]] = []
 
     MAX_SKIPPED_EXAMPLES = 200
+    MAX_NOT_ASSESSED_LISTED = 1000
+
+    def _note_not_assessed(
+        self,
+        reasons: List[str],
+        chrom: str,
+        pos: int,
+        variant_id: str,
+        ref: str,
+        alt_field: str,
+        genotype: Optional[str],
+        filter_status: str,
+        line_no: int,
+    ) -> None:
+        self.not_assessed_total += 1
+        for reason in reasons:
+            self.not_assessed_counts[reason] += 1
+        if len(self.not_assessed_records) < self.MAX_NOT_ASSESSED_LISTED:
+            self.not_assessed_records.append(
+                {
+                    "chrom": chrom,
+                    "pos": pos,
+                    "id": None if variant_id == "." else variant_id,
+                    "ref": ref[:40],
+                    "alt": alt_field[:40],
+                    "genotype": genotype,
+                    "filter": None if filter_status == "." else filter_status,
+                    "reasons": list(reasons),
+                    "line": line_no,
+                }
+            )
+
+    def not_assessed_summary(self) -> Optional[Dict[str, Any]]:
+        """The not-assessed calls for the run document, or None when every call was assessed."""
+        if not self.not_assessed_total:
+            return None
+        return {
+            "total": self.not_assessed_total,
+            "by_reason": dict(sorted(self.not_assessed_counts.items())),
+            "calls": list(self.not_assessed_records),
+            "calls_truncated": self.not_assessed_total > len(self.not_assessed_records),
+        }
 
     def _note_skip(self, reason: str, chrom: str, pos: Any, ref: str, alt: str, line_no: int) -> None:
         self.skip_counts[reason] += 1
@@ -459,7 +602,24 @@ class VCFParser:
         # alleles; normalize to one Variant per ALT allele so every
         # downstream stage only ever deals with a single ref/alt pair.
         alt_alleles = alt_field.split(",") if alt_field != "." else ["."]
+        genotype, gt_alleles = self._single_sample_genotype(format_keys, sample_columns, record_error)
+
+        # RULE: a call the sequencer could not make is "not assessed" -- listed, never analysed, never negative.
+        not_assessed: List[str] = []
+        if gt_alleles is not None and all(a == "." for a in gt_alleles):
+            not_assessed.append(NOT_ASSESSED_NO_CALL)
+        elif gt_alleles is not None and any(a == "." for a in gt_alleles):
+            not_assessed.append(NOT_ASSESSED_PARTIAL_NO_CALL)
+        if filter_failed(filter_status):
+            not_assessed.append(NOT_ASSESSED_FAILED_FILTER)
+        if not_assessed:
+            self._note_not_assessed(
+                not_assessed, chrom, pos, variant_id, ref, alt_field, genotype, filter_status, line_no
+            )
+            return
+
         carried = self._carried_allele_indexes(format_keys, sample_columns, record_error)
+        zygosity_reason = self._zygosity_not_determined_reason(format_keys, sample_columns, record_error, genotype)
         # `alt_index` is established HERE, over the original ALT list, and
         # is what FORMAT/AD is indexed by. The `continue`s below skip
         # ALTs without advancing it, which is the point: deriving the
@@ -530,7 +690,47 @@ class VCFParser:
                 filter_status=None if filter_status == "." else sys.intern(filter_status),
                 info=info,
                 allele_fractions=self._allele_fractions(format_keys, sample_columns, alt_index, record_error),
+                zygosity=zygosity_for_allele(
+                    gt_alleles if zygosity_reason is None else None, genotype, alt_index, zygosity_reason
+                ),
             )
+
+    @staticmethod
+    def _single_sample_genotype(
+        format_keys: List[str], sample_columns: List[str], record_error: Optional[str]
+    ) -> tuple:
+        """
+        (GT text, GT alleles) for a record with exactly one sample column and a GT field, e.g. ('0/1', ['0', '1']) or
+        ('./.', ['.', '.']); (None, None) when there is no single sample GT to read. Allele tokens are kept as text so
+        a no-call '.' survives; a token that is neither digits nor '.' makes the GT unreadable (None, None).
+        """
+        if record_error is not None or len(sample_columns) != 1 or "GT" not in format_keys:
+            return None, None
+        values = sample_columns[0].split(":")
+        position = format_keys.index("GT")
+        if position >= len(values):
+            return None, None
+        text = values[position].strip()
+        alleles = re.split(r"[/|]", text)
+        if not text or any(not (a.isdigit() or a == ".") for a in alleles):
+            return None, None
+        return text, alleles
+
+    def _zygosity_not_determined_reason(
+        self, format_keys: List[str], sample_columns: List[str], record_error: Optional[str], genotype: Optional[str]
+    ) -> Optional[str]:
+        """Why zygosity cannot be read from GT for this record, or None when the single sample's GT can be read."""
+        if genotype is not None:
+            return None
+        if record_error is not None:
+            return "The record is malformed, so its genotype cannot be read."
+        if not self.samples or not sample_columns:
+            return "The VCF gives no genotype (GT) for this call."
+        if len(sample_columns) != 1:
+            return "The VCF has more than one sample; zygosity is read only from a single-sample VCF."
+        if "GT" not in format_keys:
+            return "The VCF gives no genotype (GT) for this call."
+        return "The genotype (GT) for this call could not be read."
 
     @staticmethod
     def _carried_allele_indexes(
@@ -539,7 +739,8 @@ class VCFParser:
         """
         The allele indexes the single sample's GT calls (e.g. {0, 1} for '0/1', {0} for '0/0'), or None when the
         genotype does not settle it: no GT field, more or fewer than one sample column, a malformed record, or any
-        no-call ('.') allele such as './.' or './1'. None keeps every ALT, exactly as before this check.
+        no-call ('.') allele such as './.' or './1'. None keeps every ALT, exactly as before this check. (A single-sample
+        no-call never reaches here: `_parse_data_line` lists it as not assessed first.)
         """
         if record_error is not None or len(sample_columns) != 1 or "GT" not in format_keys:
             return None

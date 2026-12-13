@@ -1814,7 +1814,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 178: 172 + 1 for the patient MRN (`PUT /clinic/patients/{patient_id}/mrn`) + 5 for Soma's knowledge base (migration 0047).
         # 179: 178 + 1 for correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
         # 182: 179 + the corrected-report route + the two corrected-report notice routes (D8).
-        assert len(served_routes(app)) == 182, served_routes(app)
+        # 184: 182 + 2 for the owner's permission a change of the sign-in phone needs (`POST /portal/phone/authorise` and its `/confirm`).
+        assert len(served_routes(app)) == 184, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

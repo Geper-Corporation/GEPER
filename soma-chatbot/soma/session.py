@@ -13,7 +13,7 @@ add part types without changing this file.
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 
 from . import Busy, Cancelled, NotFound, SomaError
@@ -308,13 +308,15 @@ class ChatSession:
             self._remember(conversation, f"I selected patient {label}.", "Patient selected. " + " ".join(facts))
         return analyses
 
-    def load_file(self, conversation, path, assembly=None, display_name=None):
+    def load_file(self, conversation, path, assembly=None, display_name=None, admit=None):
+        """`admit(conversation, upload)`, when given, is a context manager that may refuse the file before it is kept."""
         with self.operation(conversation):
             upload = read_vcf(path, assembly)
             if display_name:
                 upload.name = display_name
-            conversation.upload = upload
-            conversation.result = None
+            with admit(conversation, upload) if admit else nullcontext():
+                conversation.upload = upload
+                conversation.result = None
             if not conversation.title:
                 conversation.title = upload.name[:MAX_TITLE_CHARS]
             self._add(conversation, "event", [{"type": "file", "data": file_to_dict(upload)}])

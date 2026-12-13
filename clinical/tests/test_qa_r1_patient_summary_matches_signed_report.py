@@ -2,7 +2,7 @@
 QA round 1: the sealed patient summary must not say something the signed report does not.
 
 1. An Approver-upheld disagreement changes the small-variant classification in the signed PDF; the summary's fixed sentences
-   cannot describe that change, so the small-variant line is withheld (shown as unavailable) instead of repeating the engine.
+   cannot describe that change, so the small-variant line is shown as "your doctor is reviewing this result" (owner rule) instead of repeating the engine.
 2. Once a report is approved, the summary is built from the layer documents live at approval, as the seal and the PDF are.
 """
 # ruff: noqa: F811,F401
@@ -82,7 +82,7 @@ def test_an_upheld_downgrade_withholds_the_small_variant_line(dao, conn, world, 
     conn.commit()
     sealed = dao.seal_patient_summary(approver, ids["report_id"])
     conn.commit()
-    assert _small_variant(sealed["body"])["state"] == "unavailable"
+    assert _small_variant(sealed["body"])["state"] == "doctor_review"
 
 
 def test_a_rejected_disagreement_leaves_the_engine_state(dao, conn, world, vcf, monkeypatch):

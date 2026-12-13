@@ -21,7 +21,9 @@ from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
 from clinical import genomic_results as gr
 
-TEMPLATE_VERSION = "patient-summary/1"
+TEMPLATE_VERSION = "patient-summary/2"
+# Bodies sealed under an earlier version stay servable: /2 only ADDED the "doctor_review" sentence, no earlier sentence changed.
+ACCEPTED_TEMPLATE_VERSIONS = frozenset({"patient-summary/1", TEMPLATE_VERSION})
 
 # analysis_type -> what was looked at, in plain words (the explainer's patient titles).
 LAYER_TITLES: Dict[str, str] = {
@@ -54,7 +56,13 @@ STATE_TEXT: Dict[str, str] = {
         "drawn from this part of the testing."
     ),
     "not_tested": "This area was not part of the testing that was done.",
+    # Owner rule (Dec 13): the line a reviewer's upheld disagreement changed is not described by the engine's state; it tells the
+    # patient what to do instead of only saying no result can be given.
+    "doctor_review": "Your doctor is reviewing this result. Please discuss it with them.",
 }
+
+# States that exist only from a given template version on.
+_STATES_FROM_V2 = frozenset({"doctor_review"})
 
 NEXT_STEPS = "Please speak with your clinician about this summary. They will explain what it means for you and what, if anything, happens next."
 LIMITS = (
@@ -74,12 +82,17 @@ def _shown_state(analysis_type: str, section_state: str, validation_state: str) 
     return section_state
 
 
-def build_summary(documents: Iterable[Tuple[str, str, str]], withheld: Iterable[str] = ()) -> Dict[str, Any]:
+def build_summary(
+    documents: Iterable[Tuple[str, str, str]], withheld: Iterable[str] = (), under_doctor_review: Iterable[str] = ()
+) -> Dict[str, Any]:
     """The sealed-able body for one report. `documents` are (analysis_type, section_state, validation_state) of the report's LIVE result documents.
-    `withheld` names layers whose engine state is not what the signed report says (a reviewer's upheld disagreement changed a
-    classification the fixed sentences cannot describe); each is shown as unavailable, never as the engine's state.
+    `withheld` names layers no conclusion can be given for in this summary (for example outside the ordered panel); each is shown
+    as unavailable, never as the engine's state.
+    `under_doctor_review` names layers where a reviewer's upheld disagreement changed a classification: each is shown with the
+    "doctor_review" sentence (your doctor is reviewing this result), never as the engine's state. It wins over `withheld`.
     Raises ValueError on no document, an unknown analysis type, or a duplicate layer: nothing is guessed."""
     withheld = frozenset(withheld)
+    under_doctor_review = frozenset(under_doctor_review)
     seen: Dict[str, Tuple[str, str]] = {}
     for analysis_type, section_state, validation_state in documents:
         if analysis_type not in gr.ANALYSIS_TYPES:
@@ -93,7 +106,12 @@ def build_summary(documents: Iterable[Tuple[str, str, str]], withheld: Iterable[
     for analysis_type in gr.ANALYSIS_TYPES:  # fixed order, never the order the database returned
         if analysis_type not in seen:
             continue
-        state = "unavailable" if analysis_type in withheld else _shown_state(analysis_type, *seen[analysis_type])
+        if analysis_type in under_doctor_review:
+            state = "doctor_review"
+        elif analysis_type in withheld:
+            state = "unavailable"
+        else:
+            state = _shown_state(analysis_type, *seen[analysis_type])
         items.append({"analysis_type": analysis_type, "title": LAYER_TITLES[analysis_type], "state": state, "text": STATE_TEXT[state]})
     return {"template_version": TEMPLATE_VERSION, "items": items, "next_steps": NEXT_STEPS, "limits": LIMITS}
 
@@ -107,7 +125,7 @@ def is_well_formed(body: Any) -> bool:
     """True when `body` is exactly a body this module could have built: only closed-set texts, in the fixed order. Used before serving a stored row."""
     if not isinstance(body, dict) or set(body) != {"template_version", "items", "next_steps", "limits"}:
         return False
-    if body["template_version"] != TEMPLATE_VERSION or body["next_steps"] != NEXT_STEPS or body["limits"] != LIMITS:
+    if body["template_version"] not in ACCEPTED_TEMPLATE_VERSIONS or body["next_steps"] != NEXT_STEPS or body["limits"] != LIMITS:
         return False
     items = body["items"]
     if not isinstance(items, list) or not items:
@@ -122,5 +140,7 @@ def is_well_formed(body: Any) -> bool:
             return False
         last = order.index(at)
         if it["title"] != LAYER_TITLES[at] or it["state"] not in STATE_TEXT or it["text"] != STATE_TEXT[it["state"]]:
+            return False
+        if it["state"] in _STATES_FROM_V2 and body["template_version"] == "patient-summary/1":
             return False
     return True

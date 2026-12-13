@@ -53,7 +53,8 @@ async def upload(request: Request, assembly: str = "", workspace: Workspace = De
                 handle.write(chunk)
         if size == 0:
             raise SomaError("The file is empty.", code="file_empty")
-        await run_in_threadpool(workspace.session.load_file, conversation, path, assembly.strip() or None, name)
+        await run_in_threadpool(workspace.session.load_file, conversation, path, assembly.strip() or None, name,
+                                admit=request.app.state.store.admit_upload)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return conversation_payload(conversation)

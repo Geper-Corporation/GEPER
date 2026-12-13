@@ -3,8 +3,8 @@ QA round 5: the small-variant parser must not turn an ALT allele the sample does
 
 Before this check the parser ignored FORMAT/GT, so the second ALT of a `0/1` multi-allelic record, or every ALT of a
 `0/0` row, was classified and could be reported as a pathogenic finding for a patient who does not carry it. A
-genotype that does not settle the question (no GT, a no-call such as `./.` or `./1`, a malformed record) keeps every
-ALT, exactly as before: what to do with no-calls is a clinical rule the code does not define yet.
+genotype that does not settle the question (no GT, a malformed record, several samples) keeps every ALT. A single-sample
+no-call (`./.`, `./1`) is now "not assessed" and never a variant: see test_rule_not_assessed_and_zygosity.py.
 """
 
 import os
@@ -45,7 +45,7 @@ class TestOnlyCarriedAllelesBecomeVariants(unittest.TestCase):
         self.assertEqual(variants, [(43045712, "G", "A"), (43045712, "G", "T")])
 
     def test_a_homozygous_reference_row_yields_nothing(self):
-        parser, variants = _parse("17\t43045800\t.\tC\tT\t30\tLowQual\t.\tGT:AD\t0/0:20,0\n")
+        parser, variants = _parse("17\t43045800\t.\tC\tT\t30\tPASS\t.\tGT:AD\t0/0:20,0\n")
         self.assertEqual(variants, [])
         self.assertEqual(parser.not_carried_count, 1)
         self.assertIsNone(parser.unanalysed_summary(), "a not-carried allele is not an analysis gap")
@@ -63,12 +63,13 @@ class TestOnlyCarriedAllelesBecomeVariants(unittest.TestCase):
 
 
 class TestAnUnsettledGenotypeKeepsEveryAlt(unittest.TestCase):
-    def test_no_calls_are_unchanged(self):
-        _, variants = _parse(
+    def test_no_calls_are_not_assessed(self):
+        parser, variants = _parse(
             "17\t1000\t.\tG\tA\t30\tPASS\t.\tGT\t./.\n"
             "17\t2000\t.\tG\tA,T\t30\tPASS\t.\tGT\t./1\n"
         )
-        self.assertEqual(variants, [(1000, "G", "A"), (2000, "G", "A"), (2000, "G", "T")])
+        self.assertEqual(variants, [])
+        self.assertEqual(parser.not_assessed_summary()["total"], 2)
 
     def test_no_gt_field_is_unchanged(self):
         _, variants = _parse("17\t1000\t.\tG\tA,T\t30\tPASS\t.\tAD\t10,9,0\n")

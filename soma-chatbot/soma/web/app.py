@@ -175,6 +175,7 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
     app.state.store = WorkspaceStore(
         lambda: ChatSession(client_factory(settings.geper_url), ask),
         settings.idle_minutes * 60, settings.absolute_hours * 3600, settings.max_workspaces,
+        getattr(settings, "max_held_variants", None),
     )
 
     @app.exception_handler(SomaError)
@@ -329,5 +330,6 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         check = session_check or staff_sign_in.GeperSessionCheck(settings.geper_url)
         log_writer = staff_sign_in.UsageLog(getattr(settings, "usage_log", ""))
     app.state.staff_sign_in = check is not None
+    app.state.session_check = check
     app.add_middleware(Guard, settings=settings, session_check=check, usage_log=log_writer)
     return app

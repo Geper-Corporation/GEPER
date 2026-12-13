@@ -1769,6 +1769,102 @@ def unanalysed_records_caveat_text(document: Optional[Dict[str, Any]] = None) ->
     )
 
 
+_NOT_ASSESSED_REASON_TEXT = {
+    "no_call": "no call (the sequencer could not determine the genotype)",
+    "partial_no_call": "partial no call (only part of the genotype was determined)",
+    "failed_filter": "failed quality filter",
+}
+
+
+def not_assessed_reason_text(call: Dict[str, Any]) -> str:
+    """Plain reason for one not-assessed call, e.g. 'No call (...)' or 'Failed quality filter LowQual'."""
+    parts: List[str] = []
+    for reason in call.get("reasons") or []:
+        text = _NOT_ASSESSED_REASON_TEXT.get(reason, str(reason))
+        if reason == "failed_filter" and call.get("filter"):
+            text += f" {call['filter']}"
+        parts.append(text)
+    joined = "; ".join(parts) or "reason not recorded"
+    return joined[:1].upper() + joined[1:]
+
+
+def not_assessed_call_rows(document: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
+    """
+    One row per listed not-assessed call (`vcf_calls_not_assessed.calls`): {locus, genotype, reason}, in file order. Empty
+    when every call was assessed. The renderers show these in their own "Not assessed" section.
+    """
+    summary = (document or {}).get("vcf_calls_not_assessed")
+    if not isinstance(summary, dict):
+        return []
+    rows: List[Dict[str, str]] = []
+    for call in summary.get("calls") or []:
+        if not isinstance(call, dict):
+            continue
+        rows.append(
+            {
+                "locus": f"{call.get('chrom')}:{call.get('pos')} {call.get('ref')}>{call.get('alt')}",
+                "genotype": str(call.get("genotype") or "not given"),
+                "reason": not_assessed_reason_text(call),
+            }
+        )
+    return rows
+
+
+def not_assessed_calls_caveat_text(document: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """
+    RULE (owner's decision): calls the sequencer could not make -- no-call genotypes and records whose FILTER is not PASS --
+    are not analysed and are listed as "not assessed". This is the sentence every renderer shows with that list; None when
+    every call was assessed.
+    """
+    summary = (document or {}).get("vcf_calls_not_assessed")
+    if not isinstance(summary, dict) or not summary.get("total"):
+        return None
+    parts = [
+        f"{count} {_NOT_ASSESSED_REASON_TEXT.get(reason, reason)}"
+        for reason, count in sorted((summary.get("by_reason") or {}).items())
+    ]
+    listed = len(summary.get("calls") or [])
+    truncated = f" Only the first {listed} are listed." if summary.get("calls_truncated") else ""
+    scope = (
+        " (counted only over the records read before --max-variants stopped the run)" if summary.get("partial") else ""
+    )
+    return (
+        f"{summary['total']} call(s) in the input VCF were NOT ASSESSED: "
+        + "; ".join(parts)
+        + scope
+        + ". They were not analysed and are not findings. Not assessed does not mean normal: nothing can be concluded "
+        "about these positions from this test." + truncated
+    )
+
+
+def not_assessed_markdown_lines(document: Optional[Dict[str, Any]] = None) -> List[str]:
+    """The Markdown "Not assessed" section (heading, caveat sentence, table of calls); empty when every call was assessed."""
+    caveat = not_assessed_calls_caveat_text(document)
+    if caveat is None:
+        return []
+    lines = ["## Not Assessed", "", caveat, ""]
+    rows = not_assessed_call_rows(document)
+    if rows:
+        lines += ["| Position | Genotype (GT) | Reason |", "|---|---|---|"]
+        lines += [f"| {r['locus']} | {r['genotype']} | {r['reason']} |" for r in rows]
+        lines.append("")
+    return lines
+
+
+def zygosity_text(variant_result: Optional[Dict[str, Any]]) -> str:
+    """Plain zygosity for one reported variant, e.g. 'Heterozygous (one copy), GT 0/1'; 'Not determined' when unknown."""
+    variant = (variant_result or {}).get("variant") if isinstance(variant_result, dict) else None
+    zyg = variant.get("zygosity") if isinstance(variant, dict) else None
+    if not isinstance(zyg, dict) or not zyg.get("label"):
+        return "Not determined (no genotype recorded)"
+    text = str(zyg["label"])
+    if zyg.get("genotype"):
+        text += f", GT {zyg['genotype']}"
+    if zyg.get("reason"):
+        text += f". {zyg['reason']}"
+    return text
+
+
 def _offline_sources_caveat_text(document: Optional[Dict[str, Any]] = None) -> Optional[str]:
     """
     Run-level, not per-finding: which external evidence sources (see

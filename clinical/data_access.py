@@ -9726,7 +9726,7 @@ class DataAccess:
 
     # QA round 1: the final PDF applies every UPHELD 'disagree' claim to the small-variant classifications (finalise_report);
     # the summary's fixed sentences come from the engine's layer state and cannot say what the reviewer changed, so the
-    # small-variant line is withheld (shown as unavailable) rather than contradicting the signed report.
+    # small-variant line tells the patient their doctor is reviewing it (owner rule) rather than contradicting the signed report.
     _REPORT_HAS_UPHELD_DISAGREEMENT_SQL = (
         "SELECT 1 FROM reviewer_claims c "
         "JOIN claim_resolutions r ON r.org_id = c.org_id AND r.claim_id = c.id AND r.action = 'resolved' "
@@ -9738,13 +9738,15 @@ class DataAccess:
         """The B1 body for one report, from its result documents' states (live at approval once approved) and the signed overrides.
         ValueError when there is nothing to summarise."""
         rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
-        withheld = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
+        under_review = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
         # OWNER RULE: the patient is told only what the panel-limited report says. A layer whose findings cannot be limited to the
         # ordered panel is shown as unavailable (never its engine state, which may come from a gene outside the panel), and so is
         # the small-variant layer when any variant outside the panel was left out of the report. An order whose test lists no
-        # gene refuses (PanelNotRecordedError).
-        withheld = withheld + self._panel_withheld_layers(session, report_id, [r[0] for r in rows])
-        return _patient_summary.build_summary(((r[0], r[1], r[2]) for r in rows), withheld=withheld)
+        # gene refuses (PanelNotRecordedError). An upheld disagreement still wins ("your doctor is reviewing this result").
+        withheld = self._panel_withheld_layers(session, report_id, [r[0] for r in rows])
+        return _patient_summary.build_summary(
+            ((r[0], r[1], r[2]) for r in rows), withheld=withheld, under_doctor_review=under_review
+        )
 
     def _panel_withheld_layers(self, session: Session, report_id: uuid.UUID, analysis_types: list[str]) -> tuple[str, ...]:
         """The layers of a report that a summary limited to the ordered panel may not state (see `_build_patient_summary_body`)."""
@@ -12086,17 +12088,23 @@ class DataAccess:
         details_builder=lambda params, result: {
             "self_service": True,
             "removed": params.get("phone") is None,
+            # Where the code that allowed the change was sent: the account's CURRENT number or its e-mail address.
+            "authorised_by_code_to": params.get("authorised_by"),
             "org_id": str(getattr(params.get("patient_session"), "org_id", None)),
         },
     )
     @transactional
-    def set_own_patient_phone(self, patient_session: "PatientSession", phone: Optional[str]) -> uuid.UUID:
+    def set_own_patient_phone(self, patient_session: "PatientSession", phone: Optional[str], *, authorised_by: str) -> uuid.UUID:
         """
-        Saves (or, with None, removes) the number of the patient the session belongs to. The caller has ALREADY confirmed the
-        number with a code sent to it (`clinical/phone_verify.py`); this method trusts that and checks only the format.
+        Saves (or, with None, removes) the number of the patient the session belongs to. The caller has ALREADY (1) had the
+        owner's permission from a code sent to the account's CURRENT number or e-mail address, named by `authorised_by`
+        ("phone" or "email"), and (2) confirmed a NEW number with a code sent to it (`clinical/phone_verify.py`); this method
+        trusts both and checks only that the permission is named and the format.
         """
         self._require_authenticator("set_own_patient_phone")
         self._require_patient_session(patient_session)
+        if authorised_by not in ("phone", "email"):
+            raise ValueError("A change of the sign-in number needs a code sent to the current number or e-mail address.")
         if phone is not None and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise ValueError("The phone number must be international, like +919876543210.")
         now = self._clock.now()

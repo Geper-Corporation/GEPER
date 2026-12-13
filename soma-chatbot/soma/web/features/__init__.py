@@ -17,7 +17,7 @@ from typing import Any, Callable, Optional
 
 from fastapi import APIRouter
 
-BUILTIN = ("system", "geper", "files", "compare", "reports", "voice")
+BUILTIN = ("system", "geper", "files", "compare", "reports", "voice", "support")
 
 
 @dataclass

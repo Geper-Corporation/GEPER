@@ -208,6 +208,30 @@ python scripts/ingest_knowledge.py my-sop.md --title "Sample labelling SOP" --so
 
 Trying it yourself: [docs/LAPTOP_AND_CLOUD_GPU.md](docs/LAPTOP_AND_CLOUD_GPU.md) covers a 16 GB laptop (Gemma 4 E4B, picked by `setup.ps1 -Auto`), the one end-to-end check (`scripts/check_everything.py`), the 20-question English and Hindi evaluation (`scripts/run_eval.py`), and renting a GPU in AWS Mumbai for a few hours to test 26B and the voice.
 
+## First-line help for Administrators, and GEPER support tickets
+
+A hospital Administrator can tell Soma what is wrong (a sign-in problem, a
+report that will not open, Soma itself). Soma looks in GEPER's help notes,
+`knowledge/geper-help/*.md`, and walks them through the steps, citing [H1],
+[H2] ... Every note is a **draft** written only from facts in this repository;
+edit them and set `status: reviewed` once GEPER has checked one. Soma says when
+it relies on a draft note.
+
+When the Administrator says the help did not solve it, Soma drafts a support
+ticket (subject, category, priority, the problem and what was tried) and shows
+it under its answer. **Soma never raises a ticket itself.** The Administrator
+checks the draft, may edit it, and presses **Raise ticket**; Soma then sends it
+with the Administrator's own GEPER session to `POST /admin/support/tickets`, so
+GEPER records them as the raiser, writes the audit row and emails
+support@geper.in and the Administrator. **Discard** drops it.
+
+Before a draft is shown, and again before it is sent, anything that looks like
+patient data is taken out: names after a title or the word "patient", MRNs and
+other record numbers, dates (a date of birth looks like any other date), long
+digit runs and GEPER ids. Only Administrators get drafts; GEPER's role is asked
+fresh when the draft is made and again when Raise ticket is pressed. The code is
+`soma/support.py` and `soma/web/features/support.py`.
+
 ## Settings
 
 | Variable | Default |

@@ -4,6 +4,7 @@ Everything else (GEPER, files, comparison, reports, health) is a feature
 plug-in from soma/web/features. The core does not know what they do.
 """
 import asyncio
+import contextlib
 import json
 import logging
 import mimetypes
@@ -19,7 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import Busy, SomaError, __version__, knowledge
+from .. import Busy, SomaError, __version__, knowledge, support
 from ..backend import GeperClient
 from ..local_only import local_only
 from ..session import ChatSession, MAX_MESSAGE_CHARS
@@ -279,9 +280,18 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
             except RuntimeError:
                 pass  # the server is shutting down
 
+        # First-line help (soma/support.py): the draft tool asks GEPER whether this person is an
+        # Administrator, only if it is used. Without the support feature there are no drafts.
+        support_turn = contextlib.nullcontext()
+        if any(f.id == "support" for f in features):
+            from .features.support import geper_token, is_administrator
+            own_token = geper_token(request, workspace)
+            geper_url = workspace.session.client.base_url
+            support_turn = support.turn(lambda: is_administrator(request, own_token, geper_url))
+
         def work():
             try:
-                with knowledge.staff_token(token):
+                with knowledge.staff_token(token), support_turn:
                     message = workspace.session.chat(
                         conversation, body.text,
                         on_event=lambda kind, data: emit({"type": kind, **data}),

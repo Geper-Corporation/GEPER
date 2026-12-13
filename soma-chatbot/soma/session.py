@@ -16,7 +16,7 @@ import uuid
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 
-from . import Busy, Cancelled, NotFound, SomaError
+from . import Busy, Cancelled, NotFound, SomaError, support
 from .backend import is_patient_uuid
 from .compare import (
     DISCLAIMER, build_report, compare, comparison_to_dict, file_to_dict,
@@ -90,6 +90,9 @@ class Conversation:
     result: object = None
     repository_turn: bool = False
     busy: bool = False
+    # Support-ticket drafts shown in this conversation (soma/support.py), by draft id. A draft
+    # is the same dict as its message part's data, so a change of status shows in the thread.
+    support_drafts: dict = field(default_factory=dict)
 
     def summary(self):
         return {
@@ -400,7 +403,55 @@ class ChatSession:
                 return self._add(conversation, "assistant", [notice_part(str(error), "error")], status="error")
             conversation.repository_turn = was_repository
             self._remember(conversation, text, answer)
-            return self._add(conversation, "assistant", [text_part(answer)])
+            return self._add(conversation, "assistant", [text_part(answer)] + self._draft_parts(conversation))
+
+    # ----- support tickets ---------------------------------------------------
+
+    def _draft_parts(self, conversation):
+        """This answer's support-ticket draft, if the model made one. An older waiting draft is replaced."""
+        parts = []
+        for draft in support.turn_drafts():
+            for older in conversation.support_drafts.values():
+                if older["status"] == support.WAITING:
+                    older["status"] = support.REPLACED
+            conversation.support_drafts[draft["draft_id"]] = draft
+            parts.append({"type": "support_ticket_draft", "data": draft})
+        return parts
+
+    def _draft(self, conversation, draft_id):
+        draft = conversation.support_drafts.get(str(draft_id))
+        if draft is None:
+            raise NotFound("That draft ticket is no longer here.", code="support_draft_not_found")
+        if draft["status"] != support.WAITING:
+            raise Busy({
+                support.RAISED: f"This draft was already raised as {draft.get('reference') or 'a ticket'}.",
+                support.DISCARDED: "This draft was discarded.",
+                support.REPLACED: "A newer draft replaced this one. Use the newest draft.",
+            }.get(draft["status"], "This draft can no longer be raised."), code="support_draft_closed")
+        return draft
+
+    def raise_support_draft(self, conversation, draft_id, token, changes=None, client_factory=None):
+        """The Administrator pressed Raise ticket: send the draft (with their own edits) to GEPER, once."""
+        with self.operation(conversation):
+            draft = self._draft(conversation, draft_id)
+            ticket = support.edited(draft, changes)
+            raised = (client_factory or support.SupportClient)(self.client.base_url, token).raise_ticket(ticket)
+            draft.update({k: ticket[k] for k in ("subject", "category", "priority", "description")})
+            draft.update(status=support.RAISED, reference=raised["reference"], ticket_id=raised["ticket_id"],
+                         ticket_status=raised["status"], raised=time.time())
+            self._add(conversation, "event", [notice_part(
+                f"Support ticket {raised['reference']} raised with GEPER support from your account. "
+                "GEPER support is emailed; follow it in your hospital's support ticket list.")])
+            self._remember(conversation, "I pressed Raise ticket.",
+                           f"Ticket {raised['reference']} was raised with GEPER support by the Administrator.")
+        return draft
+
+    def discard_support_draft(self, conversation, draft_id):
+        with self.operation(conversation):
+            draft = self._draft(conversation, draft_id)
+            draft["status"] = support.DISCARDED
+            self._remember(conversation, "I discarded the draft ticket.", "The draft ticket was discarded; nothing was sent.")
+        return draft
 
     def _drop_failed_turn(self, conversation, retry_of):
         """A retry replaces the failed answer and the question before it."""

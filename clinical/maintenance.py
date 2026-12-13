@@ -202,7 +202,7 @@ def verify_reports(connection, org_id: Optional[uuid.UUID] = None) -> Dict[str, 
                 # accepted too: it is still the document the server held.
                 accepted = {document_binding_sha256(run_document)}
                 if panel_row is not None and list(panel_row[2] or []):
-                    accepted.add(document_binding_sha256(scope_run_document(run_document, panel_row[2])[0]))
+                    accepted.add(document_binding_sha256(dict(scope_run_document(run_document, panel_row[2])[0])))
                 if pdoc not in accepted:
                     broken.append("the recorded document hash differs from the canonical hash of the stored run document")
                 if fdoc is not None and (pdoc, prj, pfp, psp) != (fdoc, frj, ffp, fsp):

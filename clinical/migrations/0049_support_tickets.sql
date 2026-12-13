@@ -146,7 +146,7 @@ AS $$
                'messages', COALESCE((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
                                          'message_id', m.message_id, 'kind', m.kind, 'body', m.body, 'from_status', m.from_status,
                                          'to_status', m.to_status, 'author_kind', m.author_kind, 'author_operator_id', m.author_operator_id,
-                                         'author_name', m.author_name, 'created_at', m.created_at) ORDER BY m.created_at, m.message_id)
+                                         'author_name', m.author_name, 'created_at', m.created_at) ORDER BY m.created_at, (m.kind = 'status_change'), m.message_id)
                                        FROM public.support_ticket_messages m WHERE m.org_id = t.org_id AND m.ticket_id = t.ticket_id),
                                     '[]'::jsonb))
       FROM public.support_tickets t JOIN public.organisations o ON o.org_id = t.org_id

@@ -8769,7 +8769,7 @@ AS $$
                'messages', COALESCE((SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object(
                                          'message_id', m.message_id, 'kind', m.kind, 'body', m.body, 'from_status', m.from_status,
                                          'to_status', m.to_status, 'author_kind', m.author_kind, 'author_operator_id', m.author_operator_id,
-                                         'author_name', m.author_name, 'created_at', m.created_at) ORDER BY m.created_at, m.message_id)
+                                         'author_name', m.author_name, 'created_at', m.created_at) ORDER BY m.created_at, (m.kind = 'status_change'), m.message_id)
                                        FROM public.support_ticket_messages m WHERE m.org_id = t.org_id AND m.ticket_id = t.ticket_id),
                                     '[]'::jsonb))
       FROM public.support_tickets t JOIN public.organisations o ON o.org_id = t.org_id
@@ -9057,4 +9057,4 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (46, 'analysis_requests', '257c7d3639b11804240ddac6713e9a35d2121b00e08494eded8c47e74c4b45a0'),
     (47, 'knowledge_base', '20c8fcfc405da77083d0e0884d372a64cde17fef8e4a1c528886145d0c87f3dc'),
     (48, 'patient_detail_changes', 'c9cd0959f3d8a66f1c7ed1a10cc356458df856d8371793f3203b3d8862c5205b'),
-    (49, 'support_tickets', 'a899350a59a8804c87e9532ef9259ce0f2e15e46bdd51d2ee50531c379deb94e');
+    (49, 'support_tickets', '41cbb0975637e738d1a9fde14ea31ee996b4f0455ae7d0e0064eaaf9605cbfb9');

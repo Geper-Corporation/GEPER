@@ -14864,7 +14864,7 @@ class DataAccess:
         )
         messages = self._query(
             "SELECT message_id, kind, body, from_status, to_status, author_kind, author_name, created_at FROM support_ticket_messages "
-            "WHERE org_id = %s AND ticket_id = %s ORDER BY created_at, message_id",
+            "WHERE org_id = %s AND ticket_id = %s ORDER BY created_at, (kind = 'status_change'), message_id",
             (session.org_id, ticket_id),
         )
 

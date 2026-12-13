@@ -15,7 +15,7 @@ import pytest
 from clinical.data_access import PATIENT_SUMMARY_ENV, FinalArtifactNotReadyError
 from clinical.tests.second_approver import second_approver
 from clinical.tests.test_closure_data16_rpt19_withdrawn_reports import _retract
-from clinical.tests.test_patient_report_summary import _docs, _get, _refused, _summary_url
+from clinical.tests.test_patient_report_summary import _approved, _get, _refused, _summary_url
 from clinical.tests.test_stab_rpt01_final_report import fake, memory_store  # noqa: F401  (fixtures)
 from clinical.tests.test_w136_trends_retraction import (  # noqa: F401
     PATIENT_COOKIE,
@@ -34,9 +34,7 @@ pytestmark = pytest.mark.final_artifact_gate
 
 
 def _prepare(dao, conn, org, vcf):
-    ids = _pipeline(dao, org, org["first_patient"], vcf, "approved")
-    conn.commit()
-    _docs(dao, conn, org, ids)
+    ids = _approved(dao, conn, org, vcf)  # layer documents recorded before sign-off, as in the real flow
     approver = second_approver(dao, org)
     dao.set_clinician_identity(org["staff"], approver.user_id, "Dr. Synthetic Approver", "REG-SYN-0001", "Synthetic Test Hospital")
     conn.commit()

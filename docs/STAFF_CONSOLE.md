@@ -125,6 +125,55 @@ location /staff/ {
 Do not put a blanket `deny` in front of the API itself: the patient portal and the probes are served by the same API and must
 stay reachable.
 
+## GEPER support
+
+A hospital Administrator can contact GEPER support and raise a ticket when something is wrong. Only an Administrator can do this;
+any other role gets 403 and the refusal is audited. The routes are staff routes, so the hospital-network rule above applies to them.
+
+**Contact.** The address comes from `CLINICAL_SUPPORT_EMAIL`, default `support@geper.in`. There is no telephone number. If the value
+is not one plain email address, the API refuses to start and /readyz answers 503 `support_email_invalid`.
+
+**Patient data.** Every ticket screen must show: "Do not include patient names, MRNs, dates of birth or report contents." The API
+returns this text as `patient_data_warning`. It does not check the text for patient data, because the repository's MRN format is
+too permissive to tell an MRN from ordinary words.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /admin/support/contact` | | `200 {email, categories, priorities, max_attachment_bytes, attachment_types, patient_data_warning}` |
+| `GET /admin/support/tickets?status=&limit=&offset=` | | `200 {tickets: [summary]}`, newest change first, own organisation only (`limit` 1 to 200, default 50) |
+| `POST /admin/support/tickets` | `{subject, category, priority, description, attachment?}` | `201` the ticket |
+| `GET /admin/support/tickets/{ticket_id}` | | `200` the ticket and its whole thread |
+| `GET /admin/support/tickets/{ticket_id}/attachment` | | `200` the file, as a download (`404` if there is none) |
+| `POST /admin/support/tickets/{ticket_id}/replies` | `{body}` | `200` the ticket |
+| `POST /admin/support/tickets/{ticket_id}/close` | | `200` the ticket |
+| `POST /admin/support/tickets/{ticket_id}/reopen` | | `200` the ticket |
+
+* `subject`: 1 to 200 characters. `description` and a reply `body`: 1 to 10,000 characters.
+* `category`: `sign_in_or_access`, `reports`, `lab_or_samples`, `analysis`, `integration`, `performance` or `other`.
+* `priority`: `low`, `normal`, `high` or `urgent`.
+* `attachment` (optional, one per ticket): `{file_name, content_type, content_base64}`. `content_type` must be `image/png`,
+  `image/jpeg` or `text/plain`, at most 2 MB, and the bytes must match the type: a PNG or JPEG signature, or UTF-8 text with no NUL
+  byte.
+* Statuses: `open`, `in_progress`, `waiting_on_hospital`, `resolved`, `closed`. The hospital can reply while a ticket is open, in
+  progress or waiting on the hospital. A reply while it is waiting on the hospital moves it back to GEPER (`in_progress` if someone
+  is assigned, otherwise `open`). The hospital can close any ticket that is not closed. It can reopen a resolved or closed ticket
+  within 14 days of that status change, and the ticket goes back to `open`.
+* The ticket answer has `ticket_id`, `reference` (`GS-` and eight characters, for quoting), the fields above, `status`,
+  `created_by`, `created_by_name`, the times, `assigned_to`, `attachment` (name, type, size, time), `messages` (replies and status
+  changes, oldest first), `can_reply`, `can_close`, `can_reopen`, `reopen_until` and `patient_data_warning`.
+* A GEPER author is shown as "GEPER support (name)", with the operator's display name. The operator's id never reaches the hospital.
+* Refusals: `400 {detail, code}` for invalid input (`invalid_support_subject`, `invalid_support_category`,
+  `invalid_support_priority`, `invalid_support_description`, `invalid_support_reply`, `invalid_support_status`,
+  `invalid_attachment`, `attachment_too_large`, `attachment_type_refused`); `409 {detail, code}` for the wrong state
+  (`support_ticket_not_open`, `support_ticket_already_closed`, `support_ticket_not_reopenable`, `support_reopen_window_passed`);
+  `404 {"detail": "Not found."}` for a ticket of another organisation or one that does not exist; `403` for a role other than
+  Administrator; `422` for an unknown field.
+* Audit: `support_contact_read`, `support_tickets_list`, `support_ticket_created` (category, priority, whether there is a file),
+  `support_ticket_read`, `support_attachment_read` (type and size), `support_ticket_replied`, `support_ticket_closed`,
+  `support_ticket_reopened`. No subject, description, reply or file name is written to the audit log.
+
+GEPER's operators work the tickets in the platform console; see `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md`, section 13.
+
 ## Tests
 
 `node --test frontend/staff-console/tests/foundation.test.mjs frontend/staff-console/tests/views.test.mjs` (also run in CI, in the

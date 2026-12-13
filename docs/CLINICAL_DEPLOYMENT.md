@@ -981,6 +981,10 @@ install the list is empty and nobody can sign in (`hospital_network_not_configur
 installer's network; it is validated like `CLINICAL_TRUSTED_PROXIES` (`staff_setup_networks_invalid` on /readyz) and applies only
 while the organisation's own list is empty. The setup step, routes and codes are in `docs/STAFF_CONSOLE.md` ("Hospital network only").
 
+**GEPER support contact (migration 0050).** `CLINICAL_SUPPORT_EMAIL` (default `support@geper.in`; no telephone) is the address the
+Administrator's support screen shows. A value that is not one plain email address stops the API at start-up and fails /readyz as
+`support_email_invalid`. Tickets and routes: `docs/STAFF_CONSOLE.md` ("GEPER support").
+
 *Verified* through a real disposable nginx 1.27 in front of the real stack (a
 throwaway Compose project on a network with a fixed subnet; the proxy had a fixed
 address, and `CLINICAL_FORWARDED_ALLOW_IPS` named exactly that one address; nginx

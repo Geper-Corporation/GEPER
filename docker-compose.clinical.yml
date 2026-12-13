@@ -212,6 +212,9 @@ services:
       # in and add the first range. EMPTY (default) = nothing is allowed until an Administrator has added a range. A malformed
       # entry, `*` or any /0 network REFUSES TO START the service and fails /readyz as staff_setup_networks_invalid.
       CLINICAL_STAFF_SETUP_NETWORKS: ${CLINICAL_STAFF_SETUP_NETWORKS:-}
+      # Migration 0050: the GEPER support address a hospital's Administrator is shown (/admin/support/contact). No telephone number. Unset or
+      # empty = support@geper.in. A value that is not one email address REFUSES TO START the service and fails /readyz as support_email_invalid.
+      CLINICAL_SUPPORT_EMAIL: ${CLINICAL_SUPPORT_EMAIL:-}
       # QA audit BE-005: a remote database DSN must carry sslmode=verify-full or the service refuses to start (clinical/db_transport.py). `off` is the ONE
       # named way out, for a local development stack whose database is another container; it is never a default and is logged at start-up.
       CLINICAL_DB_TLS: ${CLINICAL_DB_TLS:-}

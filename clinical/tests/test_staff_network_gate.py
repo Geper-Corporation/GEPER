@@ -224,7 +224,7 @@ class TestTheGate:
 
         # the same session from outside
         outside = _session_client(make_client, OUTSIDER, hospital.session)
-        for path in ("/auth/me", "/auth/me/roles", "/admin/network-ranges"):
+        for path in ("/auth/me", "/auth/me/roles", "/admin/network-ranges", "/admin/support/contact", "/admin/support/tickets"):
             r = outside.get(path)
             assert r.status_code == 403 and r.json() == OUTSIDE_BODY, (path, r.text)
         assert env.audit(hospital.org, "staff_network_refused"), "a per-request refusal is audited"

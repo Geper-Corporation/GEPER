@@ -423,3 +423,39 @@ This is the one remaining act on the platform with a NULL actor. Record who ran 
 | Every call answers 401 and `/readyz` says `database_unreachable` | for an unauthenticated caller a missing platform DSN or an unreachable database is the same generic 401 (no status oracle); `/readyz` reports it by name |
 | `409 stale_organisation` | someone changed the hospital since you read it; read again and resend `expected_updated_at` |
 | `403 reactivation_needs_request` / `two_person_rule` | the request is missing, older than 72 hours, or made by you |
+
+---
+
+## 13. Support tickets (migration 0050)
+
+A hospital Administrator raises a ticket from the staff console (`docs/STAFF_CONSOLE.md`, "GEPER support"). Any **active**
+operator, `operator` or `operator_admin`, can work any hospital's tickets here. No step-up code is needed. The routes need the
+platform session (`POST /platform/auth/login`, section 6). Like the rest of the platform plane, they are not limited to the
+hospital's network. The platform role has no table privilege on the support tables. It reaches them only through the
+`platform_support_*` database functions, and those return support tickets and nothing else.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /platform/support/tickets?status=&org_id=&assigned_to=&unassigned=&limit=&offset=` | | `200 {tickets: [summary]}`, every hospital, newest change first (`limit` 1 to 200, default 50) |
+| `GET /platform/support/assignees` | | `200 {assignees: [{operator_id, display_name}]}`, the active operators |
+| `GET /platform/support/tickets/{ticket_id}` | | `200` the ticket and its whole thread |
+| `GET /platform/support/tickets/{ticket_id}/attachment` | | `200` the file, as a download |
+| `POST /platform/support/tickets/{ticket_id}/assignment` | `{"assignee_id": "<operator id>" or null}` | `200` the ticket |
+| `POST /platform/support/tickets/{ticket_id}/replies` | `{"body": "<1 to 10000 characters>"}` | `200` the ticket |
+| `POST /platform/support/tickets/{ticket_id}/status` | `{"status": "open" / "in_progress" / "waiting_on_hospital" / "resolved" / "closed"}` | `200` the ticket |
+
+* A summary has `ticket_id`, `reference`, `org_id`, `organisation_name`, `subject`, `category`, `priority`, `status`,
+  `created_by_name`, the times, `assigned_operator_id`, `assigned_name`, `has_attachment` and `reply_count`. The full ticket adds
+  `description`, `assigned_at`, `attachment` and `messages` (each with `author_kind`, `author_operator_id` and `author_name`).
+* The hospital sees your replies and status changes as "GEPER support (your display name)".
+* Set `waiting_on_hospital` when you need something from the hospital. Their reply moves the ticket back to you. Use `resolved`
+  when it is fixed. The hospital can close it or reopen it within 14 days. You can set any status, `closed` included. A closed
+  ticket takes no replies until it is reopened.
+* Refusals: `401` with no valid session; `404` for an unknown ticket, or an attachment the ticket does not have;
+  `409 support_ticket_closed`, `support_status_unchanged` or `support_assignment_unchanged`; `422 invalid_support_status`,
+  `invalid_support_reply`, `invalid_assignee` (not an active operator), or a malformed body or id.
+* Audit (in the hospital's trail and in `GET /platform/audit`, actor role `PlatformOperator`): `support_ticket_viewed`,
+  `support_attachment_read`, `support_ticket_assigned`, `support_ticket_replied` and `support_ticket_status_changed`. The list is not
+  audited because it shows subjects only. No subject, description, reply or file name is written to the audit log.
+* Ask hospitals not to send patient data. If a ticket holds some, do not copy it anywhere else. Reply asking them to remove it from
+  future messages, and record it under your incident process.

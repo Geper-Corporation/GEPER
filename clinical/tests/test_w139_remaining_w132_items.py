@@ -374,6 +374,15 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/admin/network-ranges", None),
     ("POST", "/admin/network-ranges", {"cidr": "10.20.0.0/16", "label": "Ward", "totp_code": "123456"}),
     ("POST", f"/admin/network-ranges/{_UNKNOWN_UUID}/remove", None),
+    # Migration 0050: the Administrator's GEPER support tickets, behind the same staff session dependency.
+    ("GET", "/admin/support/contact", None),
+    ("GET", "/admin/support/tickets", None),
+    ("POST", "/admin/support/tickets", {"subject": "Reports do not load", "category": "reports", "priority": "normal", "description": "The list is empty."}),
+    ("GET", f"/admin/support/tickets/{_UNKNOWN_UUID}", None),
+    ("GET", f"/admin/support/tickets/{_UNKNOWN_UUID}/attachment", None),
+    ("POST", f"/admin/support/tickets/{_UNKNOWN_UUID}/replies", {"body": "Any news?"}),
+    ("POST", f"/admin/support/tickets/{_UNKNOWN_UUID}/close", None),
+    ("POST", f"/admin/support/tickets/{_UNKNOWN_UUID}/reopen", None),
 )
 
 # The administrative paths whose role gate is NOT Administrator. The fixture
@@ -1862,7 +1871,8 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 143: 142 + correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
         # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
         # 149: 146 + the three hospital-network routes (migration 0049: `GET`/`POST /admin/network-ranges`, `POST .../{range_id}/remove`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 149, "a staff route left the list without being probed"
+        # 157: 149 + the eight GEPER support routes (migration 0050, `/admin/support`).
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 157, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1897,7 +1907,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1192, observed  # 149 x 8 (+3 hospital-network routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1256, observed  # 157 x 8 (+8 GEPER support routes, migration 0050); 149 x 8 (+3 hospital-network routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2000,6 +2010,9 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("PATCH", "/admin/organisation"): 200,
                 ("GET", "/admin/organisation/retention-policy"): 200,  # ONB-53 (option C)
                 ("GET", "/admin/network-ranges"): 200,  # migration 0049: the organisation's own list (no target)
+                ("GET", "/admin/support/contact"): 200,  # migration 0050: the GEPER support contact (no target)
+                ("GET", "/admin/support/tickets"): 200,  # migration 0050: the organisation's own tickets (no target)
+                ("POST", "/admin/support/tickets"): 201,  # migration 0050: raising a ticket names no target; it creates one
             }
             if (method, path) in own_shape:
                 made = _call(client, method, path, credential, body)

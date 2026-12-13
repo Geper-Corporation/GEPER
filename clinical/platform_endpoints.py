@@ -1197,3 +1197,222 @@ def withdraw_listing(
     with _operator(token) as (access, op):
         row = access.withdraw_listing(op, org_id, payload.reason)
     return ListingOut(**row)
+
+
+# ─── GEPER support tickets (migration 0050; the hospital side is `/admin/support/*` on the tenant app) ─────────────────────────────
+#
+# Any ACTIVE operator works the tickets of every hospital: list, open, assign to an operator (or to nobody), reply, set any status (closing
+# included). Each act is one `platform_support_*` definer function that touches the support tables only and writes its own audit row in the
+# hospital's audit trail (actor_role `PlatformOperator`; no ticket text in it). Working a ticket opens no patient, order, sample or report.
+
+
+class SupportAssignmentRequest(_Body):
+    #: the operator to assign the ticket to (an ACTIVE operator, else 422 `invalid_assignee`), or null to unassign
+    assignee_id: Optional[uuid.UUID] = None
+
+
+class SupportReplyRequest(_Body):
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class SupportStatusRequest(_Body):
+    #: open | in_progress | waiting_on_hospital | resolved | closed
+    status: str = Field(min_length=1, max_length=32)
+
+
+class SupportAttachmentOut(BaseModel):
+    file_name: str
+    content_type: str
+    size_bytes: int
+    uploaded_at: _dt.datetime
+
+
+class SupportMessageOut(BaseModel):
+    message_id: uuid.UUID
+    kind: str  # reply | status_change
+    body: Optional[str] = None
+    from_status: Optional[str] = None
+    to_status: Optional[str] = None
+    author_kind: str  # hospital | geper
+    author_operator_id: Optional[uuid.UUID] = None
+    author_name: Optional[str] = None
+    created_at: _dt.datetime
+
+
+class SupportTicketSummaryOut(BaseModel):
+    ticket_id: uuid.UUID
+    reference: str
+    org_id: uuid.UUID
+    organisation_name: str
+    subject: str
+    category: str
+    priority: str
+    status: str
+    created_by_name: Optional[str] = None
+    created_at: _dt.datetime
+    updated_at: _dt.datetime
+    status_changed_at: _dt.datetime
+    assigned_operator_id: Optional[uuid.UUID] = None
+    assigned_name: Optional[str] = None
+    has_attachment: bool
+    reply_count: int
+
+
+class SupportTicketListOut(BaseModel):
+    tickets: List[SupportTicketSummaryOut]
+
+
+class SupportTicketOut(BaseModel):
+    ticket_id: uuid.UUID
+    reference: str
+    org_id: uuid.UUID
+    organisation_name: str
+    subject: str
+    category: str
+    priority: str
+    description: str
+    status: str
+    created_by_name: Optional[str] = None
+    created_at: _dt.datetime
+    updated_at: _dt.datetime
+    status_changed_at: _dt.datetime
+    assigned_operator_id: Optional[uuid.UUID] = None
+    assigned_name: Optional[str] = None
+    assigned_at: Optional[_dt.datetime] = None
+    attachment: Optional[SupportAttachmentOut] = None
+    messages: List[SupportMessageOut]
+
+
+class SupportAssigneeOut(BaseModel):
+    operator_id: uuid.UUID
+    display_name: str
+
+
+class SupportAssigneeListOut(BaseModel):
+    assignees: List[SupportAssigneeOut]
+
+
+def _support_reference(ticket_id: Any) -> str:
+    return "GS-" + str(ticket_id).replace("-", "")[:8].upper()
+
+
+def _support_ticket(row: Dict[str, Any]) -> SupportTicketOut:
+    return SupportTicketOut(**row, reference=_support_reference(row["ticket_id"]))
+
+
+_SUPPORT_REFUSALS: Dict[Union[int, str], Dict[str, Any]] = {
+    401: {"description": "Authentication failed"},
+    404: {"description": "No such ticket (or, for the attachment, the ticket has none)"},
+    409: {"description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"},
+    422: {"description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"},
+}
+_SUPPORT_STATUS_PATTERN = r"^(open|in_progress|waiting_on_hospital|resolved|closed)$"
+
+
+@router.get(
+    "/support/tickets",
+    response_model=SupportTicketListOut,
+    summary="Support tickets of every hospital, most recently changed first",
+    responses=_SUPPORT_REFUSALS,
+)
+def list_support_tickets(
+    status_filter: Optional[str] = Query(default=None, alias="status", max_length=32, pattern=_SUPPORT_STATUS_PATTERN),
+    organisation: Optional[uuid.UUID] = Query(default=None, alias="org_id"),
+    assigned_to: Optional[uuid.UUID] = Query(default=None),
+    unassigned: bool = Query(default=False),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+    token: Optional[str] = Depends(_cookie),
+) -> SupportTicketListOut:
+    with _operator(token) as (access, op):
+        rows = access.list_support_tickets(op, status_filter, organisation, assigned_to, unassigned, limit, offset)
+    return SupportTicketListOut(
+        tickets=[SupportTicketSummaryOut(**r, reference=_support_reference(r["ticket_id"])) for r in rows]
+    )
+
+
+@router.get(
+    "/support/assignees",
+    response_model=SupportAssigneeListOut,
+    summary="The active operators a support ticket can be assigned to",
+    responses={401: {"description": "Authentication failed"}},
+)
+def list_support_assignees(token: Optional[str] = Depends(_cookie)) -> SupportAssigneeListOut:
+    with _operator(token) as (access, op):
+        rows = access.list_support_assignees(op)
+    return SupportAssigneeListOut(assignees=[SupportAssigneeOut(**r) for r in rows])
+
+
+@router.get(
+    "/support/tickets/{ticket_id}",
+    response_model=SupportTicketOut,
+    summary="One support ticket with its whole thread (audited)",
+    responses=_SUPPORT_REFUSALS,
+)
+def get_support_ticket(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportTicketOut:
+    with _operator(token) as (access, op):
+        row = access.get_support_ticket(op, ticket_id)
+    return _support_ticket(row)
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/attachment",
+    summary="The ticket's attachment, as a download (audited)",
+    responses={**_SUPPORT_REFUSALS, 200: {"content": {"image/png": {}, "image/jpeg": {}, "text/plain": {}}}},
+    response_class=Response,
+)
+def get_support_attachment(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> Response:
+    with _operator(token) as (access, op):
+        file = access.get_support_attachment(op, ticket_id)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "_", file["file_name"]).strip("._")[:120] or "attachment"
+    return Response(
+        content=file["content"],
+        media_type=file["content_type"],
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "X-Content-Type-Options": "nosniff",
+            **_NO_STORE,
+        },
+    )
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/assignment",
+    response_model=SupportTicketOut,
+    summary="Assign the ticket to an active operator, or to nobody",
+    responses=_SUPPORT_REFUSALS,
+)
+def assign_support_ticket(
+    ticket_id: uuid.UUID, payload: SupportAssignmentRequest, token: Optional[str] = Depends(_cookie)
+) -> SupportTicketOut:
+    with _operator(token) as (access, op):
+        row = access.assign_support_ticket(op, ticket_id, payload.assignee_id)
+    return _support_ticket(row)
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/replies",
+    response_model=SupportTicketOut,
+    summary="Reply to the hospital as GEPER support (not on a closed ticket)",
+    responses=_SUPPORT_REFUSALS,
+)
+def reply_support_ticket(
+    ticket_id: uuid.UUID, payload: SupportReplyRequest, token: Optional[str] = Depends(_cookie)
+) -> SupportTicketOut:
+    with _operator(token) as (access, op):
+        row = access.reply_support_ticket(op, ticket_id, payload.body)
+    return _support_ticket(row)
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/status",
+    response_model=SupportTicketOut,
+    summary="Set the ticket's status (any of the five, closing included)",
+    responses=_SUPPORT_REFUSALS,
+)
+def set_support_status(
+    ticket_id: uuid.UUID, payload: SupportStatusRequest, token: Optional[str] = Depends(_cookie)
+) -> SupportTicketOut:
+    with _operator(token) as (access, op):
+        row = access.set_support_status(op, ticket_id, payload.status)
+    return _support_ticket(row)

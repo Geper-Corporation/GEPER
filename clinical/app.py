@@ -72,7 +72,7 @@ import psycopg.errors
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
-from clinical import migrate, staff_network, trusted_proxies
+from clinical import migrate, staff_network, support_tickets, trusted_proxies
 from clinical.conflict_handler import unique_violation_response
 from clinical.admin_endpoints import router as admin_router
 from clinical.clinic_endpoints import router as clinic_router
@@ -90,6 +90,7 @@ from clinical.workflow_endpoints import router as workflow_router
 from clinical.knowledge_endpoints import router as knowledge_router
 from clinical.data_access import StaffNetworkRefusedError
 from clinical.staff_network_endpoints import router as staff_network_router
+from clinical.support_endpoints import router as support_router
 
 _DSN_ENV = "CLINICAL_DSN"
 
@@ -183,6 +184,9 @@ trusted_proxies.require_valid_configuration()
 # HOSPITAL NETWORK ONLY (migration 0049): the setup networks (`CLINICAL_STAFF_SETUP_NETWORKS`) are held to the same rule as the trusted proxies: a
 # malformed entry, a wildcard, a /0 or the unspecified address REFUSES TO START the service, with the reason. `/readyz` repeats the check.
 staff_network.require_valid_configuration()
+# Migration 0050: the GEPER support contact (`CLINICAL_SUPPORT_EMAIL`, default support@geper.in) must be one email address, or the service REFUSES TO
+# START, with the setting's name. `/readyz` repeats the check.
+support_tickets.require_valid_configuration()
 
 # QA audit BE-005: a remote database DSN without sslmode=verify-full refuses to start (clinical/db_transport.py); `/readyz` repeats the check.
 from clinical import db_transport as _db_transport  # noqa: E402
@@ -311,6 +315,10 @@ app.include_router(knowledge_router)
 # Migration 0049: HOSPITAL NETWORK ONLY. The Administrator's list of the networks the organisation's staff may work from (`/admin/network-ranges`);
 # see clinical/staff_network_endpoints.py. The gate itself is a dependency (the staff session dependency and the sign-in pre-check), not middleware.
 app.include_router(staff_network_router)
+
+# Migration 0050: GEPER SUPPORT. A hospital's Administrator raises and follows support tickets with GEPER (`/admin/support/*`); see
+# clinical/support_endpoints.py. GEPER works them on the platform plane (clinical/platform_app.py), never here.
+app.include_router(support_router)
 
 # w162. THE ORDERING CLINICIAN'S SURFACE -- patient registration and consent,
 # the two acts that precede an order, and the THIRD prefix this service
@@ -491,6 +499,10 @@ def readyz() -> JSONResponse:
     network_problems = staff_network.configuration_problems()
     if network_problems:
         return _not_ready("staff_setup_networks_invalid", "; ".join(network_problems))
+    # Migration 0050: the GEPER support contact address (it also refuses to start the service).
+    support_problems = support_tickets.configuration_problems()
+    if support_problems:
+        return _not_ready("support_email_invalid", "; ".join(support_problems))
 
     # VF-11: an ambient S3 endpoint override (AWS_ENDPOINT_URL...) or the test-only override in a production configuration, or a
     # half-configured final-artefact store, is NOT READY. Pure configuration check: it does not touch the network.

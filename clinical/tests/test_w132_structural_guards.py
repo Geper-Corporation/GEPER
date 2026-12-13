@@ -833,6 +833,15 @@ class TestTheRouteCensus:
             ("/admin/network-ranges", ("GET",)),
             ("/admin/network-ranges", ("POST",)),
             ("/admin/network-ranges/{range_id}/remove", ("POST",)),
+            # Migration 0050: the Administrator's GEPER support tickets (GEPER works them on the platform plane, not here).
+            ("/admin/support/contact", ("GET",)),
+            ("/admin/support/tickets", ("GET",)),
+            ("/admin/support/tickets", ("POST",)),
+            ("/admin/support/tickets/{ticket_id}", ("GET",)),
+            ("/admin/support/tickets/{ticket_id}/attachment", ("GET",)),
+            ("/admin/support/tickets/{ticket_id}/replies", ("POST",)),
+            ("/admin/support/tickets/{ticket_id}/close", ("POST",)),
+            ("/admin/support/tickets/{ticket_id}/reopen", ("POST",)),
         }
     )
 
@@ -891,7 +900,8 @@ class TestTheRouteCensus:
         # 182: 179 + the corrected-report route (`POST /review/reports/{report_id}/amendment`) + the two notice routes (D8).
         # 184: 182 + 2 for the owner's permission before a change of the sign-in phone (`POST /portal/phone/authorise` and its `/confirm`).
         # 188: 184 + 4 for the hospital network (migration 0049: `GET /auth/staff-network` and the three `/admin/network-ranges` routes).
-        assert len(census) == 188, census
+        # 196: 188 + 8 for GEPER support (migration 0050: the `/admin/support` routes).
+        assert len(census) == 196, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

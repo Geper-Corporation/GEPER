@@ -205,7 +205,8 @@ class TestNoTenantFunction:
             "SELECT has_function_privilege(current_user, %s::regprocedure, 'EXECUTE')", (granted_exception[0][1],)
         ).fetchone()[0]
         # 37 since 0044 (five hospital directory listing functions); 32 since 0037 (platform_set_organisation_timezone); 31 since 0025: the 22 of WP1b plus the 8 ONB-41 credential-verifier functions plus the ONB-51 read
-        assert len(platform) == 37 and len(others) >= 40, (len(platform), len(others))
+        # 43 since 0050 (six GEPER support functions)
+        assert len(platform) == 43 and len(others) >= 40, (len(platform), len(others))
         for _name, ident, _args in platform:
             assert conn.execute(
                 "SELECT has_function_privilege(current_user, %s::regprocedure, 'EXECUTE')", (ident,)

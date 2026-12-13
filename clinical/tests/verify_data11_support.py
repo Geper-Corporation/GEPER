@@ -223,6 +223,9 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     # MIGRATION 0047 (Soma knowledge base): bounded counts and positions the generic integer counter can run past
     "knowledge_documents": {"language": "en", "chunk_count": 1},
     "knowledge_chunks": {"chunk_index": 0},
+    # MIGRATION 0050 (GEPER support): a thread entry is a reply with a body by a hospital author (the `kind_whole` / `author_whole` CHECKs relate
+    # columns the catalogue-derived seeding leaves NULL); the author's key is random, like every seeded foreign key
+    "support_ticket_messages": {"kind": "reply", "body": "seed reply", "author_kind": "hospital", "author_user_id": lambda: uuid.uuid4()},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

@@ -50,6 +50,7 @@ ENDPOINT_MODULES = [
     "portal_endpoints",
     "review_endpoints",
     "staff_network_endpoints",  # migration 0049 (hospital network only): the Administrator's list of staff networks
+    "support_endpoints",  # migration 0050: the Administrator's GEPER support tickets
     "workflow_endpoints",
 ]
 # The coroutine endpoints that are allowed to remain: they read nothing and write nothing.
@@ -131,7 +132,8 @@ class TestStructure:
         # 153: 150 + the corrected-report route (`create_amendment`) + the two notice routes on `clinic_endpoints.py` (D8).
         # 157: 153 + 4 for the hospital network (migration 0049): `staff_network_status` on `auth_endpoints.py` and the three handlers of
         # `staff_network_endpoints.py` (list, add, remove).
-        assert count == 157, f"the census of route handlers changed: {count} (was 157)"
+        # 165: 157 + the eight handlers of `support_endpoints.py` (migration 0050: contact, list, create, read, attachment, reply, close, reopen).
+        assert count == 165, f"the census of route handlers changed: {count} (was 165)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

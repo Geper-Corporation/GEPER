@@ -227,6 +227,13 @@ _REASONS = frozenset(
         "listing_incomplete",
         "consent_reference_required",
         "synthetic_organisation",
+        # migration 0050: GEPER support tickets
+        "invalid_support_status",
+        "invalid_support_reply",
+        "invalid_assignee",
+        "support_ticket_closed",
+        "support_status_unchanged",
+        "support_assignment_unchanged",
     }
 )
 #: constraint name -> the reason a 23505 is reported as
@@ -1136,6 +1143,55 @@ class PlatformAccess:
     def withdraw_listing(self, op: PlatformSession, org_id: uuid.UUID, reason: str) -> Dict[str, Any]:
         self._bound(op)
         return self._value("SELECT platform_directory_withdraw(%s, %s)", (org_id, reason))
+
+    # ── GEPER support tickets (migration 0050). Any ACTIVE operator works them; every call but the assignee list is a definer function that
+    # requires the bound operator, touches only the support tables and writes its own audit row (no ticket text in it) ──────────────────
+
+    def list_support_tickets(
+        self,
+        op: PlatformSession,
+        status: Optional[str] = None,
+        org_id: Optional[uuid.UUID] = None,
+        assignee_id: Optional[uuid.UUID] = None,
+        unassigned: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """Tickets of EVERY hospital, most recently changed first (a list read: no audit row; opening one writes one)."""
+        self._bound(op)
+        return self._value(
+            "SELECT platform_support_list(%s, %s, %s, %s, %s, %s)", (status, org_id, assignee_id, bool(unassigned), limit, offset)
+        ) or []
+
+    def get_support_ticket(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_support_get(%s)", (ticket_id,))
+
+    def get_support_attachment(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
+        self._bound(op)
+        row = self._one("SELECT file_name, content_type, content FROM platform_support_attachment(%s)", (ticket_id,))
+        if row is None:
+            raise PlatformNotFoundError()
+        return {"file_name": row[0], "content_type": row[1], "content": bytes(row[2])}
+
+    def assign_support_ticket(self, op: PlatformSession, ticket_id: uuid.UUID, assignee_id: Optional[uuid.UUID]) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_support_assign(%s, %s)", (ticket_id, assignee_id))
+
+    def reply_support_ticket(self, op: PlatformSession, ticket_id: uuid.UUID, body: str) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_support_reply(%s, %s)", (ticket_id, body))
+
+    def set_support_status(self, op: PlatformSession, ticket_id: uuid.UUID, status: str) -> Dict[str, Any]:
+        self._bound(op)
+        return self._value("SELECT platform_support_set_status(%s, %s)", (ticket_id, status))
+
+    def list_support_assignees(self, op: PlatformSession) -> List[Dict[str, Any]]:
+        """The ACTIVE operators a ticket can be assigned to (id and display name only)."""
+        self._bound(op)
+        return self._dicts(
+            "SELECT o.operator_id, o.display_name FROM platform_operators o WHERE o.status = 'active' ORDER BY o.display_name, o.operator_id"
+        )
 
     def suspend_organisation(
         self, op: PlatformSession, org_id: uuid.UUID, reason: str, totp_code: Optional[str]

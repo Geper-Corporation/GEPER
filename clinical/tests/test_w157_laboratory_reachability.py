@@ -1773,6 +1773,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
             "clinical/onboarding_endpoints.py",
             # Migration 0049 (hospital network only): the Administrator's list of staff networks; added for the same reason.
             "clinical/staff_network_endpoints.py",
+            # Migration 0050: the Administrator's GEPER support tickets; added for the same reason.
+            "clinical/support_endpoints.py",
         }
         # The route census keeps that list honest: every served route is
         # defined in one of those eight. 23 at 44d624b; 26 from w162, which
@@ -1818,7 +1820,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 182: 179 + the corrected-report route + the two corrected-report notice routes (D8).
         # 184: 182 + 2 for the owner's permission a change of the sign-in phone needs (`POST /portal/phone/authorise` and its `/confirm`).
         # 188: 184 + 4 for the hospital network (migration 0049: `GET /auth/staff-network` and the three `/admin/network-ranges` routes).
-        assert len(served_routes(app)) == 188, served_routes(app)
+        # 196: 188 + the eight GEPER support routes (migration 0050, `/admin/support`).
+        assert len(served_routes(app)) == 196, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

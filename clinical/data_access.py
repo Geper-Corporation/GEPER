@@ -132,6 +132,7 @@ STAFF_CAPABILITIES = {
     "data_request.inbox": ("Legal and Privacy", "Administrator", "Auditor"),
     "user.roles.manage": ("Administrator",),
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
+    "patient.mrn.set": ("Orderer",),  # the hospital record number (`PUT /clinic/patients/{patient_id}/mrn`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -153,11 +154,16 @@ STAFF_CAPABILITY_GATES = {
     "data_request.inbox": "get_data_principal_request_inbox",
     "user.roles.manage": "assign_role",
     "system.update_status.read": "read_system_update_status",
+    "patient.mrn.set": "set_patient_mrn",
 }
 STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200
 STAFF_LIST_MAX_OFFSET = 1_000_000_000  # AUTH-09: well inside bigint; beyond it a list is not being paged
 STAFF_PATIENT_NAME_MAX = 300  # AUTH-09
+# The hospital's own record number for a patient (MRN), kept in `external_identifiers` with id_type 'MRN': one per patient, unique in the
+# organisation. Letters, digits and . / - _, 1 to 64 characters, first one a letter or digit (the same form Soma accepts).
+PATIENT_MRN_ID_TYPE = "MRN"
+PATIENT_MRN_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9./_-]{0,63}$")
 # QA-BUG-001 (docs/qa/BUG_REPORT.md, approved requirement "reject `dob > today`"): a date of birth is never later than TODAY, where today is the
 # date of the service's injected clock (UTC); the system has no per-organisation timezone to read a local date from. The age bound below is
 # the report's "ideally also an upper age sanity bound": the longest verified human lifespan is 122 years, so a date more than 150 years back
@@ -954,6 +960,10 @@ class SelfRoleGrantError(AuthorizationError):
     FOUNDER DECISION (AUTH-04): an Administrator cannot grant THEMSELVES the Approver role; a different, authorised person
     must. Raised only after the Administrator gate, so it is visible to an Administrator and no one else.
     """
+
+
+class PatientMrnInUseError(Exception):
+    """The MRN is already recorded for another patient of the same organisation (a likely duplicate record)."""
 
 
 class NotFoundError(Exception):
@@ -12709,7 +12719,10 @@ class DataAccess:
     def read_patient(self, session: Session, patient_id: uuid.UUID) -> Optional[dict[str, Any]]:
         """One patient of the caller's organisation, or None (absent, malformed and foreign read the same)."""
         self._require_any_role(session, STAFF_PATIENT_READ_ROLES)
-        return self.get_patient(session, patient_id)
+        row = self.get_patient(session, patient_id)
+        if row is not None:
+            row["mrn"] = self._patient_mrn(session, patient_id)
+        return row
 
     @auditable(action="staff_patient_list", resource_type="patient", requires_session=True)
     @transactional
@@ -12721,14 +12734,17 @@ class DataAccess:
         disabled: Any = None,
         limit: Any = None,
         offset: Any = None,
+        mrn: Any = None,
     ) -> dict[str, Any]:
         """A page of the caller's organisation's patients, newest first, disabled patients INCLUDED unless
-        `disabled` says otherwise. `q` is a case-insensitive CONTAINS match on the NAME only."""
+        `disabled` says otherwise. `q` is a case-insensitive CONTAINS match on the NAME only. `mrn` is an EXACT match on the
+        hospital record number; each item carries `mrn` (None when none is recorded)."""
         self._require_any_role(session, STAFF_PATIENT_READ_ROLES)
         lim, off = self._staff_page(limit, offset)
         pattern = self._staff_like(q)
         want_sex = self._staff_text_filter(sex)
         want_disabled = self._staff_bool_filter(disabled, "disabled")
+        want_mrn = None if mrn is None or mrn == "" else self._patient_mrn_value(mrn)
         conditions, params = ["org_id = %s"], [session.org_id]
         if pattern is not None:
             conditions.append("name ILIKE %s ESCAPE '\\'")
@@ -12739,9 +12755,15 @@ class DataAccess:
         if want_disabled is not None:
             conditions.append("disabled = %s")
             params.append(want_disabled)
+        if want_mrn is not None:
+            conditions.append(
+                "EXISTS (SELECT 1 FROM external_identifiers e WHERE e.org_id = patients.org_id AND e.patient_id = patients.patient_id"
+                " AND e.id_type = %s AND e.id_value = %s)"
+            )
+            params.extend([PATIENT_MRN_ID_TYPE, want_mrn])
         total, rows = self._staff_page_of(
             "patients",
-            "patient_id, name, dob, sex, created_at, disabled",
+            "patient_id, name, dob, sex, created_at, disabled, " + self._PATIENT_MRN_COLUMN,
             conditions,
             params,
             "created_at DESC, patient_id DESC",
@@ -12749,10 +12771,79 @@ class DataAccess:
             off,
         )
         items = [
-            {"patient_id": r[0], "name": r[1], "dob": r[2], "sex": r[3], "created_at": r[4], "disabled": r[5]}
+            {"patient_id": r[0], "name": r[1], "dob": r[2], "sex": r[3], "created_at": r[4], "disabled": r[5], "mrn": r[6]}
             for r in rows
         ]
         return {"items": items, "total": total, "limit": lim, "offset": off}
+
+    # The patient's MRN, as one column of a patients query (NULL when none is recorded). A fixed fragment: no value is spliced in.
+    _PATIENT_MRN_COLUMN = (
+        "(SELECT e.id_value FROM external_identifiers e WHERE e.org_id = patients.org_id AND e.patient_id = patients.patient_id"
+        " AND e.id_type = 'MRN' ORDER BY e.created_at DESC LIMIT 1)"
+    )
+
+    @staticmethod
+    def _patient_mrn_value(mrn: Any) -> str:
+        """The MRN as stored, or ValueError. Surrounding spaces are dropped; case is kept (hospitals differ)."""
+        text = mrn.strip() if isinstance(mrn, str) else ""
+        if not PATIENT_MRN_PATTERN.fullmatch(text):
+            raise ValueError("mrn must be 1 to 64 letters, digits or . / - _, starting with a letter or digit.")
+        return text
+
+    def _patient_mrn(self, session: Session, patient_id: uuid.UUID) -> Optional[str]:
+        row = self._query_one(
+            "SELECT id_value FROM external_identifiers WHERE org_id = %s AND patient_id = %s AND id_type = %s "
+            "ORDER BY created_at DESC LIMIT 1",
+            (session.org_id, patient_id, PATIENT_MRN_ID_TYPE),
+        )
+        return row[0] if row else None
+
+    @auditable(
+        action="patient_mrn_set",
+        resource_type="patient",
+        requires_session=True,
+        resource_id_param="patient_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def set_patient_mrn(self, session: Session, patient_id: uuid.UUID, mrn: Any) -> dict[str, Any]:
+        """
+        Record or change the hospital's record number (MRN) for one patient of the caller's organisation. Orderer only, the role that
+        registers patients. One MRN per patient, and one patient per MRN in the organisation: an MRN another patient holds is refused
+        (`PatientMrnInUseError`), which is how a duplicate record shows itself. Setting the same value again changes nothing.
+
+        The audit row names the patient, not the MRN (the number is an identifier of the person; the record says THAT it was set).
+        """
+        self._require_role(session, "Orderer")
+        value = self._patient_mrn_value(mrn)
+        if self._query_one(
+            "SELECT patient_id FROM patients WHERE org_id = %s AND patient_id = %s FOR NO KEY UPDATE", (session.org_id, patient_id)
+        ) is None:
+            raise NotFoundError(f"Patient {patient_id} not found")
+        # Two people giving the same MRN to two patients at once take turns, so the second sees the first and is refused.
+        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"patient-mrn:{session.org_id}:{value}",))
+        holder = self._query_one(
+            "SELECT patient_id FROM external_identifiers WHERE org_id = %s AND id_type = %s AND id_value = %s",
+            (session.org_id, PATIENT_MRN_ID_TYPE, value),
+        )
+        if holder is not None and holder[0] != patient_id:
+            raise PatientMrnInUseError("This MRN is already recorded for another patient in this organisation.")
+        if holder is None:
+            current = self._query_one(
+                "SELECT identifier_id FROM external_identifiers WHERE org_id = %s AND patient_id = %s AND id_type = %s",
+                (session.org_id, patient_id, PATIENT_MRN_ID_TYPE),
+            )
+            if current is None:
+                self._execute(
+                    "INSERT INTO external_identifiers (org_id, patient_id, id_type, id_value, created_at) VALUES (%s, %s, %s, %s, %s)",
+                    (session.org_id, patient_id, PATIENT_MRN_ID_TYPE, value, self._clock.now()),
+                )
+            else:
+                self._execute(
+                    "UPDATE external_identifiers SET id_value = %s WHERE org_id = %s AND identifier_id = %s",
+                    (value, session.org_id, current[0]),
+                )
+        return {"patient_id": patient_id, "mrn": value}
 
     @staticmethod
     def _staff_bool_filter(value: Any, name: str) -> Optional[bool]:

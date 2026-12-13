@@ -298,9 +298,10 @@ class TestOrganisationIsolation:
 class TestPatients:
     def test_detail_returns_exactly_the_patient_record(self, client, world, seeded):
         body = _get(client, world, "orderer", f"/clinic/patients/{seeded['patient']}").json()
-        assert set(body) == {"patient_id", "name", "dob", "sex", "created_at", "disabled"}
+        assert set(body) == {"patient_id", "name", "dob", "sex", "created_at", "disabled", "mrn"}  # mrn: the hospital's number, or None
         assert body["patient_id"] == seeded["patient"] and body["name"] == "Patient A"
         assert body["dob"] == "1990-01-01" and body["sex"] == "F" and body["disabled"] is False
+        assert body["mrn"] is None
 
     def test_list_is_newest_first_with_total_limit_and_offset(self, client, world, seeded):
         page = _get(client, world, "orderer", "/clinic/patients").json()

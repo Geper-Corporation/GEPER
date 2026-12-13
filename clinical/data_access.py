@@ -14849,12 +14849,14 @@ class DataAccess:
         from clinical import staff_network
 
         clean = self._clean_ip(address)
-        row = self._query_one(
-            "SELECT EXISTS (SELECT 1 FROM staff_network_ranges WHERE removed_at IS NULL AND %s::inet IS NOT NULL AND %s::inet <<= cidr), "
-            "       EXISTS (SELECT 1 FROM staff_network_ranges WHERE removed_at IS NULL)",
+        # One row per organisation that has an active list, with whether the address is inside that organisation's list. The rows
+        # never leave this method: only the two booleans do.
+        rows = self._query(
+            "SELECT org_id, COALESCE(bool_or(%s::inet IS NOT NULL AND %s::inet <<= cidr), FALSE) FROM staff_network_ranges "
+            "WHERE removed_at IS NULL GROUP BY org_id",
             (clean, clean),
         )
-        known, any_configured = (bool(row[0]), bool(row[1])) if row else (False, False)
+        known, any_configured = any(bool(r[1]) for r in rows), bool(rows)
         return staff_network.precheck(clean, known, any_configured)
 
     def _active_network_ranges(self, org_id: uuid.UUID) -> List[str]:

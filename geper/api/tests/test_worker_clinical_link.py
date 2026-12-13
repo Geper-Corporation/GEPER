@@ -31,8 +31,9 @@ import pytest
 from api.submission_store import SubmissionStore
 from api.submission_worker import InterpretationWorker
 from api.tests.standin_engine import valid_engine_document
-from api.tests.conftest import place_vcf
+from api.tests.conftest import SYNTHETIC_ENGINE_PANEL, place_vcf
 from clinical.data_access import DataAccess, SystemClock
+from clinical.tests.panel_fixture import record_panel
 
 VCF_TEXT = (
     "##fileformat=VCFv4.2\n"
@@ -90,6 +91,7 @@ def _organisation(dao, conn, name, qc="passed"):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", datetime.datetime(2026, 9, 1, tzinfo=datetime.timezone.utc)),
         )
+    record_panel(conn, org_id, test_id, user_id, genes=SYNTHETIC_ENGINE_PANEL)  # owner rule: a report is limited to the ordered panel
     conn.commit()
     admin = dao.login(email, org_id, "password")
     patient_id = dao.create_patient(admin, "Test Patient", datetime.date(1990, 1, 1), "F")

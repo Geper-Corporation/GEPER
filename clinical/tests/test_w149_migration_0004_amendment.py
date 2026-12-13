@@ -1386,6 +1386,10 @@ class TestTheCatalogueSaysWhatTheBehaviourProved:
             "breach_notice_deliveries",
             "test_genes",  # gained org_id at migration 0013 (DBP-32); its key is still gene_id alone
             "totp_backup_codes",
+            # MIGRATION 0050 (support tickets): a ticket's messages and its attachment are keyed by their own id and no table refers to them; their
+            # foreign keys are the composite (org_id, ticket_id) into `support_tickets` and (org_id, user_id) into `users`
+            "support_ticket_messages",
+            "support_ticket_attachments",
         }, still_lacking
         # `tests` LEFT THIS LIST AT MIGRATION 0007, which gave it
         # UNIQUE (test_id, org_id) as the target of orders_test_org_fk.

@@ -297,7 +297,7 @@ class TestTheAdministrator:
         ticket = _raise(client, uuid.uuid4().hex)["ticket_id"]
         operator = uuid.uuid4()
         env.execute(
-            "INSERT INTO platform_operators (operator_id, email, display_name, role) VALUES (%s, %s, 'Asha', 'operator')",
+            "INSERT INTO platform_operators (operator_id, email, display_name, role, bootstrap_origin) VALUES (%s, %s, 'Asha', 'operator', TRUE)",
             (operator, f"op-{uuid.uuid4().hex[:8]}@platform.test"),
         )
         env.execute(

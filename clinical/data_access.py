@@ -157,6 +157,8 @@ STAFF_CAPABILITIES = {
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
     "patient.mrn.set": ("Orderer",),  # the hospital record number (`PUT /clinic/patients/{patient_id}/mrn`)
     "patient.details.update": ("Orderer",),  # correct a patient's name, date of birth or sex (`PATCH /clinic/patients/{patient_id}`)
+    "report.amend": ("Approver",),  # start a corrected report (`POST /review/reports/{report_id}/amendment`)
+    "report.corrected_notice.read": ("Orderer",),  # the ordering clinician's corrected-report notices (`/clinic/corrected-reports`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -185,6 +187,8 @@ STAFF_CAPABILITY_GATES = {
     "system.update_status.read": "read_system_update_status",
     "patient.mrn.set": "set_patient_mrn",
     "patient.details.update": "update_patient_details",
+    "report.amend": "create_amendment",
+    "report.corrected_notice.read": "list_corrected_report_notices",
 }
 STAFF_LIST_DEFAULT_LIMIT = 50
 STAFF_LIST_MAX_LIMIT = 200
@@ -2394,6 +2398,15 @@ FREE_TEXT_MAX = (
     10_000  # AUTH-09 follow-up: a note / reason / basis / indication -- several paragraphs, never a document
 )
 SHORT_TEXT_MAX = 200  # AUTH-09 follow-up: a scope, priority or other short vocabulary word
+
+
+def _carried_from(carried: Any) -> Optional[str]:
+    """D8: the claim id a carried-over override came from (`evidence_json -> 'carried_over'`), or None."""
+    if isinstance(carried, (str, bytes)):
+        carried = json.loads(carried)
+    if isinstance(carried, dict) and carried.get("from_claim_id"):
+        return str(carried["from_claim_id"])
+    return None
 
 
 def _bound_text(value: Any, label: str, limit: int) -> None:
@@ -14895,6 +14908,90 @@ class DataAccess:
             for r in rows
         ]
 
+    # ─── corrected reports: the ordering clinician's notice (founder decision D8) ───────────────────────────────────────────────
+    #
+    # D8 (2026-12-12): "the ordering doctor is notified that a corrected report is available". `create_amendment` records the
+    # `amendment_notifications` row when the correction is OPENED; a corrected report is AVAILABLE only once it is released, so
+    # the notice is shown to the clinician who placed the order (`orders.ordered_by`) from that moment, and not before. Read
+    # state is the existing append-only `notification_read_receipts`. Nothing is sent outside GEPER (no e-mail or SMS).
+
+    _CORRECTED_NOTICE_FROM = (
+        "FROM amendment_notifications n "
+        "JOIN amendments am ON am.org_id = n.org_id AND am.amendment_report_id = n.amendment_report_id "
+        "JOIN reports r ON r.org_id = n.org_id AND r.id = n.amendment_report_id "
+        "JOIN interpretations i ON i.org_id = r.org_id AND i.id = r.interpretation_id "
+        "JOIN vcfs v ON v.org_id = r.org_id AND v.id = i.vcf_id "
+        "JOIN sequencing_runs q ON q.org_id = r.org_id AND q.id = v.sequencing_run_id "
+        "JOIN samples s ON s.org_id = r.org_id AND s.sample_id = q.sample_id "
+        "JOIN orders o ON o.org_id = r.org_id AND o.order_id = s.order_id "
+    )
+    _CORRECTED_NOTICE_MINE = (
+        "n.org_id = %s AND o.ordered_by = %s AND r.state = 'released' AND n.tombstoned_at IS NULL "
+        "AND am.tombstoned_at IS NULL AND " + "r.tombstoned_at IS NULL AND i.tombstoned_at IS NULL AND v.tombstoned_at IS NULL"
+    )
+
+    @auditable(action="corrected_report_notices_read", resource_type="notification", requires_session=True)
+    @transactional
+    def list_corrected_report_notices(
+        self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None
+    ) -> dict[str, Any]:
+        """The corrected reports now available on the orders the CALLER placed, newest release first. Orderer only. Each item: the
+        notice, its order and patient, the original and the corrected report, the reason for the correction, when the corrected
+        report was released, and whether the caller has marked the notice read. `unread_only=true` keeps the unread ones."""
+        self._require_role(session, "Orderer")
+        lim, off = self._staff_page(limit, offset)
+        unread = self._staff_bool_filter(unread_only, "unread_only")
+        read_sql = (
+            "EXISTS (SELECT 1 FROM notification_read_receipts x WHERE x.org_id = n.org_id AND x.notification_id = n.id "
+            "AND x.read_by = %s AND x.tombstoned_at IS NULL)"
+        )
+        where = self._CORRECTED_NOTICE_MINE + (" AND NOT " + read_sql if unread else "")
+        params: tuple[Any, ...] = (session.org_id, session.user_id) + ((session.user_id,) if unread else ())
+        total = self._query_one("SELECT count(*) " + self._CORRECTED_NOTICE_FROM + "WHERE " + where, params)[0]
+        rows = self._query(
+            "SELECT n.id, o.order_id, o.patient_id, am.original_report_id, n.amendment_report_id, n.reason_for_change, "
+            "(SELECT min(e.released_at) FROM release_events e WHERE e.org_id = r.org_id AND e.report_id = r.id "
+            " AND e.tombstoned_at IS NULL) AS released_at, " + read_sql + " "
+            + self._CORRECTED_NOTICE_FROM
+            + "WHERE " + where
+            + " ORDER BY released_at DESC NULLS LAST, n.id DESC LIMIT %s OFFSET %s",
+            (session.user_id,) + params + (lim, off),
+        )
+        keys = (
+            "notification_id", "order_id", "patient_id", "original_report_id", "corrected_report_id", "reason",
+            "released_at", "read",
+        )  # fmt: skip
+        items = [dict(zip(keys, row)) for row in rows]
+        for item in items:
+            item["read"] = bool(item["read"])
+        return {"items": items, "total": int(total), "limit": lim, "offset": off}
+
+    @auditable(
+        action="corrected_report_notice_marked_read",
+        resource_type="notification",
+        requires_session=True,
+        resource_id_param="notification_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def mark_corrected_report_notice_read(self, session: Session, notification_id: uuid.UUID) -> None:
+        """The caller marks one of THEIR notices read (a `notification_read_receipts` row naming the caller). Orderer only. A notice
+        of an order the caller did not place, of a correction not yet released, of another organisation, or unknown, is
+        NotFoundError (one answer). Marking it read twice records a second receipt, as the table already allows."""
+        self._require_role(session, "Orderer")
+        found = self._query_one(
+            "SELECT n.id " + self._CORRECTED_NOTICE_FROM + "WHERE n.id = %s AND " + self._CORRECTED_NOTICE_MINE,
+            (notification_id, session.org_id, session.user_id),
+        )
+        if found is None:
+            raise NotFoundError("notice not found")
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO notification_read_receipts (org_id, id, notification_id, read_at, read_by, created_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (session.org_id, uuid.uuid4(), notification_id, now, session.user_id, now),
+        )
+
     # ─── staff UI route 4: analysis requests (migration 0046) ────────────────────────────────────────────────────────────────────
     #
     # A Lab technician or Interpreter asks for a QC-passed sample's VCF to be analysed; geper/api/analysis_request_sender.py (a
@@ -17629,6 +17726,9 @@ class DataAccess:
     # by anything here either: it stays NULL pending the expert branch that
     # decides what shape evidence takes, because writing a shape now would fix
     # that vocabulary before the decision that owns it.
+    # The one exception is D8's `carried_over` key, written only by
+    # `_carry_overrides_into_amendment`: it records where a carried-over
+    # override came from, not reviewer evidence, so it fixes no evidence vocabulary.
 
     def _validate_claim_inputs(
         self,
@@ -19682,7 +19782,74 @@ class DataAccess:
             ),
         )
 
+        self._carry_overrides_into_amendment(session, original_report_id, interpretation_id, amendment_report_id, now)
+
         return amendment_report_id, notification_id
+
+    # D8 addition (founder decision 2026-12-13, "Use all of these"): a doctor's override is not silently lost in a corrected
+    # report. Every UPHELD 'disagree' claim in force on the version being corrected is recorded again on the new report as an
+    # OPEN disagreement, by its original author, with the same variant, classification and reason, so the amendment cannot be
+    # approved (RPT-06, `_require_no_open_disagreements`) until an Approver other than that author acknowledges it and resolves
+    # it again. The mark that it was carried over is in the claim's `evidence_json` under the one key `carried_over`, which the
+    # approval seal hashes like every other column and `list_open_disagreements` shows the approver.
+    #
+    # THE VERSION BEING CORRECTED is the newest approved or released report of the chain: the latest amendment of this
+    # original that has itself been approved or released, else the original. A draft amendment has no settled overrides.
+    _CARRIED_OVERRIDE_KEY = "carried_over"
+
+    def _carry_overrides_into_amendment(
+        self,
+        session: Session,
+        original_report_id: uuid.UUID,
+        interpretation_id: Any,
+        amendment_report_id: uuid.UUID,
+        now: Any,
+    ) -> int:
+        source = self._query_one(
+            "SELECT a.amendment_report_id FROM amendments a "
+            "JOIN reports r ON r.org_id = a.org_id AND r.id = a.amendment_report_id "
+            "WHERE a.org_id = %s AND a.original_report_id = %s AND a.amendment_report_id <> %s "
+            "AND r.state IN ('approved', 'released') AND r.tombstoned_at IS NULL "
+            "ORDER BY a.created_at DESC, a.id DESC LIMIT 1",
+            (session.org_id, original_report_id, amendment_report_id),
+        )
+        source_report_id = source[0] if source else original_report_id
+        upheld = self._query(
+            'SELECT c.id, c.variant_key, c.classification, c.reason, c.actor_id FROM reviewer_claims c '
+            "JOIN claim_resolutions r ON r.org_id = c.org_id AND r.claim_id = c.id AND r.action = 'resolved' "
+            "  AND r.outcome = 'claim_upheld' AND r.tombstoned_at IS NULL "
+            "WHERE c.org_id = %s AND c.report_id = %s AND c.claim_type = 'disagree' AND c.tombstoned_at IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM reviewer_claims s WHERE s.org_id = c.org_id AND s.supersedes = c.id) "
+            'ORDER BY c."timestamp", c.id',
+            (session.org_id, source_report_id),
+        )
+        for claim_id, variant_key, classification, reason, actor_id in upheld:
+            self._execute(
+                "INSERT INTO reviewer_claims "
+                "(org_id, id, interpretation_id, report_id, variant_key, claim_type, classification, "
+                ' actor_id, "timestamp", reason, evidence_json) '
+                "VALUES (%s, %s, %s, %s, %s, 'disagree', %s, %s, %s, %s, %s)",
+                (
+                    session.org_id,
+                    uuid.uuid4(),
+                    interpretation_id,
+                    amendment_report_id,
+                    variant_key,
+                    classification,
+                    actor_id,
+                    now,
+                    reason,
+                    json.dumps(
+                        {
+                            self._CARRIED_OVERRIDE_KEY: {
+                                "from_claim_id": str(claim_id),
+                                "from_report_id": str(source_report_id),
+                            }
+                        }
+                    ),
+                ),
+            )
+        return len(upheld)
 
     # ─── w118: the reader that makes the revision banners reachable ─────────
     #
@@ -19751,7 +19918,8 @@ class DataAccess:
     _OPEN_DISAGREEMENTS_SQL = (
         'SELECT c.id, c.variant_key, c.classification, c.actor_id, c."timestamp", '
         "EXISTS (SELECT 1 FROM claim_resolutions a WHERE a.org_id = c.org_id AND a.claim_id = c.id "
-        "        AND a.action = 'acknowledged' AND a.tombstoned_at IS NULL) "
+        "        AND a.action = 'acknowledged' AND a.tombstoned_at IS NULL), "
+        "c.evidence_json -> 'carried_over' "
         "FROM reviewer_claims c WHERE c.org_id = %s AND c.report_id = %s AND c.claim_type = 'disagree' "
         "AND c.tombstoned_at IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM reviewer_claims s WHERE s.org_id = c.org_id AND s.supersedes = c.id) "
@@ -19836,6 +20004,9 @@ class DataAccess:
                 "raised_by": r[3],
                 "raised_at": r[4],
                 "acknowledged": bool(r[5]),
+                # D8: set when this disagreement is a doctor's override carried over from the report being corrected, to be
+                # confirmed again; None for a disagreement raised on this report.
+                "carried_over_from_claim_id": _carried_from(r[6]),
             }
             for r in rows
         ]

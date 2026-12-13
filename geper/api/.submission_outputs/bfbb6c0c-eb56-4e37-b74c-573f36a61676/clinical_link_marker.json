@@ -1,8 +1,0 @@
-{
-  "kind": "geper_clinical_link_marker",
-  "report_id": "705b3eac-4e20-4150-8974-24dc45991beb",
-  "interpretation_id": "482de372-6c30-4a4c-8abe-3ebc7cb29466",
-  "org_id": "41002e41-1a28-4c7b-8060-6536b022d9c9",
-  "written_at": "2026-12-13T00:49:24.894392+00:00",
-  "notice": "This run directory was recorded in the clinical platform. If clinical_link.json is missing, restore it; do not sign off or export this run as an unlinked one."
-}

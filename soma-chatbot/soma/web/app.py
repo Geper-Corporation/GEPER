@@ -285,9 +285,8 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
         support_turn = contextlib.nullcontext()
         if any(f.id == "support" for f in features):
             from .features.support import geper_token, is_administrator
-            own_token = geper_token(request, workspace)
-            geper_url = workspace.session.client.base_url
-            support_turn = support.turn(lambda: is_administrator(request, own_token, geper_url))
+            support_turn = support.turn(lambda: is_administrator(
+                request, geper_token(request, workspace), workspace.session.client.base_url))
 
         def work():
             try:

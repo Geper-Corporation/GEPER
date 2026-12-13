@@ -32,7 +32,8 @@ class RaiseDraft(BaseModel):
 def geper_token(request: Request, workspace: Workspace):
     """The person's own GEPER session: the staff app's in hospital mode, else Soma's own sign-in."""
     token = (request.scope.get("state") or {}).get("geper_session")
-    return token or workspace.session.client.session_token()
+    own = getattr(workspace.session.client, "session_token", None)
+    return token or (own() if callable(own) else None)
 
 
 def is_administrator(request: Request, token, geper_url):

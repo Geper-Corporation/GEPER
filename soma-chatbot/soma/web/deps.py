@@ -8,10 +8,13 @@ import os
 import secrets
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fastapi import Depends, Request
+
+from .. import SomaError
 
 SESSION_COOKIE = "soma_session"
 
@@ -29,6 +32,7 @@ class Settings:
     absolute_hours: int = 12
     max_upload_mb: int = 200
     max_workspaces: int = 10
+    max_held_variants: int = 1_000_000   # all uploaded VCFs held in memory together, across every signed-in person
     features: list = field(default_factory=list)   # empty means all built-in features
     extra_features: list = field(default_factory=list)
     public_hosts: list = field(default_factory=list)  # names the HTTPS proxy serves SOMA under
@@ -58,6 +62,8 @@ class Settings:
         settings.port = number("SOMA_WEB_PORT", settings.port)
         settings.idle_minutes = number("SOMA_WEB_IDLE_MINUTES", settings.idle_minutes)
         settings.max_upload_mb = number("SOMA_WEB_MAX_UPLOAD_MB", settings.max_upload_mb)
+        settings.max_workspaces = number("SOMA_WEB_MAX_SESSIONS", settings.max_workspaces)
+        settings.max_held_variants = number("SOMA_WEB_MAX_HELD_VARIANTS", settings.max_held_variants)
         settings.features = listing("SOMA_WEB_FEATURES") or settings.features
         settings.extra_features = listing("SOMA_WEB_EXTRA_FEATURES") or settings.extra_features
         settings.public_hosts = [h.lower() for h in listing("SOMA_WEB_PUBLIC_HOSTS")] or settings.public_hosts
@@ -81,16 +87,34 @@ class Workspace:
         return event
 
 
-class WorkspaceStore:
-    """In-memory only: patient data never reaches disk, and ends with the session."""
+class SomaFull(SomaError):
+    """Refused instead of signing somebody else out (HTTP 503)."""
 
-    def __init__(self, factory, idle_seconds, absolute_seconds, limit):
+    status = 503
+
+
+class MemoryFull(SomaError):
+    """Refused instead of running the server out of memory (HTTP 507)."""
+
+    status = 507
+
+
+class WorkspaceStore:
+    """In-memory only: patient data never reaches disk, and ends with the session.
+
+    A new session never pushes out somebody who is still using SOMA: only sessions past their idle or absolute
+    time are ended to make room, and when every place is in use the newcomer is told SOMA is full (503 `soma_full`).
+    """
+
+    def __init__(self, factory, idle_seconds, absolute_seconds, limit, max_held_variants=None):
         self._factory = factory
         self._idle = idle_seconds
         self._absolute = absolute_seconds
         self._limit = limit
+        self._max_held = max_held_variants
         self._items = {}
         self._lock = threading.Lock()
+        self._uploads = threading.Lock()
 
     @staticmethod
     def _key(token):
@@ -109,11 +133,14 @@ class WorkspaceStore:
             except Exception:
                 pass
 
+    def _discard_expired(self, now):
+        for key in [k for k, w in self._items.items() if self._expired(w, now)]:
+            self._discard(key)
+
     def get(self, token):
         now = time.time()
         with self._lock:
-            for key in [k for k, w in self._items.items() if self._expired(w, now)]:
-                self._discard(key)
+            self._discard_expired(now)
             workspace = self._items.get(self._key(token)) if token else None
             if workspace:
                 workspace.seen = now
@@ -121,17 +148,43 @@ class WorkspaceStore:
 
     def create(self, token=None):
         token = token or secrets.token_urlsafe(32)
-        workspace = Workspace(self._factory())
         with self._lock:
-            while len(self._items) >= self._limit:
-                oldest = min(self._items, key=lambda k: self._items[k].seen)
-                self._discard(oldest)
+            self._discard_expired(time.time())
+            if len(self._items) >= self._limit:
+                raise SomaFull(
+                    f"SOMA is already in use by {self._limit} people, the most it serves at once. "
+                    "Try again in a few minutes.", code="soma_full")
+            workspace = Workspace(self._factory())
             self._items[self._key(token)] = workspace
         return token, workspace
 
     def drop(self, token):
         with self._lock:
             self._discard(self._key(token))
+
+    def held_variants(self, leaving=None):
+        """Variants of every uploaded file SOMA holds now, in every session; `leaving` is about to be replaced."""
+        with self._lock:
+            workspaces = list(self._items.values())
+        total = 0
+        for workspace in workspaces:
+            for conversation in list(workspace.session.conversations.values()):
+                upload = conversation.upload
+                if upload is not None and conversation is not leaving:
+                    total += len(upload.variants)
+        return total
+
+    @contextmanager
+    def admit_upload(self, conversation, upload):
+        """Hold the upload lock while the new file is checked against the server-wide total and attached."""
+        with self._uploads:
+            if self._max_held is not None:
+                held = self.held_variants(leaving=conversation)
+                if held + len(upload.variants) > self._max_held:
+                    raise MemoryFull(
+                        "SOMA is holding as many uploaded variants as this server safely can. Close a file you no "
+                        "longer need (or wait for others to finish), then upload again.", code="upload_memory_full")
+            yield
 
     def __len__(self):
         return len(self._items)

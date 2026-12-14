@@ -1598,10 +1598,11 @@ def soma_support_similar(ticket_id: uuid.UUID, token: Optional[str] = Depends(_c
     "/support/tickets/{ticket_id}/soma/reply-draft",
     response_model=SupportSomaReplyDraftOut,
     summary="Soma: a DRAFT reply from GEPER's approved help notes, for the operator to edit and send themselves (sends nothing)",
-    responses=_SUPPORT_REFUSALS,
+    responses={**_SUPPORT_REFUSALS, 403: {"description": "`role_not_permitted` (a support viewer)"}},
 )
 def soma_support_reply_draft(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportSomaReplyDraftOut:
     with _operator(token) as (access, op):
+        access.require(op, "ticket_work")  # a draft reply is for those who may reply; a support viewer reads only (migration 0054)
         view = dict(access.get_support_ticket(op, ticket_id))
     return SupportSomaReplyDraftOut(**support_soma.reply_draft(view))
 

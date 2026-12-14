@@ -1,0 +1,11 @@
+# clinical/requirements-demo.txt
+# ──────────────────────────────
+# WHAT THE PATIENT JOURNEY DEMO SERVER NEEDS (clinical/tests/demo_patient_journey_server.py): the test set plus moto, which
+# emulates the final-report store (an Object-Lock S3 bucket) in memory for the demo. Never installed by a deployment, the
+# service image or CI.
+#
+#   python -m venv .venv-demo && .venv-demo/bin/pip install -r clinical/requirements-demo.txt
+#
+# moto 5.2.7 was checked with the locked boto3 1.44.13 (`pip check` clean, every module the demo server imports imports).
+-r requirements-dev.txt
+moto[s3]==5.2.7

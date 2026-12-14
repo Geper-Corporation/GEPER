@@ -9124,6 +9124,10 @@ GRANT EXECUTE ON FUNCTION public.platform_support_set_status(UUID, TEXT) TO clin
 -- imported message is known by its author's name only. A ticket raised on this server is never changed by a file.
 --
 -- ROLLBACK: clinical/migrations_rollback/0050_support_ticket_files.rollback.sql (refuses while any imported ticket or message exists).
+--
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'support_tickets' AND column_name = 'imported_at') AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'support_ticket_messages' AND column_name = 'imported')
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'support_tickets_raiser_known')
+-- MIGRATION-ASSERT: has_function_privilege('clinical_platform', 'platform_support_import(jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('clinical_web', 'platform_support_import(jsonb,jsonb)', 'EXECUTE')
 
 -- the hospital user who raised it; NULL only on a ticket copied in from an offline hospital's file (`imported_at`)
 ALTER TABLE support_tickets ALTER COLUMN created_by DROP NOT NULL;
@@ -9372,4 +9376,4 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (47, 'knowledge_base', '20c8fcfc405da77083d0e0884d372a64cde17fef8e4a1c528886145d0c87f3dc'),
     (48, 'patient_detail_changes', 'c9cd0959f3d8a66f1c7ed1a10cc356458df856d8371793f3203b3d8862c5205b'),
     (49, 'support_tickets', 'b84b09d798344e76ba48a1ba9f6744a1ea528c7385b4f286c8442707adf6a929'),
-    (50, 'support_ticket_files', '89d565a793bfde4272f0279afbffab01cb25e8a7f5cdb3d9ddeb0eb0538dfbf1');
+    (50, 'support_ticket_files', 'ca250614705610c8b346480cf7e80deb15de91ad4b25695d3459277d74b8bbbb');

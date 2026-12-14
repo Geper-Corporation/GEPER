@@ -362,7 +362,19 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
         # capped at 90 days, the other kinds are not). It is admitted explicitly and fenced as narrowly as the others: exactly one DROP, of exactly
         # that constraint, re-added in the same migration as `data_principal_requests_due_window` (checked below), never a table, column,
         # index or function.
-        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39}, dropping
+        # OFFLINE SUPPORT TICKET FILES (0050) lets an imported ticket have no raiser and an imported message have no author account. Both can
+        # only be done by relaxing what 0049 fixed: exactly two DROPs, the NOT NULL on `support_tickets.created_by` (replaced by the
+        # `support_tickets_raiser_known` CHECK) and the `support_ticket_messages_author_whole` CHECK, re-added in the same migration (checked
+        # below), never a table, column, index or function.
+        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39, 50}, dropping
+        body_0050 = "\n".join(
+            line
+            for line in next(m for m in migrate.discover() if m.version == 50).sql.splitlines()
+            if not line.strip().startswith("--")
+        ).upper()
+        assert body_0050.count("DROP ") == 2, body_0050
+        assert "ALTER COLUMN CREATED_BY DROP NOT NULL" in body_0050 and "ADD CONSTRAINT SUPPORT_TICKETS_RAISER_KNOWN" in body_0050
+        assert "DROP CONSTRAINT SUPPORT_TICKET_MESSAGES_AUTHOR_WHOLE" in body_0050 and "ADD CONSTRAINT SUPPORT_TICKET_MESSAGES_AUTHOR_WHOLE" in body_0050
         body_0030 = "\n".join(
             line
             for line in next(m for m in migrate.discover() if m.version == 30).sql.splitlines()

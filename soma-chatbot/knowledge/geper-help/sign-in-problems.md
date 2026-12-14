@@ -1,6 +1,6 @@
 ---
 title: Staff sign-in problems
-status: draft
+status: approved
 ---
 
 # Staff sign-in problems

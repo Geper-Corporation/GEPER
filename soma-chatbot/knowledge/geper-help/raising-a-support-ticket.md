@@ -1,6 +1,6 @@
 ---
 title: Contacting GEPER support and raising a ticket
-status: draft
+status: approved
 ---
 
 # Contacting GEPER support and raising a ticket

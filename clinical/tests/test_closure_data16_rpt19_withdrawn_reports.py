@@ -384,6 +384,9 @@ class TestData16NoPortalRouteCanEmitAWithdrawnReportOrAnArtefact:
             # Migration 0040 (option B1): the sealed plain-language summary of one released report. Fixed sentences only, off by default, one
             # anonymous refusal for every miss, and a withdrawn report is refused (test_patient_report_summary.py proves each).
             "/portal/me/reports/{report_id}/summary",
+            # The same sealed summary laid out as a PDF for the patient to keep (the patient's downloadable report). The same gate and audited read
+            # as `/summary`; never a final signed artefact (test_patient_report_summary.py::TestTheDownloadablePdf proves each).
+            "/portal/me/reports/{report_id}/document",
             # The patient's own mobile number for text-message sign-in codes: a credential route like `/portal/password`; no report, no artefact.
             "/portal/phone",
             "/portal/phone/confirm",

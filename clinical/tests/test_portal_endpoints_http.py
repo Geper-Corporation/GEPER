@@ -282,6 +282,8 @@ class TestASuppliedPatientIdCannotOverrideTheSession:
         assert parameterised == {
             "/portal/me/reports/{report_id}",
             "/portal/me/reports/{report_id}/summary",
+            # The same summary as a PDF; its refusal rows are in test_patient_report_summary.py::TestTheDownloadablePdf.
+            "/portal/me/reports/{report_id}/document",
             "/portal/me/tests/{order_id}/cancellation-requests",
         }, (
             f"the set of portal routes taking a path parameter changed: {parameterised}. "

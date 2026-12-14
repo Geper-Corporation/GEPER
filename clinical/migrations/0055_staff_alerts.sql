@@ -1,4 +1,4 @@
--- clinical/migrations/0054_staff_alerts.sql
+-- clinical/migrations/0055_staff_alerts.sql
 --
 -- STAFF ALERTS. Three moments in a hospital's work needed somebody to keep checking a screen: a sample's analysis by the Bij AI service
 -- FAILED, a report is READY for sign-off, and a NEW ORDER was placed for the laboratory. One table tells the right people instead:
@@ -19,7 +19,7 @@
 -- No row is ever deleted by the application; only `read_at` changes (the request and background roles hold the same rights, as on
 -- every other table; only the request role's routes mark an alert read).
 --
--- ROLLBACK: clinical/migrations_rollback/0054_staff_alerts.rollback.sql.
+-- ROLLBACK: clinical/migrations_rollback/0055_staff_alerts.rollback.sql.
 --
 -- MIGRATION-ASSERT: to_regclass('staff_alerts') IS NOT NULL
 -- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'staff_alerts' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth', 'clinical_platform') AND privilege_type IN ('DELETE', 'TRUNCATE'))

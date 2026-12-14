@@ -121,7 +121,7 @@ def run_log(world):
         )
         x = run(
             c,
-            "SELECT public.platform_operator_propose('x@platform.test', 'Xavier', 'operator', %s, %s)",
+            "SELECT public.platform_operator_propose('x@platform.test', 'Xavier', 'support_agent', %s, %s)",
             (M_ACTIVATION[2], hours(24)),
         )[1][0][0]
         c.commit()

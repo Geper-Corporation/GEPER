@@ -366,7 +366,17 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
         # only be done by relaxing what 0049 fixed: exactly two DROPs, the NOT NULL on `support_tickets.created_by` (replaced by the
         # `support_tickets_raiser_known` CHECK) and the `support_ticket_messages_author_whole` CHECK, re-added in the same migration (checked
         # below), never a table, column, index or function.
-        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39, 50}, dropping
+        # SUPPORT TEAM ROLES (0054) widens GEPER's two operator roles to four, which CAN ONLY be done by replacing the role CHECK on
+        # `platform_operators` (the mechanism 0020 used): exactly one DROP, of exactly that constraint, re-added in the same migration as
+        # `platform_operators_role_known` (checked below), never a table, column, index or function.
+        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39, 50, 54}, dropping
+        body_0054 = "\n".join(
+            line
+            for line in next(m for m in migrate.discover() if m.version == 54).sql.splitlines()
+            if not line.strip().startswith("--")
+        ).upper()
+        assert body_0054.count("DROP ") == 1 and "DROP CONSTRAINT PLATFORM_OPERATORS_ROLE_CHECK" in body_0054, body_0054
+        assert "ADD CONSTRAINT PLATFORM_OPERATORS_ROLE_KNOWN" in body_0054
         body_0050 = "\n".join(
             line
             for line in next(m for m in migrate.discover() if m.version == 50).sql.splitlines()

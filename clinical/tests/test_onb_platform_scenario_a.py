@@ -46,7 +46,7 @@ class TestScenarioA:
 
         # who am I
         me = client.get("/platform/auth/me")
-        assert me.status_code == 200 and me.json()["email"] == op.email and me.json()["role"] == "operator"
+        assert me.status_code == 200 and me.json()["email"] == op.email and me.json()["role"] == "support_agent"
 
         # register Hospital A
         reg = client.post(

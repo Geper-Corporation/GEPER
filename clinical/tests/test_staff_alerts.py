@@ -1,5 +1,5 @@
 # ruff: noqa: F811  (fixtures are imported from test_w135_patient_report_access and re-used as parameters)
-"""STAFF ALERTS (migration 0054, clinical/staff_alerts.py, clinical/staff_alert_endpoints.py).
+"""STAFF ALERTS (migration 0055, clinical/staff_alerts.py, clinical/staff_alert_endpoints.py).
 
 Part A (no database): the switch, the GEPER address setting and the emails (never a patient detail, never an id).
 

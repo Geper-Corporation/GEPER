@@ -1777,7 +1777,7 @@ class TestTheRouteCensusGrewByExactlyTwo:
             "clinical/staff_network_endpoints.py",
             # Migration 0052 (asking an Administrator): /help and /admin/staff-requests; added for the same reason.
             "clinical/staff_request_endpoints.py",
-            # Migration 0054 (staff alerts): each member of staff's own /alerts list; added for the same reason.
+            # Migration 0055 (staff alerts): each member of staff's own /alerts list; added for the same reason.
             "clinical/staff_alert_endpoints.py",
         }
         # The route census keeps that list honest: every served route is

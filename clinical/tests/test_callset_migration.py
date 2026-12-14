@@ -159,6 +159,9 @@ SUPPORT_FUNCTIONS = (
     "platform_support_action_reset_sign_in",
     "platform_support_action_set_setting",
     "_support_action_grant",
+    # MIGRATION 0054 (support team roles): the permission table and its gate
+    "_platform_role_allows",
+    "_platform_operator_may",
 )
 
 

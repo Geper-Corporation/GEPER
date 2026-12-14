@@ -134,7 +134,7 @@ def _columns_now(conn):
 class TestFreshApplyEqualsSchemaSql:
     def test_every_migration_has_its_checksum_stamped_in_schema_sql_and_a_rollback_from_0014(self):
         migrations = migrate.discover()
-        assert [m.version for m in migrations] == list(range(1, 55))  # 0054: staff alerts; 0053: safe fixes by GEPER support; 0052: staff requests; 0051: staff network ranges; 0050: support ticket files for offline hospitals; 0049: GEPER support tickets; 0048: patient detail changes; 0047: knowledge base for Soma; 0046: analysis requests (staff UI route 4); 0045: record provenance; 0044: hospital directory; 0043: report list sort index; 0040: patient report summaries (option B1); 0033: BE-011 incident fields; 0032: BE-008 shared rate limits; 0028: audit-log anchoring (QA-FINDING-003); 0029-0031: INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger); 0025: ONB-41 + ONB-51 (24 -> 25); 0026: genomic result documents (26); 0027: DPDP Data Principal requests (27); 0034-0037 (QA-OBS-004 client context, QA-BUG-010 failed QC final, QA-BUG-002 duplicate decisions, India DOB timezone) follow 0033; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
+        assert [m.version for m in migrations] == list(range(1, 56))  # 0055: staff alerts; 0054: support team roles; 0053: safe fixes by GEPER support; 0052: staff requests; 0051: staff network ranges; 0050: support ticket files for offline hospitals; 0049: GEPER support tickets; 0048: patient detail changes; 0047: knowledge base for Soma; 0046: analysis requests (staff UI route 4); 0045: record provenance; 0044: hospital directory; 0043: report list sort index; 0040: patient report summaries (option B1); 0033: BE-011 incident fields; 0032: BE-008 shared rate limits; 0028: audit-log anchoring (QA-FINDING-003); 0029-0031: INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger); 0025: ONB-41 + ONB-51 (24 -> 25); 0026: genomic result documents (26); 0027: DPDP Data Principal requests (27); 0034-0037 (QA-OBS-004 client context, QA-BUG-010 failed QC final, QA-BUG-002 duplicate decisions, India DOB timezone) follow 0033; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
         schema = re.sub(
             r"\s+", " ", (ROOT / "clinical" / "schema.sql").read_text(encoding="utf-8")
         )  # the stamp block is column-aligned
@@ -160,12 +160,12 @@ class TestFreshApplyEqualsSchemaSql:
         with scratch_database("v1_fresh") as dsn, connect(dsn) as c:
             applied = migrate.migrate(c)
             c.commit()
-            assert applied == tuple(range(1, 55)), applied  # 0054 (staff alerts) follows 0053; 0053 (support actions) follows 0052; 0052 (staff requests) follows 0051; 0051 (staff network ranges) follows 0050; 0050 (support ticket files) follows 0049; 0049 (GEPER support tickets) follows 0048; 0048 (patient detail changes) follows 0047; 0047 (knowledge base) follows 0046; 0046 (analysis requests) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0041 (cancellation reason) and 0042 (sign-in phone) follow 0040; 0040 (patient report summaries) follows 0039; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
+            assert applied == tuple(range(1, 56)), applied  # 0055 (staff alerts) follows 0054; 0054 (support team roles) follows 0053; 0053 (support actions) follows 0052; 0052 (staff requests) follows 0051; 0051 (staff network ranges) follows 0050; 0050 (support ticket files) follows 0049; 0049 (GEPER support tickets) follows 0048; 0048 (patient detail changes) follows 0047; 0047 (knowledge base) follows 0046; 0046 (analysis requests) follows 0045; 0045 (record provenance) follows 0044 (hospital directory), which follows 0043 (report list index) and 0042; 0041 (cancellation reason) and 0042 (sign-in phone) follow 0040; 0040 (patient report summaries) follows 0039; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
             snap_migrated = catalogue_snapshot(c)
             hist_migrated = history(c)
             differences = diff(snap_schema, snap_migrated)
             assert differences == {}, differences
-            assert hist_schema == hist_migrated and len(hist_migrated) == 54  # 0054 (staff alerts); 0053 (support actions); 0052 (staff requests); 0051 (staff network ranges); 0050 (support ticket files); 0049 (GEPER support tickets); 0048 (patient detail changes); 0047 (knowledge base); 0046 (analysis requests); 0045 (record provenance); 0044 (hospital directory); 0043 (report list index); 0041 (cancellation reason) and 0042 (sign-in phone) follow 0040; 0040 (patient report summaries) follows 0039; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
+            assert hist_schema == hist_migrated and len(hist_migrated) == 55  # 0055 (staff alerts); 0054 (support team roles); 0053 (support actions); 0052 (staff requests); 0051 (staff network ranges); 0050 (support ticket files); 0049 (GEPER support tickets); 0048 (patient detail changes); 0047 (knowledge base); 0046 (analysis requests); 0045 (record provenance); 0044 (hospital directory); 0043 (report list index); 0041 (cancellation reason) and 0042 (sign-in phone) follow 0040; 0040 (patient report summaries) follows 0039; 0038 (BE-019 idempotency keys) follows 0037; 0039 (patient order-cancellation requests) follows 0038
             assert [(v, n, ck) for v, n, ck in hist_migrated] == [
                 (m.version, m.name, m.checksum) for m in migrate.discover()
             ]
@@ -300,7 +300,8 @@ class TestDataSurvivesAndTheRollbackRestoresTheCatalogue:
             migrate.migrate(c)
             c.commit()
             assert not c.execute("SELECT has_table_privilege('clinical_app', 'samples', 'SELECT')").fetchone()[0]
-            c.execute((ROLLBACKS / "0054_staff_alerts.rollback.sql").read_text(encoding="utf-8"))  # the newest first
+            c.execute((ROLLBACKS / "0055_staff_alerts.rollback.sql").read_text(encoding="utf-8"))  # the newest first
+            c.execute((ROLLBACKS / "0054_support_team_roles.rollback.sql").read_text(encoding="utf-8"))  # redefines 0024-0053 functions
             c.execute((ROLLBACKS / "0053_support_access_actions.rollback.sql").read_text(encoding="utf-8"))  # references support_tickets
             c.execute((ROLLBACKS / "0052_staff_requests.rollback.sql").read_text(encoding="utf-8"))  # references support_tickets
             c.execute(

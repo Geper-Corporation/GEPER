@@ -1083,7 +1083,7 @@ above applies to them. They sit under `/help`, not `/staff`, because the staff c
   `staff_request_read_admin`, `staff_request_replied`, `staff_request_answered`, `staff_request_resolved`,
   `staff_request_resolved_admin`, `staff_request_escalated`. No subject, body or reply is written to the audit log.
 
-**Staff alerts (migration 0054; clinical/staff_alerts.py).** GEPER tells the right people when something needs them, on their screen and,
+**Staff alerts (migration 0055; clinical/staff_alerts.py).** GEPER tells the right people when something needs them, on their screen and,
 where outgoing mail is set up, by email. The alert is written in the same transaction as the act, under a savepoint: if it cannot be written
 the act still succeeds, and a retried act never alerts twice.
 

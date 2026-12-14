@@ -77,8 +77,8 @@ class TestTheTwoCustodianBootstrap:
             "FROM platform_operators ORDER BY email"
         ).fetchall()
         assert rows == [
-            ("custodian.one@platform.test", "operator_admin", "pending_activation", True, None, None, True, True),
-            ("custodian.two@platform.test", "operator_admin", "pending_activation", True, None, None, True, True),
+            ("custodian.one@platform.test", "support_admin", "pending_activation", True, None, None, True, True),
+            ("custodian.two@platform.test", "support_admin", "pending_activation", True, None, None, True, True),
         ]  # the address is stored lower-cased; both are admins; neither has a password yet
         logged = audit_rows(world.conn, "platform_operator_bootstrapped", since=before)
         assert len(logged) == 2 and all(r[3] == "PlatformBootstrap" and r[2] is None for r in logged)
@@ -185,13 +185,13 @@ class TestActivationByCode:
             _err(self._activate(c, op), "28000", "not just verified")  # a mark older than 60 seconds does not count
 
     def test_a_proposed_operator_cannot_activate_before_a_second_admin_approves(self, world, empty_platform):
-        a1 = new_operator(world.conn, "p.a1@platform.test", "operator_admin", bootstrap=True)
-        a2 = new_operator(world.conn, "p.a2@platform.test", "operator_admin", bootstrap=True)
+        a1 = new_operator(world.conn, "p.a1@platform.test", "support_admin", bootstrap=True)
+        a2 = new_operator(world.conn, "p.a2@platform.test", "support_admin", bootstrap=True)
         t1, t2 = new_platform_session(world.conn, a1), new_platform_session(world.conn, a2)
         with platform_conn(t1) as c:
             x = run(
                 c,
-                "SELECT public.platform_operator_propose('x@platform.test', 'Xavier', 'operator', %s, now() + interval '1 day')",
+                "SELECT public.platform_operator_propose('x@platform.test', 'Xavier', 'support_agent', %s, now() + interval '1 day')",
                 (HASH20,),
             )[1][0][0]
             c.commit()
@@ -212,4 +212,4 @@ class TestActivationByCode:
             c.commit()
         assert world.conn.execute(
             "SELECT status, role, created_by, approved_by FROM platform_operators WHERE operator_id = %s", (x,)
-        ).fetchone() == ("active", "operator", a1, a2)
+        ).fetchone() == ("active", "support_agent", a1, a2)

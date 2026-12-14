@@ -236,6 +236,10 @@ class TestTheCensusOfBothApps:
             ("/platform/support/inbox/import", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/reply-file", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/help-note-draft", ("GET",)),
+            # Soma for support staff (clinical/support_soma.py): read-only helpers, nothing is sent
+            ("/platform/support/tickets/{ticket_id}/soma/reply-draft", ("POST",)),
+            ("/platform/support/tickets/{ticket_id}/soma/similar", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/soma/summary", ("POST",)),
             # offline hospitals' approved outbound link (signature-checked, no session)
             ("/support-link/v1/deliver", ("POST",)),
             ("/support-link/v1/replies", ("POST",)),

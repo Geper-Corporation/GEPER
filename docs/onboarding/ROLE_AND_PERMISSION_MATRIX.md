@@ -25,7 +25,7 @@ PYTHONPATH=. python3 scripts/compose_validation/generate_role_permission_matrix.
 | `Auditor` | internal audit | read the organisation's audit trail (`GET /admin/audit`); read orders, consents and samples |
 | `Legal and Privacy` | the privacy officer | legal holds on reports (two-person release) |
 | `System` | machine accounts only | never assignable through the API; invitations refuse it |
-| Platform `operator` / `operator_admin` | GEPER platform staff | **not tenant roles.** They live in the platform service's own tables, cookie and database role and hold no tenant privilege (below) |
+| Platform `support_admin` / `support_lead` / `support_agent` / `support_viewer` (before migration 0054: `operator` / `operator_admin`) | GEPER platform staff | **not tenant roles.** They live in the platform service's own tables, cookie and database role and hold no tenant privilege (below) |
 
 ## 2. Separation of duties and self-protection rules
 
@@ -57,7 +57,7 @@ Known gaps in these rules (no database backstop for the preparer-cannot-approve 
 | change `phone` or `general_email` | `PATCH /admin/organisation` |
 | every change of the retention policy (ONB-53, option C) | `PUT /admin/organisation/retention-policy` (always; bound to the exact values; see `ONB53_RETENTION_POLICY_ROUTES.md`) |
 | MFA recovery request and approval | `POST /admin/users/{id}/mfa-recovery/request` and `/approve` |
-| every platform operator act with a wide blast radius | suspension, reactivation request and approval, invitation and resend, every `operator_admin` act (`ORGANISATION_MANAGEMENT_API.md`) |
+| every platform operator act with a wide blast radius | suspension, reactivation request and approval, invitation and resend, every `support_admin` act (`ORGANISATION_MANAGEMENT_API.md`) |
 
 ## 4. Generated tables
 
@@ -181,7 +181,7 @@ Derived from `clinical.app` (109 method+path pairs) by `scripts/compose_validati
 
 ### Platform service: every route and its operator class
 
-`Op` = any active operator session; `Op-admin` = role `operator_admin` (the application checks it for reads, the database for every mutator). `step-up` = the body carries a fresh authenticator code. Whether the two-person rule applies is the route's contract (`docs/review/ONBOARDING_DESIGN.md`, W2.2), listed in the last column when the handler source names it.
+`Op` = any active operator session; `Op-admin` = role `support_admin` (before migration 0054 `operator_admin`; the application checks it for reads, the database for every mutator). `step-up` = the body carries a fresh authenticator code. Whether the two-person rule applies is the route's contract (`docs/review/ONBOARDING_DESIGN.md`, W2.2), listed in the last column when the handler source names it.
 
 | Method | Path | Auth class | Op-admin only | step-up | two-person rule named in handler |
 |---|---|---|---|---|---|

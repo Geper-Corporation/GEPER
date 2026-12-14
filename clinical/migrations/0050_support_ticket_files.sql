@@ -7,6 +7,10 @@
 -- imported message is known by its author's name only. A ticket raised on this server is never changed by a file.
 --
 -- ROLLBACK: clinical/migrations_rollback/0050_support_ticket_files.rollback.sql (refuses while any imported ticket or message exists).
+--
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'support_tickets' AND column_name = 'imported_at') AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'support_ticket_messages' AND column_name = 'imported')
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'support_tickets_raiser_known')
+-- MIGRATION-ASSERT: has_function_privilege('clinical_platform', 'platform_support_import(jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('clinical_web', 'platform_support_import(jsonb,jsonb)', 'EXECUTE')
 
 -- the hospital user who raised it; NULL only on a ticket copied in from an offline hospital's file (`imported_at`)
 ALTER TABLE support_tickets ALTER COLUMN created_by DROP NOT NULL;

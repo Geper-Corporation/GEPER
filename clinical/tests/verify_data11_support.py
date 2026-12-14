@@ -225,6 +225,8 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "knowledge_chunks": {"chunk_index": 0},
     # MIGRATION 0049 (GEPER support): a thread entry is a reply with a body by a hospital author (the `kind_whole` / `author_whole` CHECKs relate
     # columns the catalogue-derived seeding leaves NULL); the author's key is random, like every seeded foreign key
+    # MIGRATION 0050: a ticket raised here names its raiser (`support_tickets_raiser_known`; only an imported ticket has none)
+    "support_tickets": {"created_by": lambda: uuid.uuid4()},
     "support_ticket_messages": {"kind": "reply", "body": "seed reply", "author_kind": "hospital", "author_user_id": lambda: uuid.uuid4()},
     # a grant of support access expires after it is granted and within a day (`support_access_grants_window`)
     "support_access_grants": {"granted_at": "2026-08-01T12:00:00+00", "expires_at": "2026-08-01T16:00:00+00"},

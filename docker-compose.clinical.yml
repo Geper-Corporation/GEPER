@@ -206,6 +206,17 @@ services:
       # the reverse proxy's explicit address or network, comma-separated. EMPTY (default) = nothing trusted, the header is ignored.
       # `*`, `0.0.0.0/0` or a malformed entry REFUSES TO START the service and fails /readyz by name (docs/DEPLOYMENT_SECURITY_HEADERS.md).
       CLINICAL_TRUSTED_PROXIES: ${CLINICAL_TRUSTED_PROXIES:-}
+      # Migration 0049: the GEPER support address a hospital's Administrator is shown (/admin/support/contact). No telephone number. Unset or
+      # empty = support@geper.in. A value that is not one email address REFUSES TO START the service and fails /readyz as support_email_invalid.
+      CLINICAL_SUPPORT_EMAIL: ${CLINICAL_SUPPORT_EMAIL:-}
+      # The support emails' sender (default: the support address) and their links (https:// only; unset = the email says where to look).
+      CLINICAL_SUPPORT_MAIL_FROM: ${CLINICAL_SUPPORT_MAIL_FROM:-}
+      CLINICAL_SUPPORT_CONSOLE_URL: ${CLINICAL_SUPPORT_CONSOLE_URL:-}
+      CLINICAL_STAFF_CONSOLE_URL: ${CLINICAL_STAFF_CONSOLE_URL:-}
+      # How long the Administrator's grant of support access lasts by default (whole hours, 1 to 24; unset = 4), and `off` for an installation
+      # with no link to GEPER (an offline hospital): the support address is still shown, raising a ticket is refused. Unset = on.
+      CLINICAL_SUPPORT_ACCESS_HOURS: ${CLINICAL_SUPPORT_ACCESS_HOURS:-}
+      CLINICAL_SUPPORT_TICKETS: ${CLINICAL_SUPPORT_TICKETS:-}
       # QA audit BE-005: a remote database DSN must carry sslmode=verify-full or the service refuses to start (clinical/db_transport.py). `off` is the ONE
       # named way out, for a local development stack whose database is another container; it is never a default and is logged at start-up.
       CLINICAL_DB_TLS: ${CLINICAL_DB_TLS:-}
@@ -364,6 +375,11 @@ services:
       # An origin (scheme://host[:port]) the operators' console is served from when it is NOT the host the API is reached on. It can only ADD an allowed
       # origin; the same-host rule and SameSite=Strict stay. Empty by default.
       CLINICAL_PLATFORM_ALLOWED_ORIGINS: ${CLINICAL_PLATFORM_ALLOWED_ORIGINS:-}
+      # Migration 0049: GEPER's replies and status changes email the hospital's Administrator, from the support address, with links.
+      CLINICAL_SUPPORT_EMAIL: ${CLINICAL_SUPPORT_EMAIL:-}
+      CLINICAL_SUPPORT_MAIL_FROM: ${CLINICAL_SUPPORT_MAIL_FROM:-}
+      CLINICAL_SUPPORT_CONSOLE_URL: ${CLINICAL_SUPPORT_CONSOLE_URL:-}
+      CLINICAL_STAFF_CONSOLE_URL: ${CLINICAL_STAFF_CONSOLE_URL:-}
     secrets:
       - clinical_platform_dsn
       - clinical_totp_key_share_a

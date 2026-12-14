@@ -162,7 +162,7 @@ class WebTests(unittest.TestCase):
 
     def test_manifest_lists_features(self):
         ids = [f["id"] for f in self.boot["features"]]
-        self.assertEqual(ids, ["system", "geper", "files", "compare", "reports", "voice"])
+        self.assertEqual(ids, ["system", "geper", "files", "compare", "reports", "voice", "support"])
         self.assertFalse(self.boot["status"]["geper"]["signed_in"])
 
     def test_conversation_lifecycle(self):

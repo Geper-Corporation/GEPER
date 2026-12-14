@@ -423,3 +423,83 @@ This is the one remaining act on the platform with a NULL actor. Record who ran 
 | Every call answers 401 and `/readyz` says `database_unreachable` | for an unauthenticated caller a missing platform DSN or an unreachable database is the same generic 401 (no status oracle); `/readyz` reports it by name |
 | `409 stale_organisation` | someone changed the hospital since you read it; read again and resend `expected_updated_at` |
 | `403 reactivation_needs_request` / `two_person_rule` | the request is missing, older than 72 hours, or made by you |
+
+---
+
+## 13. Support tickets (migration 0049)
+
+A hospital Administrator raises a ticket through the hospital API (`/admin/support/*`; settings in `docs/CLINICAL_DEPLOYMENT.md`). Any **active**
+operator, `operator` or `operator_admin`, can work any hospital's tickets here. No step-up code is needed. The routes need the
+platform session (`POST /platform/auth/login`, section 6). The platform role has no table privilege on the support tables. It reaches them only through the
+`platform_support_*` database functions, and those return support tickets and nothing else.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| `GET /platform/support/tickets?status=&org_id=&assigned_to=&unassigned=&limit=&offset=` | | `200 {tickets: [summary]}`, every hospital, newest change first (`limit` 1 to 200, default 50) |
+| `GET /platform/support/assignees` | | `200 {assignees: [{operator_id, display_name}]}`, the active operators |
+| `GET /platform/support/tickets/{ticket_id}` | | `200` the ticket and its whole thread |
+| `GET /platform/support/tickets/{ticket_id}/attachment` | | `200` the file, as a download |
+| `POST /platform/support/tickets/{ticket_id}/assignment` | `{"assignee_id": "<operator id>" or null}` | `200` the ticket |
+| `POST /platform/support/tickets/{ticket_id}/replies` | `{"body": "<1 to 10000 characters>"}` | `200` the ticket |
+| `POST /platform/support/tickets/{ticket_id}/status` | `{"status": "open" / "in_progress" / "waiting_on_hospital" / "resolved" / "closed"}` | `200` the ticket |
+
+* A summary has `ticket_id`, `reference`, `org_id`, `organisation_name`, `subject`, `category`, `priority`, `status`,
+  `created_by_name`, the times, `assigned_operator_id`, `assigned_name`, `has_attachment` and `reply_count`. The full ticket adds
+  `description`, `assigned_at`, `attachment` and `messages` (each with `author_kind`, `author_operator_id` and `author_name`).
+* The hospital sees your replies and status changes as "GEPER support (your display name)".
+* Set `waiting_on_hospital` when you need something from the hospital. Their reply moves the ticket back to you. Use `resolved`
+  when it is fixed. The hospital can close it or reopen it within 14 days. You can set any status, `closed` included. A closed
+  ticket takes no replies until it is reopened.
+* Refusals: `401` with no valid session; `404` for an unknown ticket, or an attachment the ticket does not have;
+  `409 support_ticket_closed`, `support_status_unchanged` or `support_assignment_unchanged`; `422 invalid_support_status`,
+  `invalid_support_reply`, `invalid_assignee` (not an active operator), or a malformed body or id.
+* Audit (in the hospital's trail and in `GET /platform/audit`, actor role `PlatformOperator`): `support_ticket_viewed`,
+  `support_attachment_read`, `support_ticket_assigned`, `support_ticket_replied` and `support_ticket_status_changed`. The list is not
+  audited because it shows subjects only. No subject, description, reply or file name is written to the audit log.
+* Ask hospitals not to send patient data. If a ticket holds some, do not copy it anywhere else. Reply asking them to remove it from
+  future messages, and record it under your incident process.
+
+### 13.0 Support access: what the hospital lets you see, and for how long
+
+GEPER support has NO standing access to any hospital. When a ticket needs it, the hospital's Administrator presses "Allow support
+access" on that one ticket (`POST /admin/support/tickets/{ticket_id}/access`, with `{"hours": 1 to 24}` or nothing for
+`CLINICAL_SUPPORT_ACCESS_HOURS`, default 4). While that grant is live you may READ three things of that hospital only:
+
+| Request | Answer |
+|---|---|
+| `GET /platform/support/tickets/{ticket_id}/access/settings` | the hospital's profile: name, code, status, time zone, address, general email, deployment label and notes |
+| `GET /platform/support/tickets/{ticket_id}/access/users` | each staff account: email, name, roles, disabled, locked, failed sign-ins, MFA enrolled, password reset due; never a password hash, authenticator secret or backup code |
+| `GET /platform/support/tickets/{ticket_id}/access/errors?days=1-30&limit=1-500` | its failed and refused actions (default the last 7 days, 100 rows): when, which action, which kind of record, the outcome and the role; never the record's id, the details or the address |
+
+* Patient records, reports, samples, orders and results are never reachable this way. The functions behind these three reads cannot
+  name those tables, and the platform role holds no privilege on them; tests pin both.
+* Nothing here changes the hospital. To change a setting or an account, tell the Administrator what to do in a reply.
+* Without a live grant each read is `403 support_access_not_granted`. The grant ends at its expiry, when the Administrator presses "End
+  access" (`POST /admin/support/tickets/{ticket_id}/access/revoke`), or when the ticket is closed by either side. The ticket shows the
+  live grant as `support_access` (who granted it, when, until when).
+* A grant is only possible while the ticket is `open`, `in_progress` or `waiting_on_hospital`, one at a time.
+* Audit: each read writes `support_access_settings_read`, `support_access_users_read` or `support_access_errors_read` to THAT
+  hospital's trail with the ticket, the grant and you as the actor. The hospital's own `support_access_granted` and
+  `support_access_revoked` rows record who allowed and ended it.
+* The onboarding powers operators already had (registering hospitals, suspending, MFA recovery of operators) are unchanged by this;
+  support access adds read-only views and nothing else.
+
+### 13.1 The first support staff, the sender address and the console's address
+
+GEPER support staff are platform operators: whoever works tickets signs in here like any operator, and there is no separate support
+account type. For the first phase GEPER support is one person, Kislay (`dev@geper.in`). That account is the FIRST bootstrap operator
+(section 4), created by the person themself, so no password ever exists anywhere but in their head:
+
+    docker compose -f docker-compose.clinical.yml --env-file .env.clinical --profile platform --profile ops run --rm clinical-platform-bootstrap \
+        --email dev@geper.in --display-name "Kislay" --operating-context "First GEPER support operator, <where you run this from>" --yes
+
+Then activate it with the printed code (`POST /platform/auth/activate/begin` and `/complete`) and choose the password and
+authenticator. Nothing in the code or the migrations creates this account: an account written into the repository would be one
+whose first password someone else knew. The bootstrap stays open for ONE more operator, the second custodian; until a second
+`operator_admin` exists, nobody can approve a new operator (a proposal and its approval need two different people, sections 4 and 5), so add the second custodian
+before the team grows.
+
+* The support emails come from `CLINICAL_SUPPORT_MAIL_FROM`, by default the support address `support@geper.in`, never from the
+  hospital Administrator's account. The SMTP account (`CLINICAL_SMTP_USER`) must be allowed to send as that address.
+* Put GEPER's support console on its own host name, for example `https://support.geper.in`, and set `CLINICAL_SUPPORT_CONSOLE_URL`
+  to it so the emails link there. It is GEPER's app, separate from the hospital's staff console (`CLINICAL_STAFF_CONSOLE_URL`).

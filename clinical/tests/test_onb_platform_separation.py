@@ -216,6 +216,17 @@ class TestTheCensusOfBothApps:
             ("/platform/organisations/{org_id}/reactivation", ("POST",)),
             ("/platform/organisations/{org_id}/reactivation-requests", ("POST",)),
             ("/platform/organisations/{org_id}/suspension", ("POST",)),
+            # migration 0049: GEPER support tickets
+            ("/platform/support/assignees", ("GET",)),
+            ("/platform/support/tickets", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/access/errors", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/access/settings", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/access/users", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/assignment", ("POST",)),
+            ("/platform/support/tickets/{ticket_id}/attachment", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/replies", ("POST",)),
+            ("/platform/support/tickets/{ticket_id}/status", ("POST",)),
         ]
     )
 

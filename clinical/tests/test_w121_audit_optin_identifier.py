@@ -426,6 +426,10 @@ NO_RESOURCE_ID = {
     "list_staff_directory",
     # D8 (corrected reports): the ordering doctor's list of corrected-report notices is a page of rows, a result set, not an identifier.
     "list_corrected_report_notices",
+    # Migration 0049 (GEPER support): the contact is a fixed address and vocabulary, and the ticket list is a page of rows; neither names one
+    # resource (the reads and changes of one ticket name it from the `ticket_id` parameter, and raising one from the result).
+    "get_support_contact",
+    "list_support_tickets",
 }
 
 

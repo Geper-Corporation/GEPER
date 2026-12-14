@@ -975,6 +975,21 @@ decides whose `X-Forwarded-For` the application itself believes, for the login t
 as `trusted_proxies_invalid`; `*` and any `/0` network are refused with no override.** Read `docs/DEPLOYMENT_SECURITY_HEADERS.md` ("Client
 address and the login throttle") and `docs/review/HOSPITAL_PROXY_AND_SSO_DEPLOYMENT_CHECKLIST.md`.
 
+**GEPER support contact and emails (migration 0049).** `CLINICAL_SUPPORT_EMAIL` (default `support@geper.in`; no telephone) is the address
+the Administrator's support screen shows. A value that is not one plain email address stops the API at start-up and fails /readyz as
+`support_email_invalid`. That address is also emailed when a hospital raises, replies on, closes or reopens a ticket, and the
+Administrator who raised a ticket is emailed when GEPER replies or sets it to waiting on the hospital, resolved or closed. The emails
+carry the reference, subject, hospital, status and a link, never the ticket's text or attachment. They use the sign-in codes' SMTP
+account (`CLINICAL_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`) and come from `CLINICAL_SUPPORT_MAIL_FROM` (default: the support address), which must reach the API for the hospital's acts and the platform
+service for GEPER's; unset, nothing is sent and nothing fails. The links come from `CLINICAL_SUPPORT_CONSOLE_URL` and
+`CLINICAL_STAFF_CONSOLE_URL` (optional, https:// only). Tickets and routes: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.
+`CLINICAL_SUPPORT_ACCESS_HOURS` (whole hours, 1 to 24; default 4) is how long the Administrator's grant of support access lasts when they
+choose no length; the database refuses any grant longer than 24 hours. An installation with no link to GEPER, such as a hospital that runs
+GEPER fully offline on its own servers, sets `CLINICAL_SUPPORT_TICKETS=off`: the support address is still shown and raising a ticket is
+refused (`support_tickets_off`), so no ticket is stored that nobody at GEPER can read. The emails need no such switch: with no SMTP
+settings, or no route to the mail server, sending is skipped or fails in the background and the request still succeeds. An invalid value
+of either setting stops the API at start-up and fails /readyz as `support_settings_invalid`.
+
 *Verified* through a real disposable nginx 1.27 in front of the real stack (a
 throwaway Compose project on a network with a fixed subnet; the proxy had a fixed
 address, and `CLINICAL_FORWARDED_ALLOW_IPS` named exactly that one address; nginx

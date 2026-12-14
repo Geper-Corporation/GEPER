@@ -93,6 +93,10 @@ class GeperClient:
     def logged_in(self):
         return self._token is not None
 
+    def session_token(self):
+        """The GEPER session this client uses, for a call the person asked for (raising a support ticket)."""
+        return self._token
+
     def _send(self, method, path, **kwargs):
         headers = kwargs.pop("headers", {})
         if self._token:

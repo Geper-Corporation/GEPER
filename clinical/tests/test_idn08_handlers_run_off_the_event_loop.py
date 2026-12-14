@@ -49,6 +49,7 @@ ENDPOINT_MODULES = [
     "onboarding_endpoints",  # HOSPITAL ONBOARDING (migration 0024, WP4): the Administrator's invitation routes, plain functions like the rest
     "portal_endpoints",
     "review_endpoints",
+    "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
     "workflow_endpoints",
 ]
 # The coroutine endpoints that are allowed to remain: they read nothing and write nothing.
@@ -128,7 +129,9 @@ class TestStructure:
         # 149: 148 + 1 for the patient MRN (`set_patient_mrn` on `clinic_endpoints.py`).
         # 150: 149 + 1 for correcting a patient's details (`update_patient_details` on `clinic_endpoints.py`).
         # 153: 150 + the corrected-report route (`create_amendment`) + the two notice routes on `clinic_endpoints.py` (D8).
-        assert count == 153, f"the census of route handlers changed: {count} (was 153)"
+        # 161: 153 + the eight handlers of `support_endpoints.py` (migration 0049: contact, list, create, read, attachment, reply, close, reopen).
+        # 163: 161 + granting and ending GEPER support's read access on a ticket (migration 0049).
+        assert count == 163, f"the census of route handlers changed: {count} (was 163)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

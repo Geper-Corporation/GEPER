@@ -37,7 +37,7 @@ import threading
 from email.message import EmailMessage
 from typing import Any, Callable, List, Mapping, Optional, Tuple
 
-from clinical import support_tickets
+from clinical import smtp_settings, support_tickets
 
 _log = logging.getLogger("clinical.support_mail")
 
@@ -76,9 +76,11 @@ _HTTPS = re.compile(r"^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?
 
 
 def enabled(environ: Optional[Mapping[str, str]] = None) -> bool:
-    """True only when the deployment configured outgoing mail (the sign-in codes' SMTP settings)."""
-    env = os.environ if environ is None else environ
-    return all((env.get(f"CLINICAL_SMTP_{k}") or "").strip() for k in ("HOST", "USER", "PASSWORD"))
+    """True only when the deployment configured outgoing mail (the sign-in codes' SMTP settings). Never on an installation whose tickets
+    travel as signed files (CLINICAL_SUPPORT_TICKETS=offline or link): the Administrator emails the file to GEPER instead."""
+    from clinical import support_tickets
+
+    return smtp_settings.configured(environ) and not support_tickets.exchanges_files(environ)
 
 
 def console_url(env_name: str, environ: Optional[Mapping[str, str]] = None) -> Optional[str]:
@@ -189,16 +191,15 @@ def mail_from(environ: Optional[Mapping[str, str]] = None) -> str:
 
 def _deliver(to: str, subject: str, body: str) -> None:
     """One message over STARTTLS, the sign-in codes' SMTP account, from `mail_from()`."""
-    user = os.environ["CLINICAL_SMTP_USER"].strip()
+    user = smtp_settings.user()
     message = EmailMessage()
     message["From"] = mail_from()
     message["To"] = to
     message["Subject"] = subject
     message.set_content(body)
-    port = int(os.environ.get("CLINICAL_SMTP_PORT", "").strip() or 587)
-    with smtplib.SMTP(os.environ["CLINICAL_SMTP_HOST"].strip(), port, timeout=15) as server:
+    with smtplib.SMTP(smtp_settings.host(), smtp_settings.port(), timeout=15) as server:
         server.starttls(context=ssl.create_default_context())
-        server.login(user, os.environ["CLINICAL_SMTP_PASSWORD"].replace(" ", ""))
+        server.login(user, smtp_settings.require_password())
         server.send_message(message)
 
 

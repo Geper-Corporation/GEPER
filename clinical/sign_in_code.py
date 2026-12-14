@@ -7,7 +7,7 @@ marked "trusted" at an earlier code.
 It runs AFTER the password or the Google / Microsoft check. The session already exists but its cookie value is held
 here and handed out only against the right code; a session nobody collects simply lapses.
 
-Off unless the operator sets `CLINICAL_SMTP_HOST`, `CLINICAL_SMTP_USER` and `CLINICAL_SMTP_PASSWORD`: without a way to
+Off unless the operator sets `CLINICAL_SMTP_HOST`, `CLINICAL_SMTP_USER` and `CLINICAL_SMTP_PASSWORD` (or `_PASSWORD_FILE`, clinical/smtp_settings.py): without a way to
 send the code, asking for one would lock every patient out.
 
 Waiting codes are kept in this process's memory (like the login throttle). A restart forgets them and the patient signs
@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from email.message import EmailMessage
 from typing import Optional
 
-from clinical import sms_gateway
+from clinical import sms_gateway, smtp_settings
 
 CODE_SECONDS = 600
 MAX_TRIES = 5
@@ -60,7 +60,7 @@ def sms_enabled() -> bool:
 
 
 def mail_enabled() -> bool:
-    return all(os.environ.get(f"CLINICAL_SMTP_{k}", "").strip() for k in ("HOST", "USER", "PASSWORD"))
+    return smtp_settings.configured()
 
 
 def made_up_address(email: str) -> bool:
@@ -75,7 +75,7 @@ def made_up_address(email: str) -> bool:
 def send_mail(to: str, code: str, purpose: str = "sign_in") -> None:
     """Over STARTTLS with the server's certificate checked. `purpose` "phone_change": the code that allows a change of the
     sign-in phone number (`clinical/phone_verify.py`)."""
-    user = os.environ["CLINICAL_SMTP_USER"].strip()
+    user = smtp_settings.user()
     message = EmailMessage()
     message["From"] = os.environ.get("CLINICAL_SMTP_FROM", "").strip() or user
     message["To"] = to
@@ -93,11 +93,9 @@ def send_mail(to: str, code: str, purpose: str = "sign_in") -> None:
             f"Your sign-in code is {code}\n\nIt works for 10 minutes.\n\n"
             "If you did not just try to sign in, someone may know your password. Change it, or contact your hospital.\n"
         )
-    port = int(os.environ.get("CLINICAL_SMTP_PORT", "").strip() or 587)
-    with smtplib.SMTP(os.environ["CLINICAL_SMTP_HOST"].strip(), port, timeout=15) as server:
+    with smtplib.SMTP(smtp_settings.host(), smtp_settings.port(), timeout=15) as server:
         server.starttls(context=ssl.create_default_context())
-        # Google shows an app password in groups of four; the spaces are not part of it.
-        server.login(user, os.environ["CLINICAL_SMTP_PASSWORD"].replace(" ", ""))
+        server.login(user, smtp_settings.require_password())
         server.send_message(message)
 
 
@@ -206,10 +204,17 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _smtp_password_or_empty() -> str:
+    try:
+        return smtp_settings.password() or ""
+    except Exception:  # a broken password file: no key from it (the trust note then needs CLINICAL_DEVICE_TRUST_KEY or the SMS one)
+        return ""
+
+
 def _signature(body: str) -> str:
     key = (
         os.environ.get("CLINICAL_DEVICE_TRUST_KEY", "")
-        or os.environ.get("CLINICAL_SMTP_PASSWORD", "")
+        or _smtp_password_or_empty()
         or os.environ.get("CLINICAL_SMS_GATEWAY_PASSWORD", "")
     )
     return _b64(hmac.new(key.encode(), f"portal-trusted-device:{body}".encode(), hashlib.sha256).digest())

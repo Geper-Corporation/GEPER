@@ -235,6 +235,15 @@ _REASONS = frozenset(
         "support_status_unchanged",
         "support_assignment_unchanged",
         "support_access_not_granted",
+        # tickets from hospitals without a live link (clinical/support_exchange.py)
+        "invalid_support_file",
+        "support_file_signature_invalid",
+        "support_file_wrong_direction",
+        "support_file_unknown_hospital",
+        "support_file_conflict",
+        "support_exchange_not_set_up",
+        "support_ticket_not_imported",
+        "support_ticket_not_solved",
     }
 )
 #: constraint name -> the reason a 23505 is reported as
@@ -1202,6 +1211,47 @@ class PlatformAccess:
     def support_access_errors(self, op: PlatformSession, ticket_id: uuid.UUID, days: int = 7, limit: int = 100) -> List[Dict[str, Any]]:
         self._bound(op)
         return self._value("SELECT platform_support_access_errors(%s, %s, %s)", (ticket_id, days, limit)) or []
+
+    # ── tickets from hospitals on their own servers (clinical/support_exchange.py): the operator imports the hospital's signed file, and
+    # downloads GEPER's signed reply file for it. The signature is checked HERE, with that hospital's key derived from the master key
+    # (the database cannot hold the key); `platform_support_import` then writes, as the bound operator, with its own audit row ──────────
+
+    def import_support_ticket(self, op: PlatformSession, file: Any) -> Dict[str, Any]:
+        from clinical import support_exchange as sx
+
+        self._bound(op)
+        try:
+            data = sx.parse(file)
+            sx.verify(data, sx.geper_key_for(data["org_id"]), sx.TO_GEPER)
+            ticket, messages = sx.import_rows(data)
+        except sx.SupportExchangeError as exc:
+            if exc.code == sx.NOT_SET_UP:
+                raise PlatformConflictError(exc.code) from None
+            raise PlatformInvalidError(exc.code if exc.code != sx.WRONG_HOSPITAL else sx.BAD_SIGNATURE) from None
+        return self._value(
+            "SELECT platform_support_import(%s::jsonb, %s::jsonb)", (json.dumps(ticket), json.dumps(messages))
+        )
+
+    def support_reply_file(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
+        """GEPER's signed answer on an imported ticket (an audited read of the ticket). Refused on a ticket raised on GEPER's servers."""
+        from clinical import support_exchange as sx
+
+        view = self.get_support_ticket(op, ticket_id)
+        if not view.get("imported_at"):
+            raise PlatformConflictError("support_ticket_not_imported")
+        key = sx.geper_key_for(view["org_id"])
+        if key is None:
+            raise PlatformConflictError(sx.NOT_SET_UP)
+        return sx.reply_file(view, key)
+
+    def support_help_note_draft(self, op: PlatformSession, ticket_id: uuid.UUID) -> str:
+        """A draft help note for Soma from a resolved or closed ticket (an audited read of the ticket)."""
+        from clinical import support_tickets as st
+
+        view = self.get_support_ticket(op, ticket_id)
+        if view.get("status") not in st.SOLVED:
+            raise PlatformConflictError("support_ticket_not_solved")
+        return st.help_note_draft(view)
 
     def list_support_assignees(self, op: PlatformSession) -> List[Dict[str, Any]]:
         """The ACTIVE operators a ticket can be assigned to (id and display name only)."""

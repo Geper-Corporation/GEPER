@@ -55,6 +55,8 @@ EXEMPT = {
     # the patient portal port: the sign-in steps that come BEFORE a session exists have no organisation to write a row in; each answers by a signed cookie
     "/portal/login/code": "whether a sign-in code is waiting, by the signed challenge cookie; no patient data",
     "/portal/oauth/providers": "which outside sign-ins the deployment offers; no data",
+    # migration 0051 (hospital network only): asked BEFORE a staff sign-in; no session, so no organisation to write a row in
+    "/auth/staff-network": "whether staff sign-in is available from the caller's network: one boolean, before any session; no data",
     "/portal/oauth/{provider}/start": "redirect to the outside provider; no data, no session yet",
     "/portal/oauth/{provider}/callback": "the way back from the outside provider; its sign-in outcome is recorded by the login itself",
     "/portal/phone": "the patient's own sign-in phone state: a masked hint and whether a code is waiting; no report and no other person",

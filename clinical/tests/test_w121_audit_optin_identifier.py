@@ -430,6 +430,12 @@ NO_RESOURCE_ID = {
     # resource (the reads and changes of one ticket name it from the `ticket_id` parameter, and raising one from the result).
     "get_support_contact",
     "list_support_tickets",
+    # Migration 0051 (hospital network only): the Administrator's view of the organisation's staff networks is a page of rows and two
+    # booleans, a result set, not an identifier (the two changes name their range: from the result, and from the `range_id` parameter).
+    "list_staff_network_ranges",
+    # Migration 0050 (offline ticket files): the export for the approved link is every open ticket at once, a page of signed files; only
+    # the count is recorded (the details builder), and no one ticket is named.
+    "export_open_support_tickets",
 }
 
 

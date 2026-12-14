@@ -411,6 +411,9 @@ NO_RESOURCE_ID = {
     # staff UI route 4: the sender's claim is a sweep over the due requests of one organisation (each one it then sends is audited
     # with its own id by record_analysis_request_outcome).
     "claim_due_analysis_requests",
+    # migration 0057: the pipeline starter's claim is the same kind of sweep (each run it then starts is audited with its own id by
+    # record_pipeline_run_outcome).
+    "claim_due_pipeline_runs",
     "list_staff_users",
     # Reads the caller's own organisation; the org is already recorded as the
     # audit row's org_id, and the return is a dict of fields, not an id.
@@ -433,6 +436,9 @@ NO_RESOURCE_ID = {
     # Migration 0051 (hospital network only): the Administrator's view of the organisation's staff networks is a page of rows and two
     # booleans, a result set, not an identifier (the two changes name their range: from the result, and from the `range_id` parameter).
     "list_staff_network_ranges",
+    # Migration 0058 (hospital computers only): the Administrator's view of the organisation's computers is a page of rows, not an identifier
+    # (the changes name their computer: from the result, and from the `computer_id` parameter).
+    "list_staff_computers",
     # Migration 0052 (asking an Administrator): the Administrators' names and addresses are a result set, and both request lists are pages
     # of rows; none names one resource (the reads and changes of one request name it from the `request_id` parameter, and sending one from
     # the result).

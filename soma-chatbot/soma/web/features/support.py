@@ -1,9 +1,11 @@
 """Raising a GEPER support ticket from a draft Soma made (soma/support.py).
 
-Soma's model only makes the draft. These two routes are the Administrator's own
-buttons on it: Raise ticket sends it to GEPER with their own GEPER session
+Soma's model only makes the draft. These routes are the person's own buttons on
+it: Raise ticket (Administrators) sends it to GEPER with their own GEPER session
 (`POST /admin/support/tickets`), so GEPER records them as the raiser, audits it
-and emails both sides; Discard drops it. Nothing here runs without a press.
+and emails both sides; Send to Administrators (everyone else) asks the hospital's
+own Administrators (`POST /help/requests`); Discard drops it. Nothing here runs
+without a press.
 """
 from typing import Optional
 
@@ -64,6 +66,28 @@ def raise_draft(draft_id: str, request: Request, body: Optional[RaiseDraft] = No
     return conversation_payload(conversation)
 
 
+class SendRequest(BaseModel):
+    """The person's own edits to an Ask-an-Administrator draft, if any. Patient data is taken out again before sending."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subject: Optional[str] = Field(default=None, max_length=support.SUBJECT_MAX * 2)
+    category: Optional[str] = Field(default=None, max_length=40)
+    body: Optional[str] = Field(default=None, max_length=support.REQUEST_BODY_MAX)
+
+
+@router.post("/{draft_id}/send-request")
+def send_request(draft_id: str, request: Request, body: Optional[SendRequest] = None,
+                 workspace: Workspace = Depends(get_workspace), conversation=Depends(get_conversation)):
+    """Any member of staff: GEPER checks the account again (`POST /help/requests`)."""
+    token = geper_token(request, workspace)
+    if not token:
+        raise SomaError("Sign in to GEPER first.", code="geper_login_required")
+    changes = body.model_dump(exclude_none=True) if body is not None else {}
+    workspace.session.send_admin_request_draft(conversation, draft_id, token, changes)
+    return conversation_payload(conversation)
+
+
 @router.post("/{draft_id}/discard")
 def discard_draft(draft_id: str, workspace: Workspace = Depends(get_workspace),
                   conversation=Depends(get_conversation)):
@@ -73,6 +97,6 @@ def discard_draft(draft_id: str, workspace: Workspace = Depends(get_workspace),
 
 feature = Feature(
     id="support", title="GEPER support",
-    description="Raise or discard the support-ticket drafts Soma makes for Administrators.",
+    description="Raise, send or discard the drafts Soma makes: GEPER tickets for Administrators, requests to the Administrators for everyone else.",
     ui="/static/js/features/support.js", router=router, order=70,
 )

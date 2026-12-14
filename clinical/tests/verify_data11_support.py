@@ -236,6 +236,10 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "support_access_actions": {"action": "setting_changed", "setting": "city", "new_value": "seed"},
     # MIGRATION 0056 (staff alerts): the kind and the subject type are paired (`staff_alerts_kind_subject`)
     "staff_alerts": {"kind": "new_order", "subject_type": "order"},
+    # MIGRATION 0057 (pipeline runs): the pipeline's sample name has a fixed shape
+    "pipeline_runs": {"pipeline_sample_ref": "GEPER-seed"},
+    # MIGRATION 0058 (hospital computers): a seeded computer is a WAITING one, with its 32-byte code hash (unique) and the code's expiry
+    "staff_computers": {"code_hash": lambda: hashlib.sha256(uuid.uuid4().bytes).digest(), "code_expires_at": "2026-08-01T12:15:00+00"},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

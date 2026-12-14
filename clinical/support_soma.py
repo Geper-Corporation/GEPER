@@ -209,7 +209,7 @@ def load_help(directory: Optional[Path] = None) -> List[Dict[str, str]]:
 
 
 def list_help_notes(directory: Optional[Path] = None) -> List[Dict[str, Any]]:
-    """EVERY help note, draft or approved, for GEPER's own review in the support console (migration 0057's help-note screen). Read only:
+    """EVERY help note, draft or approved, for GEPER's own review in the support console (migration 0059's help-note screen). Read only:
     a note is approved by a reviewed change to its file (`status: approved`), never from the console. The README is not a note."""
     notes: List[Dict[str, Any]] = []
     for path in sorted((directory or help_dir()).glob("*.md")):

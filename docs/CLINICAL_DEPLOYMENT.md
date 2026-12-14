@@ -993,7 +993,7 @@ unlock a staff account, reset a non-Administrator's sign-in and change the hospi
 reset emails the staff member a link to set their own password; it needs the SMTP settings and `CLINICAL_STAFF_SIGN_IN_RESET_URL` (the
 staff portal's https:// page that finishes a reset; the token travels in the link's `#token=` fragment) on the platform service, and is
 refused without them. Details: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.0a. `CLINICAL_SUPPORT_SLA_TARGETS` (platform
-service, migration 0057) sets GEPER support's own response-time targets per priority as `priority=first/resolution` minutes, for example
+service, migration 0059) sets GEPER support's own response-time targets per priority as `priority=first/resolution` minutes, for example
 `urgent=60/480,high=240/1440,normal=480/4320,low=1440/7200` (the defaults); the console shows each ticket as on track, due soon, overdue or
 paused while it waits on the hospital, and the metrics page counts how many met their targets. They are working targets for GEPER's team,
 not a promise to a hospital. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused

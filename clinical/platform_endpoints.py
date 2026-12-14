@@ -1266,9 +1266,9 @@ class SupportTicketSummaryOut(BaseModel):
     reply_count: int
     #: when the ticket was first imported from an offline hospital's file, or null for a ticket raised on GEPER's servers
     imported_at: Optional[_dt.datetime] = None
-    #: GEPER's internal notes on the ticket (migration 0057); never shown to the hospital
+    #: GEPER's internal notes on the ticket (migration 0059); never shown to the hospital
     note_count: Optional[int] = None
-    #: the response-time state against GEPER's targets (migration 0057)
+    #: the response-time state against GEPER's targets (migration 0059)
     sla: Optional["SupportSlaOut"] = None
 
 
@@ -1543,7 +1543,7 @@ def set_support_status(
     return _support_ticket(row, support_mail.GEPER_STATUS)
 
 
-# ── the support desk's basics (migration 0057): internal notes, metrics, response-time targets and the help notes Soma answers from ─────
+# ── the support desk's basics (migration 0059): internal notes, metrics, response-time targets and the help notes Soma answers from ─────
 
 
 class SupportNoteRequest(_Body):

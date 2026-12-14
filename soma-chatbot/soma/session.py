@@ -415,7 +415,8 @@ class ChatSession:
                 if older["status"] == support.WAITING:
                     older["status"] = support.REPLACED
             conversation.support_drafts[draft["draft_id"]] = draft
-            parts.append({"type": "support_ticket_draft", "data": draft})
+            kind = "admin_request_draft" if draft.get("kind") == support.ADMIN_REQUEST else "support_ticket_draft"
+            parts.append({"type": kind, "data": draft})
         return parts
 
     def _draft(self, conversation, draft_id):
@@ -425,6 +426,7 @@ class ChatSession:
         if draft["status"] != support.WAITING:
             raise Busy({
                 support.RAISED: f"This draft was already raised as {draft.get('reference') or 'a ticket'}.",
+                support.SENT: f"This draft was already sent as {draft.get('reference') or 'a request'}.",
                 support.DISCARDED: "This draft was discarded.",
                 support.REPLACED: "A newer draft replaced this one. Use the newest draft.",
             }.get(draft["status"], "This draft can no longer be raised."), code="support_draft_closed")
@@ -434,6 +436,8 @@ class ChatSession:
         """The Administrator pressed Raise ticket: send the draft (with their own edits) to GEPER, once."""
         with self.operation(conversation):
             draft = self._draft(conversation, draft_id)
+            if draft.get("kind") == support.ADMIN_REQUEST:
+                raise NotFound("That draft is a request to the Administrators, not a ticket.", code="support_draft_not_found")
             ticket = support.edited(draft, changes)
             raised = (client_factory or support.SupportClient)(self.client.base_url, token).raise_ticket(ticket)
             draft.update({k: ticket[k] for k in ("subject", "category", "priority", "description")})
@@ -444,6 +448,23 @@ class ChatSession:
                 "GEPER support is emailed; follow it in your hospital's support ticket list.")])
             self._remember(conversation, "I pressed Raise ticket.",
                            f"Ticket {raised['reference']} was raised with GEPER support by the Administrator.")
+        return draft
+
+    def send_admin_request_draft(self, conversation, draft_id, token, changes=None, client_factory=None):
+        """The person pressed Send to Administrators: send the draft (with their own edits) to GEPER, once."""
+        with self.operation(conversation):
+            draft = self._draft(conversation, draft_id)
+            if draft.get("kind") != support.ADMIN_REQUEST:
+                raise NotFound("That draft is not a request to the Administrators.", code="support_draft_not_found")
+            request = support.edited_request(draft, changes)
+            sent = (client_factory or support.SupportClient)(self.client.base_url, token).send_staff_request(request)
+            draft.update({k: request[k] for k in ("subject", "category", "body")})
+            draft.update(status=support.SENT, reference=sent["reference"], request_id=sent["request_id"], sent=time.time())
+            self._add(conversation, "event", [notice_part(
+                f"Request {sent['reference']} sent to your hospital's Administrators from your account. "
+                "They are emailed, and their reply shows under Ask an Administrator in the staff app.")])
+            self._remember(conversation, "I pressed Send to Administrators.",
+                           f"Request {sent['reference']} was sent to the hospital's Administrators.")
         return draft
 
     def discard_support_draft(self, conversation, draft_id):

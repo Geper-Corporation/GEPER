@@ -270,7 +270,7 @@ _REASONS = frozenset(
         "support_exchange_not_set_up",
         "support_ticket_not_imported",
         "support_ticket_not_solved",
-        # migration 0057: search, response-time targets and internal notes
+        # migration 0059: search, response-time targets and internal notes
         "invalid_support_sla",
         "invalid_support_query",
         "invalid_support_note",
@@ -1227,7 +1227,7 @@ class PlatformAccess:
         limit: int = 50,
         offset: int = 0,
     ) -> List[Dict[str, Any]]:
-        """The queue (migration 0057): `list_support_tickets` plus a text query (subject, description, replies, internal notes, hospital,
+        """The queue (migration 0059): `list_support_tickets` plus a text query (subject, description, replies, internal notes, hospital,
         reference), a response-time filter (overdue | due_soon | at_risk) and each ticket's response-time state (`sla`), measured against
         the application's targets (clinical/support_tickets.py `sla_targets`). A list read: no audit row."""
         from clinical import support_tickets as st
@@ -1239,7 +1239,7 @@ class PlatformAccess:
         ) or []
 
     def support_metrics(self, op: PlatformSession, days: int = 30) -> Dict[str, Any]:
-        """Counts and medians of the support desk over the last `days` days and right now (migration 0057). Aggregates only."""
+        """Counts and medians of the support desk over the last `days` days and right now (migration 0059). Aggregates only."""
         from clinical import support_tickets as st
 
         self._may(op, "ticket_read")
@@ -1248,7 +1248,7 @@ class PlatformAccess:
         return {**result, "targets": targets}
 
     def support_notes(self, op: PlatformSession, ticket_id: uuid.UUID) -> List[Dict[str, Any]]:
-        """GEPER's internal notes on a ticket (migration 0057). Never shown to the hospital, emailed, or put in a reply file."""
+        """GEPER's internal notes on a ticket (migration 0059). Never shown to the hospital, emailed, or put in a reply file."""
         self._may(op, "ticket_read")
         return self._value("SELECT platform_support_notes(%s)", (ticket_id,)) or []
 

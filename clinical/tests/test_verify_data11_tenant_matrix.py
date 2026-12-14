@@ -48,7 +48,7 @@ BOUND_ROLES = (WEB, WORKER, RETENTION)
 # MIGRATION 0044: no application role holds any privilege on the directory table; it is reached only through functions
 NO_PRIVILEGE = ("directory_listings",)
 EXPECTED_ORG_TABLES = (
-    75  # 75 since 0056 added `staff_alerts`; 74 since 0053 added `support_access_actions` (GEPER support's fixes); 73 since 0052 added `staff_requests` and `staff_request_messages` (asking an Administrator); 71 since 0051 added `staff_network_ranges` (hospital network only); 70 since 0049 added `support_tickets`, `support_ticket_messages`, `support_ticket_attachments` and `support_access_grants` (GEPER support); 66 since 0048 added `patient_detail_changes`; 65 since 0047 added `knowledge_documents` and `knowledge_chunks` (Soma's knowledge base); 63 since 0046 added `analysis_requests` (staff UI route 4); 62 since 0045 added `record_provenance` (61 -> 62); 61 since 0044 added `directory_listings`; MIGRATION 0040 (option B1) added `patient_report_summaries` (59 -> 60); MIGRATION 0038 (BE-019) added `idempotency_keys` (58 -> 59); MIGRATION 0035 (QA-BUG-010) added two (55 -> 57) and MIGRATION 0036 (QA-BUG-002) one (-> 58); MIGRATIONS 0029-0031 (INDIA COMPLIANCE ENGINEERING) added eleven more (44 -> 55); the register / cutover documents said 40 until MIGRATION 0024 added `staff_invitations` (41), MIGRATION 0026 `genomic_result_documents` (42) and MIGRATION 0027 the two DPDP request tables (44); the census below DERIVES the list and pins the count
+    77  # 77 since 0058 added `staff_computers` (hospital computers only); 76 since 0057 added `pipeline_runs` (Start analysis); 75 since 0056 added `staff_alerts`; 74 since 0053 added `support_access_actions` (GEPER support's fixes); 73 since 0052 added `staff_requests` and `staff_request_messages` (asking an Administrator); 71 since 0051 added `staff_network_ranges` (hospital network only); 70 since 0049 added `support_tickets`, `support_ticket_messages`, `support_ticket_attachments` and `support_access_grants` (GEPER support); 66 since 0048 added `patient_detail_changes`; 65 since 0047 added `knowledge_documents` and `knowledge_chunks` (Soma's knowledge base); 63 since 0046 added `analysis_requests` (staff UI route 4); 62 since 0045 added `record_provenance` (61 -> 62); 61 since 0044 added `directory_listings`; MIGRATION 0040 (option B1) added `patient_report_summaries` (59 -> 60); MIGRATION 0038 (BE-019) added `idempotency_keys` (58 -> 59); MIGRATION 0035 (QA-BUG-010) added two (55 -> 57) and MIGRATION 0036 (QA-BUG-002) one (-> 58); MIGRATIONS 0029-0031 (INDIA COMPLIANCE ENGINEERING) added eleven more (44 -> 55); the register / cutover documents said 40 until MIGRATION 0024 added `staff_invitations` (41), MIGRATION 0026 `genomic_result_documents` (42) and MIGRATION 0027 the two DPDP request tables (44); the census below DERIVES the list and pins the count
 )
 
 
@@ -214,7 +214,7 @@ class TestTheCensus:
         # exempt from organisation scoping with a written reason in data_access.TABLES_EXEMPT_FROM_ORG_SCOPING, reachable only by clinical_platform and the definer functions
         # MIGRATION 0032 (BE-008): `rate_limit_windows` counts attempts of callers who are not yet anyone's (hashed keys, no organisation); no role may touch it, only the definer function
         # MIGRATION 0028: the three audit-anchor ledger tables describe the audit log as a whole and carry no organisation, user or content column
-        # MIGRATION 0057: `support_ticket_notes` holds GEPER support's internal notes; it is platform-side only (no hospital role holds any privilege) and so has no org_id
+        # MIGRATION 0059: `support_ticket_notes` holds GEPER support's internal notes; it is platform-side only (no hospital role holds any privilege) and so has no org_id
         assert names == ["audit_anchor_batches", "audit_anchor_events", "audit_anchor_receipts", "platform_operator_backup_codes", "platform_operators", "platform_sessions", "rate_limit_windows", "schema_migrations", "support_ticket_notes"], names
         # and no view, materialised view or foreign table in public (a view runs with its owner's rights and would bypass RLS)
         assert (
@@ -595,6 +595,13 @@ class TestTheAuthenticatorReachIsExactlyWhatTheMigrationGave:
         "organisations": {"SELECT(org_id)", "SELECT(name)", "SELECT(disabled)", "SELECT(status)"},  # 0024: `status`, which login reads next to `disabled`
         # 0051 (hospital network only): the sign-in pre-check and the mint-time check read three columns (never the label or who added it)
         "staff_network_ranges": {"SELECT(org_id)", "SELECT(cidr)", "SELECT(removed_at)"},
+        # 0058 (hospital computers only): the sign-in check and the registration with a one-time code (never who added or withdrew one;
+        # it writes the registration only)
+        "staff_computers": {
+            f"SELECT({c})"
+            for c in ("org_id", "computer_id", "name", "key_hash", "code_hash", "code_expires_at", "registered_at", "removed_at")
+        }
+        | {f"UPDATE({c})" for c in ("key_hash", "code_hash", "registered_at", "registered_ip")},
         "audit_log": {"INSERT"},
         "schema_migrations": {"SELECT"},
     }

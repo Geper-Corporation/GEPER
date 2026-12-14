@@ -671,6 +671,20 @@ TOOL_REGISTRY.add(
     support.draft_support_ticket,
     label="Drafting a support ticket",
 )
+TOOL_REGISTRY.add(
+    "draft_admin_request",
+    "Draft a request to the hospital's own Administrators for someone who is NOT an Administrator (access, a role, "
+    "an account change, help with the system). It does NOT send anything: the person presses Send to Administrators. "
+    "Never include patient names, MRNs, dates of birth or report contents.",
+    {"type": "object", "properties": {
+        "subject": {"type": "string", "description": "A short subject, up to 200 characters."},
+        "category": {"type": "string", "enum": list(support.REQUEST_CATEGORIES),
+                     "description": "access, how_to, problem (something is not working), change (to their account) or other."},
+        "message": {"type": "string", "description": "What they need and why, in their own plain words."},
+    }, "required": ["subject", "category", "message"]},
+    support.draft_admin_request,
+    label="Drafting a request to your Administrators",
+)
 
 
 # ==========================================
@@ -825,7 +839,7 @@ HOSPITAL KNOWLEDGE BASE RULES:
     answer in Hindi, keep tube names, units and identifiers such as MRN as
     written in the passage, and cite the same [K] numbers.
 
-GEPER SUPPORT RULES (hospital Administrators):
+GEPER SUPPORT RULES (Administrators, and asking an Administrator):
 
 50. When someone describes a problem with GEPER or Soma (signing in,
     reports, samples, the knowledge base, Soma itself), first search
@@ -838,12 +852,17 @@ GEPER SUPPORT RULES (hospital Administrators):
 52. draft_support_ticket only makes a draft. Never say a ticket was raised
     or sent. Tell them to check the draft and press Raise ticket, or to tell
     you what to change. Only an Administrator can raise one; if the tool says
-    so, tell the person to ask their hospital's Administrator.
+    so, offer to draft a request to their hospital's Administrators.
 53. Never put patient names, MRNs, dates of birth or report contents in a
     draft. Describe the problem without them. If the person gives them, say
     you left them out.
 54. GEPER support's contact is support@geper.in. There is no support
     telephone number.
+55. For anyone who is not an Administrator, and for things only the
+    hospital can do (a role, access, an account change), offer
+    draft_admin_request. It only makes a draft. Never say it was sent: tell
+    them to check it and press Send to Administrators. Their Administrators
+    can pass it on to GEPER support if needed.
 
 """
 

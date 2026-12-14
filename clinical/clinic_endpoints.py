@@ -1187,6 +1187,8 @@ class OrderReportItem(BaseModel):
     released_at: Optional[str] = None
     kind: str
     superseded_by: Optional[str] = None
+    # when an Interpreter last recorded a review claim on the report (the journey screen's Interpretation date), or None
+    interpreted_at: Optional[str] = None
 
 
 class OrderReports(BaseModel):
@@ -1226,6 +1228,7 @@ def list_order_reports(
                 released_at=_iso(r["released_at"]),
                 kind=r["kind"],
                 superseded_by=_text(r["superseded_by"]),
+                interpreted_at=_iso(r.get("interpreted_at")),
             )
             for r in rows
         ],

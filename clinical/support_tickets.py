@@ -22,7 +22,7 @@ OFFLINE INSTALLS. `CLINICAL_SUPPORT_TICKETS` is one of:
     (`CLINICAL_SUPPORT_LINK_URL`) and fetches the replies.
   * `off`: no tickets at all; the contact route still shows the support address and raising a ticket is refused with `support_tickets_off`.
 
-RESPONSE-TIME TARGETS (migration 0057). Each priority has two targets, in minutes from the moment a ticket is raised: GEPER's first reply
+RESPONSE-TIME TARGETS (migration 0059). Each priority has two targets, in minutes from the moment a ticket is raised: GEPER's first reply
 and the ticket being solved (resolved or closed). `CLINICAL_SUPPORT_SLA_TARGETS` sets them as `priority=first/resolution` pairs, for example
 `urgent=60/480,high=240/1440,normal=480/4320,low=1440/7200` (the defaults: 1 hour / 8 hours, 4 hours / 1 day, 8 hours / 3 days, 1 day / 5 days,
 on the clock, every day). A priority left out keeps its default. They are GEPER's own working targets for its support team, not a
@@ -236,7 +236,7 @@ def configuration_problems(environ: Optional[Mapping[str, str]] = None) -> List[
 
 
 def sla_targets(environ: Optional[Mapping[str, str]] = None) -> Dict[str, Dict[str, int]]:
-    """The response-time targets per priority (migration 0057): the defaults, with `CLINICAL_SUPPORT_SLA_TARGETS` on top. ValueError when
+    """The response-time targets per priority (migration 0059): the defaults, with `CLINICAL_SUPPORT_SLA_TARGETS` on top. ValueError when
     the setting is malformed (`configuration_problems` names it, and the service refuses to start)."""
     env = os.environ if environ is None else environ
     out = {p: dict(t) for p, t in DEFAULT_SLA_TARGETS.items()}

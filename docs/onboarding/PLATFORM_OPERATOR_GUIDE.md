@@ -565,7 +565,7 @@ Ticket text has anything that looks like patient data (names after a title, MRNs
 
 The model is GEPER's own Soma model (Gemma on Ollama). Set `SUPPORT_SOMA_OLLAMA_URL` on the platform service to its address, on the same machine (`http://127.0.0.1:11434`) or over https, and `SUPPORT_SOMA_MODEL` if it is not `soma-1:latest`. With no address, Soma still works without the model: the summary is put together from the ticket's own words and the draft quotes the best approved help note.
 
-### 13.3 Search, response-time targets, internal notes and metrics (migration 0057)
+### 13.3 Search, response-time targets, internal notes and metrics (migration 0059)
 
 - **Search** (`GET /platform/support/tickets?q=...`): plain text, case-insensitive, at most 200 characters, matched against the subject, the description, the replies, the internal notes, the hospital's name and the reference (`GS-1A2B3C4D`, or its first characters). `%` and `_` are ordinary characters. `sla=overdue|due_soon|at_risk` keeps the tickets past, or close to, their target.
 - **Response-time targets**: every ticket in the list carries `sla`: the stage (`first_response` until GEPER has replied, then `resolution`, `done` once resolved or closed), the time it is due and its state: `on_track`, `due_soon` (a quarter of the target or less is left), `overdue`, `paused` (waiting on the hospital: not counted against GEPER), `met` or `missed` (a solved ticket, against the resolution target), `none` (no target). The targets are minutes from when the ticket was raised, on the clock, every day: `CLINICAL_SUPPORT_SLA_TARGETS` on the platform service (`docs/CLINICAL_DEPLOYMENT.md`), shown by `GET /platform/support/sla-targets`.

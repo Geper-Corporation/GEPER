@@ -1284,6 +1284,213 @@
         "title": "CodedErrorResponse",
         "type": "object"
       },
+      "ComputerCode": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "code_expires_at": {
+            "title": "Code Expires At",
+            "type": "string"
+          },
+          "computer_id": {
+            "title": "Computer Id",
+            "type": "string"
+          },
+          "computers": {
+            "items": {
+              "$ref": "#/components/schemas/ComputerView"
+            },
+            "title": "Computers",
+            "type": "array"
+          },
+          "set_up": {
+            "title": "Set Up",
+            "type": "boolean"
+          },
+          "this_computer_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "This Computer Id"
+          }
+        },
+        "required": [
+          "computers",
+          "set_up",
+          "computer_id",
+          "code",
+          "code_expires_at"
+        ],
+        "title": "ComputerCode",
+        "type": "object"
+      },
+      "ComputerList": {
+        "properties": {
+          "computers": {
+            "items": {
+              "$ref": "#/components/schemas/ComputerView"
+            },
+            "title": "Computers",
+            "type": "array"
+          },
+          "set_up": {
+            "title": "Set Up",
+            "type": "boolean"
+          },
+          "this_computer_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "This Computer Id"
+          }
+        },
+        "required": [
+          "computers",
+          "set_up"
+        ],
+        "title": "ComputerList",
+        "type": "object"
+      },
+      "ComputerNamed": {
+        "additionalProperties": false,
+        "description": "`extra=\"forbid\"`: no organisation, no key. `name` is how the Administrator will recognise the computer (\"Lab bench 2\"); `totp_code`\nis the caller's own fresh authenticator code, which every change needs.",
+        "properties": {
+          "name": {
+            "title": "Name"
+          },
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ComputerNamed",
+        "type": "object"
+      },
+      "ComputerRegisterRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 64,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ComputerRegisterRequest",
+        "type": "object"
+      },
+      "ComputerRegistered": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ComputerRegistered",
+        "type": "object"
+      },
+      "ComputerRemove": {
+        "additionalProperties": false,
+        "properties": {
+          "totp_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Code"
+          }
+        },
+        "title": "ComputerRemove",
+        "type": "object"
+      },
+      "ComputerView": {
+        "properties": {
+          "added_at": {
+            "title": "Added At",
+            "type": "string"
+          },
+          "added_by": {
+            "title": "Added By",
+            "type": "string"
+          },
+          "code_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Expires At"
+          },
+          "computer_id": {
+            "title": "Computer Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "registered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registered At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "computer_id",
+          "name",
+          "state",
+          "added_by",
+          "added_at"
+        ],
+        "title": "ComputerView",
+        "type": "object"
+      },
       "ConcurrenceRequest": {
         "additionalProperties": false,
         "description": "`interpretation_id` is the interpretation the report belongs to. It is\nsent, and not derived, because the domain method checks the pair and refuses\na report that is not a report of that interpretation (400).",
@@ -2117,6 +2324,39 @@
           "timestamp"
         ],
         "title": "ExceptionEventItem",
+        "type": "object"
+      },
+      "FastqSetView": {
+        "properties": {
+          "detected_at": {
+            "title": "Detected At",
+            "type": "string"
+          },
+          "fastq_set_id": {
+            "title": "Fastq Set Id",
+            "type": "string"
+          },
+          "r1_name": {
+            "title": "R1 Name",
+            "type": "string"
+          },
+          "r2_name": {
+            "title": "R2 Name",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fastq_set_id",
+          "r1_name",
+          "r2_name",
+          "state",
+          "detected_at"
+        ],
+        "title": "FastqSetView",
         "type": "object"
       },
       "GuardianAuthorisationBody": {
@@ -3282,6 +3522,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "interpreted_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interpreted At"
+          },
           "is_retracted": {
             "title": "Is Retracted",
             "type": "boolean"
@@ -4336,6 +4587,187 @@
           "phone"
         ],
         "title": "PhoneStartRequest",
+        "type": "object"
+      },
+      "PipelineRunBody": {
+        "additionalProperties": false,
+        "description": "The body of `POST /lab/samples/{sample_id}/pipeline-runs`. Both fields are optional: without `fastq_set_id`, the newest FASTQ set\nof the sample that was not rejected; without `assembly`, GRCh38. No sample, order or requester: the sample is the path target, its\norder is read from it, and the requester is `session.user_id`.",
+        "properties": {
+          "assembly": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assembly"
+          },
+          "fastq_set_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fastq Set Id"
+          }
+        },
+        "title": "PipelineRunBody",
+        "type": "object"
+      },
+      "PipelineRunView": {
+        "properties": {
+          "analysis_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Analysis Request Id"
+          },
+          "assembly": {
+            "title": "Assembly",
+            "type": "string"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "fastq_set_id": {
+            "title": "Fastq Set Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "pipeline_run_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pipeline Run Ref"
+          },
+          "pipeline_sample_ref": {
+            "title": "Pipeline Sample Ref",
+            "type": "string"
+          },
+          "progress_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Pct"
+          },
+          "requested_at": {
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "sample_id": {
+            "title": "Sample Id",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "vcf_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vcf Path"
+          }
+        },
+        "required": [
+          "run_id",
+          "sample_id",
+          "order_id",
+          "fastq_set_id",
+          "assembly",
+          "pipeline_sample_ref",
+          "status",
+          "attempts",
+          "requested_by",
+          "requested_at",
+          "updated_at"
+        ],
+        "title": "PipelineRunView",
         "type": "object"
       },
       "PortalAccountResponse": {
@@ -6638,6 +7070,24 @@
         "title": "StaffAlertList",
         "type": "object"
       },
+      "StaffComputerAnswer": {
+        "properties": {
+          "registered": {
+            "title": "Registered",
+            "type": "boolean"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required",
+          "registered"
+        ],
+        "title": "StaffComputerAnswer",
+        "type": "object"
+      },
       "StaffLoginRequest": {
         "description": "`totp_code` is passed straight through to `DataAccess.login`, which uses\nit only when the account has a `totp_secret`. THIS IS NOT A CLAIM THAT MFA\nIS AVAILABLE. IDN-21 CORRECTION: this sentence described an earlier state. A `SecretCipher` implementation now\nexists (`FernetSecretCipher`, `data_access.py`) and `enrol_totp` has an Administrator route\n(`admin_endpoints.py`, `/users/{user_id}/totp`). Whether a given deployment can enrol anybody still depends on a\ncipher key being configured.\nThe field exists so that an account enrolled by some other means can still\nlog in, not to advertise a feature.",
         "properties": {
@@ -8438,6 +8888,396 @@
           }
         },
         "summary": "Read the CALLER'S OWN organisation's audit trail (Auditor)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/computers": {
+      "get": {
+        "description": "`DataAccess.list_staff_computers`, and nothing else. The organisation is the session's.",
+        "operationId": "list_computers_admin_computers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted, `step_up_failed`, or the network / computer gate (coded)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The computers this organisation's staff may use (Administrator)",
+        "tags": [
+          "administration"
+        ]
+      },
+      "post": {
+        "description": "`DataAccess.add_staff_computer`, and nothing else. The ticket is bound to the cleaned name (`add:<name>`); a name the layer cannot accept\ngets no ticket and is refused (400) before any code is needed. The registration code is in this answer and nowhere else.",
+        "operationId": "add_computer_admin_computers_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerNamed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerCode"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "`invalid_computer_name`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted, `step_up_failed`, or the network / computer gate (coded)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add a computer and issue its one-time registration code (Administrator, fresh authenticator code)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/computers/this": {
+      "post": {
+        "description": "`DataAccess.register_this_staff_computer`, and nothing else. The ticket is bound to the name (`this:<name>`).",
+        "operationId": "register_this_computer_admin_computers_this_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerNamed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "`invalid_computer_name`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted, `step_up_failed`, or the network / computer gate (coded)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "`computer_already_registered`"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register the computer you are using now (Administrator, fresh authenticator code); sets its key cookie",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/computers/{computer_id}/remove": {
+      "post": {
+        "description": "`DataAccess.remove_staff_computer`, and nothing else. The ticket is bound to the computer (`remove:<computer id>`).",
+        "operationId": "remove_computer_admin_computers__computer_id__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "computer_id",
+            "required": true,
+            "schema": {
+              "title": "Computer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ComputerRemove"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted, `step_up_failed`, or the network / computer gate (coded)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found, already withdrawn, or another organisation's"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "`computer_lockout`: the computer you are using"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Withdraw a computer (Administrator, fresh authenticator code; the record is kept)",
         "tags": [
           "administration"
         ]
@@ -14307,6 +15147,82 @@
         "tags": [
           "authentication",
           "activation"
+        ]
+      }
+    },
+    "/auth/computer": {
+      "get": {
+        "description": "For the sign-in page: whether the registered-computer rule is in force (`required`) and whether this browser's key names a registered\ncomputer (`registered`). No organisation, name or reason. It does not promise sign-in: the person's own organisation decides.",
+        "operationId": "staff_computer_status_auth_computer_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffComputerAnswer"
+                }
+              }
+            },
+            "description": "`{\"required\": bool, \"registered\": bool}` and nothing else"
+          },
+          "403": {
+            "description": "Outside the hospital network"
+          }
+        },
+        "summary": "Whether this browser is a registered hospital computer (nothing else is disclosed)",
+        "tags": [
+          "authentication"
+        ]
+      }
+    },
+    "/auth/computer/register": {
+      "post": {
+        "description": "`DataAccess.register_staff_computer_with_code`, and nothing else. Throttled as sign-in is; the code is single use and short-lived.",
+        "operationId": "register_staff_computer_auth_computer_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputerRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerRegistered"
+                }
+              }
+            },
+            "description": "Registered; the computer's key cookie is set and the computer's name is returned"
+          },
+          "400": {
+            "description": "`invalid_computer_code`: not valid, used, expired, or withdrawn (one answer)"
+          },
+          "403": {
+            "description": "Outside the hospital network"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many attempts from this source"
+          }
+        },
+        "summary": "Register this browser as a hospital computer with the one-time code an Administrator issued",
+        "tags": [
+          "authentication"
         ]
       }
     },
@@ -20250,6 +21166,327 @@
           }
         },
         "summary": "Ask for a QC-passed sample's VCF to be analysed (Lab technician, Interpreter). Synthetic data only until the DPDP decision",
+        "tags": [
+          "laboratory"
+        ]
+      }
+    },
+    "/lab/samples/{sample_id}/fastq-sets": {
+      "get": {
+        "description": "`DataAccess.list_sample_fastq_sets`, and nothing else.",
+        "operationId": "list_sample_fastq_sets_lab_samples__sample_id__fastq_sets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sample_id",
+            "required": true,
+            "schema": {
+              "title": "Sample Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FastqSetView"
+                  },
+                  "title": "Response List Sample Fastq Sets Lab Samples  Sample Id  Fastq Sets Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The sequencing files found for one sample, by name, newest first (Lab technician, Interpreter, Approver, Auditor)",
+        "tags": [
+          "laboratory"
+        ]
+      }
+    },
+    "/lab/samples/{sample_id}/pipeline-runs": {
+      "get": {
+        "description": "`DataAccess.list_sample_pipeline_runs`, and nothing else.",
+        "operationId": "list_sample_pipeline_runs_lab_samples__sample_id__pipeline_runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sample_id",
+            "required": true,
+            "schema": {
+              "title": "Sample Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PipelineRunView"
+                  },
+                  "title": "Response List Sample Pipeline Runs Lab Samples  Sample Id  Pipeline Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every pipeline run for one sample, newest first (Lab technician, Interpreter, Approver, Auditor)",
+        "tags": [
+          "laboratory"
+        ]
+      },
+      "post": {
+        "description": "`DataAccess.start_pipeline_run`, under an optional Idempotency-Key (clinical/idempotency.py).",
+        "operationId": "start_pipeline_run_lab_samples__sample_id__pipeline_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sample_id",
+            "required": true,
+            "schema": {
+              "title": "Sample Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineRunBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunView"
+                }
+              }
+            },
+            "description": "Recorded and queued; the starter runs the pipeline. A replayed Idempotency-Key returns the first answer"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "Refused; `code` is sample_not_qc_passed, order_not_active, consent_not_active, assembly_refused, fastq_set_not_found, fastq_set_rejected, pipeline_already_active or analysis_already_active"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start analysis: run a QC-passed sample's sequencing files through the pipeline (Lab technician, Interpreter)",
         "tags": [
           "laboratory"
         ]

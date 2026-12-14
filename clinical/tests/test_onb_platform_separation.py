@@ -240,7 +240,7 @@ class TestTheCensusOfBothApps:
             ("/platform/support/tickets/{ticket_id}/soma/reply-draft", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/soma/similar", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/soma/summary", ("POST",)),
-            # the support desk (migration 0057): internal notes, metrics, response-time targets, the help notes for review
+            # the support desk (migration 0059): internal notes, metrics, response-time targets, the help notes for review
             ("/platform/support/tickets/{ticket_id}/notes", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/notes", ("POST",)),
             ("/platform/support/metrics", ("GET",)),

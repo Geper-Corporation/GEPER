@@ -1,4 +1,4 @@
--- clinical/migrations/0057_support_desk.sql
+-- clinical/migrations/0059_support_desk.sql
 --
 -- THE SUPPORT DESK'S BASICS FOR GEPER'S OWN TEAM (follows 0049, 0050, 0053, 0054). Four things a help desk needs that the ticket tables did not
 -- have, all on the platform side only:
@@ -23,7 +23,7 @@
 -- clinical table; every function here is a SECURITY DEFINER function that requires the bound, active operator whose role holds the
 -- permission (`_platform_operator_may`, 0054) and touches the support tables and the organisation's name only.
 --
--- ROLLBACK: clinical/migrations_rollback/0057_support_desk.rollback.sql (refuses while any internal note exists).
+-- ROLLBACK: clinical/migrations_rollback/0059_support_desk.rollback.sql (refuses while any internal note exists).
 --
 -- MIGRATION-ASSERT: to_regclass('support_ticket_notes') IS NOT NULL
 -- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'support_ticket_notes' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth', 'clinical_platform'))

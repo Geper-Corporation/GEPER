@@ -10747,8 +10747,156 @@ CREATE POLICY tenant_bound ON staff_alerts FOR ALL TO clinical_web, clinical_wor
 CREATE POLICY auth_all ON staff_alerts FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
 CREATE POLICY tenant_bound_retention ON staff_alerts FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
 
--- ── from 0057_support_desk.sql ──
--- clinical/migrations/0057_support_desk.sql
+-- ── from 0057_pipeline_runs.sql ──
+-- clinical/migrations/0057_pipeline_runs.sql
+--
+-- FROM SEQUENCER FILES TO A DRAFT REPORT. The FASTQ scanner (clinical/ingestion.py) records each complete pair of sequencer files it
+-- finds as a `fastq_sets` row; until now nothing ran the pipeline on them, and a lab had to type a VCF's path into an analysis request
+-- by hand. One table, `pipeline_runs`: a Lab technician or Interpreter presses Start analysis on a QC-passed sample that has a FASTQ set,
+-- and a background worker (geper/api/pipeline_run_starter.py, system principal) runs the FASTQ-to-VCF pipeline (kim_pipeline) on it,
+-- follows it, and when it finishes puts the VCF in the organisation's approved VCF directory and records the analysis request
+-- (`analysis_requests`, migration 0046) in the name of the person who pressed Start. From there the analysis-request sender takes over,
+-- unchanged. Recording a run starts nothing by itself; nothing runs unless the worker is deployed and configured.
+--
+-- CONSENT (Policy C) is checked when the run is recorded, before the pipeline is started, on every poll while it runs (a withdrawal
+-- stops the pipeline: the run is CANCELLED with `consent_withdrawn`), and again when the analysis request is recorded.
+--
+-- Rows: `queued` (waiting for the worker, `next_attempt_at` says when), `running` (the pipeline accepted it, `pipeline_run_ref` is its
+-- run id; `stage` and `progress_pct` are what it last reported), `completed` (the VCF is in place, `vcf_path`, and the analysis request
+-- is recorded, `analysis_request_id`), `failed` (the pipeline refused or failed, or out of attempts, `last_error_code`), `cancelled`
+-- (the order was cancelled or the consent withdrawn, `last_error_code`). At most one queued or running run per sample.
+-- The request and worker roles hold the SAME privileges (this repository's rule: the database separates the credential plane, the
+-- application separates who may do what): read, insert, and update of the progress columns only. A run's own fields (sample, order,
+-- FASTQ set, assembly, the pipeline's sample name, requester, time) can never be changed, and no row can be deleted. Only the system
+-- principal changes a status (DataAccess).
+--
+-- ROLLBACK: clinical/migrations_rollback/0057_pipeline_runs.rollback.sql (refuses while any run exists).
+--
+-- MIGRATION-ASSERT: to_regclass('pipeline_runs') IS NOT NULL
+-- MIGRATION-ASSERT: to_regclass('pipeline_runs_one_active') IS NOT NULL
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'pipeline_runs' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_web', 'pipeline_runs', 'fastq_set_id', 'UPDATE')
+-- MIGRATION-ASSERT: NOT has_column_privilege('clinical_worker', 'pipeline_runs', 'requested_by', 'UPDATE')
+-- MIGRATION-ASSERT: has_column_privilege('clinical_worker', 'pipeline_runs', 'status', 'UPDATE')
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'pipeline_runs' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 1
+
+CREATE TABLE pipeline_runs (
+    org_id              UUID          NOT NULL,
+    run_id              UUID          PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    sample_id           UUID          NOT NULL,
+    order_id            UUID          NOT NULL,
+    fastq_set_id        UUID          NOT NULL,
+    assembly            TEXT          NOT NULL CHECK (assembly IN ('GRCh37', 'GRCh38')),
+    -- the sample name the pipeline is given, and so writes into the VCF header; one per run, so two runs never share the pipeline's
+    -- working directory
+    pipeline_sample_ref TEXT          NOT NULL CHECK (pipeline_sample_ref ~ '^[A-Za-z0-9_-]{1,64}$'),
+    status              TEXT          NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
+    attempts            INTEGER       NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    next_attempt_at     TIMESTAMPTZ,
+    pipeline_run_ref    TEXT          CHECK (pipeline_run_ref IS NULL OR (char_length(pipeline_run_ref) BETWEEN 1 AND 128)),
+    stage               TEXT          CHECK (stage IS NULL OR stage ~ '^[a-z0-9_]{1,64}$'),
+    progress_pct        NUMERIC(5, 2) CHECK (progress_pct IS NULL OR (progress_pct >= 0 AND progress_pct <= 100)),
+    vcf_path            TEXT          CHECK (vcf_path IS NULL OR (vcf_path ~ '^/' AND char_length(vcf_path) <= 1024 AND position('/../' IN vcf_path || '/') = 0)),
+    analysis_request_id UUID,
+    last_error_code     TEXT          CHECK (last_error_code IS NULL OR last_error_code ~ '^[a-z0-9_]{1,64}$'),
+    requested_by        UUID          NOT NULL,
+    requested_at        TIMESTAMPTZ   NOT NULL,
+    updated_at          TIMESTAMPTZ   NOT NULL,
+    finished_at         TIMESTAMPTZ,
+
+    CONSTRAINT pipeline_runs_org_unique UNIQUE (org_id, run_id),
+    CONSTRAINT pipeline_runs_sample_fk FOREIGN KEY (org_id, sample_id) REFERENCES samples (org_id, sample_id),
+    CONSTRAINT pipeline_runs_order_fk FOREIGN KEY (org_id, order_id) REFERENCES orders (org_id, order_id),
+    CONSTRAINT pipeline_runs_fastq_set_fk FOREIGN KEY (org_id, fastq_set_id) REFERENCES fastq_sets (org_id, fastq_set_id),
+    CONSTRAINT pipeline_runs_user_fk FOREIGN KEY (org_id, requested_by) REFERENCES users (org_id, user_id),
+    CONSTRAINT pipeline_runs_analysis_request_fk FOREIGN KEY (org_id, analysis_request_id) REFERENCES analysis_requests (org_id, request_id),
+    CONSTRAINT pipeline_runs_running_has_ref CHECK (status NOT IN ('running', 'completed') OR pipeline_run_ref IS NOT NULL),
+    CONSTRAINT pipeline_runs_completed_is_whole CHECK ((status = 'completed') = (vcf_path IS NOT NULL AND analysis_request_id IS NOT NULL)),
+    CONSTRAINT pipeline_runs_ended_has_reason CHECK (status NOT IN ('failed', 'cancelled') OR last_error_code IS NOT NULL),
+    CONSTRAINT pipeline_runs_finished_when_ended CHECK ((status IN ('completed', 'failed', 'cancelled')) = (finished_at IS NOT NULL))
+);
+
+CREATE UNIQUE INDEX pipeline_runs_one_active ON pipeline_runs (org_id, sample_id) WHERE status IN ('queued', 'running');
+CREATE INDEX pipeline_runs_due ON pipeline_runs (status, next_attempt_at);
+CREATE INDEX pipeline_runs_by_sample ON pipeline_runs (org_id, sample_id, requested_at DESC);
+
+REVOKE ALL ON pipeline_runs FROM PUBLIC;
+GRANT SELECT, INSERT ON pipeline_runs TO clinical_web, clinical_worker;
+GRANT UPDATE (status, attempts, next_attempt_at, pipeline_run_ref, stage, progress_pct, vcf_path, analysis_request_id, last_error_code, updated_at, finished_at) ON pipeline_runs TO clinical_web, clinical_worker;
+GRANT SELECT ON pipeline_runs TO clinical_retention;
+
+ALTER TABLE pipeline_runs ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON pipeline_runs FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON pipeline_runs FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON pipeline_runs FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0058_staff_computers.sql ──
+-- clinical/migrations/0058_staff_computers.sql
+--
+-- HOSPITAL COMPUTERS ONLY. One table, `staff_computers`: the computers an organisation's staff may use the staff side from, kept by that
+-- organisation's Administrator (`/admin/computers`). On top of the hospital network (migration 0051), staff sign-in and every staff request
+-- need the browser to hold the key of one of the organisation's REGISTERED computers (clinical/staff_computers.py). A phone or a personal
+-- laptop on the hospital Wi-Fi holds none. An organisation with no registered computer is in SET-UP: only its Administrators may use the
+-- staff side, so they can register the first one.
+--
+-- A row is WAITING (an Administrator created it; `code_hash` is the SHA-256 of a one-time registration code valid until `code_expires_at`),
+-- or REGISTERED (`key_hash` is the SHA-256 of the key the browser holds in its cookie; the code is spent), and either may be WITHDRAWN
+-- (`removed_by` / `removed_at`). A waiting row whose code expired simply never registers. Neither a key nor a code is stored readably.
+-- NOTHING IS DELETED: the table keeps which computers were allowed, by whom and when.
+--
+-- THE AUTHENTICATOR (`clinical_auth`) reads the columns the sign-in check and the registration with a code need, and may write only the
+-- registration itself (key, spent code, time, address): a code is typed before anyone is signed in. It cannot read names' authors, add a
+-- computer or withdraw one. The request and worker roles read and insert, and update only the withdrawal columns.
+--
+-- ROLLBACK: clinical/migrations_rollback/0058_staff_computers.rollback.sql (refuses while any computer is recorded).
+--
+-- MIGRATION-ASSERT: to_regclass('staff_computers') IS NOT NULL
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM unnest(ARRAY['clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth']) AS r(name), unnest(ARRAY['DELETE', 'TRUNCATE']) AS p(priv) WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) AND has_table_privilege(r.name, 'public.staff_computers', p.priv))
+-- MIGRATION-ASSERT: has_table_privilege('clinical_web', 'staff_computers', 'INSERT') AND NOT has_column_privilege('clinical_web', 'staff_computers', 'key_hash', 'UPDATE')
+-- MIGRATION-ASSERT: has_column_privilege('clinical_auth', 'staff_computers', 'key_hash', 'UPDATE') AND NOT has_column_privilege('clinical_auth', 'staff_computers', 'removed_at', 'UPDATE') AND NOT has_column_privilege('clinical_auth', 'staff_computers', 'added_by', 'SELECT')
+-- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'staff_computers' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 1
+
+CREATE TABLE staff_computers (
+    org_id          UUID        NOT NULL,
+    computer_id     UUID        PRIMARY KEY NOT NULL DEFAULT gen_random_uuid(),
+    name            TEXT        NOT NULL CHECK (btrim(name) <> '' AND char_length(name) <= 200),
+    key_hash        BYTEA       CHECK (key_hash IS NULL OR octet_length(key_hash) = 32),
+    code_hash       BYTEA       CHECK (code_hash IS NULL OR octet_length(code_hash) = 32),
+    code_expires_at TIMESTAMPTZ,
+    added_by        UUID        NOT NULL,
+    added_at        TIMESTAMPTZ NOT NULL,
+    registered_at   TIMESTAMPTZ,
+    registered_ip   INET,
+    removed_by      UUID,
+    removed_at      TIMESTAMPTZ,
+
+    CONSTRAINT staff_computers_org_unique UNIQUE (org_id, computer_id),
+    CONSTRAINT staff_computers_added_by_fk FOREIGN KEY (org_id, added_by) REFERENCES users (org_id, user_id),
+    CONSTRAINT staff_computers_removed_by_fk FOREIGN KEY (org_id, removed_by) REFERENCES users (org_id, user_id),
+    CONSTRAINT staff_computers_registration_whole CHECK ((key_hash IS NULL) = (registered_at IS NULL)),
+    CONSTRAINT staff_computers_waiting_has_code CHECK (registered_at IS NOT NULL OR (code_hash IS NOT NULL AND code_expires_at IS NOT NULL)),
+    CONSTRAINT staff_computers_code_spent CHECK (registered_at IS NULL OR code_hash IS NULL),
+    CONSTRAINT staff_computers_removal_whole CHECK ((removed_by IS NULL) = (removed_at IS NULL))
+);
+
+CREATE UNIQUE INDEX staff_computers_one_key ON staff_computers (key_hash) WHERE key_hash IS NOT NULL;
+CREATE UNIQUE INDEX staff_computers_one_code ON staff_computers (code_hash) WHERE code_hash IS NOT NULL;
+CREATE INDEX staff_computers_active_by_org ON staff_computers (org_id) WHERE removed_at IS NULL;
+
+REVOKE ALL ON staff_computers FROM PUBLIC;
+GRANT SELECT, INSERT ON staff_computers TO clinical_web, clinical_worker;
+GRANT UPDATE (removed_by, removed_at) ON staff_computers TO clinical_web, clinical_worker;
+GRANT SELECT ON staff_computers TO clinical_retention;
+GRANT SELECT (org_id, computer_id, name, key_hash, code_hash, code_expires_at, registered_at, removed_at) ON staff_computers TO clinical_auth;
+GRANT UPDATE (key_hash, code_hash, registered_at, registered_ip) ON staff_computers TO clinical_auth;
+
+ALTER TABLE staff_computers ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_bound ON staff_computers FOR ALL TO clinical_web, clinical_worker USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+CREATE POLICY auth_all ON staff_computers FOR ALL TO clinical_auth USING (true) WITH CHECK (true);
+CREATE POLICY tenant_bound_retention ON staff_computers FOR ALL TO clinical_retention USING (org_id = (SELECT public.bound_tenant())) WITH CHECK (org_id = (SELECT public.bound_tenant()));
+
+-- ── from 0059_support_desk.sql ──
+-- clinical/migrations/0059_support_desk.sql
 --
 -- THE SUPPORT DESK'S BASICS FOR GEPER'S OWN TEAM (follows 0049, 0050, 0053, 0054). Four things a help desk needs that the ticket tables did not
 -- have, all on the platform side only:
@@ -10773,7 +10921,7 @@ CREATE POLICY tenant_bound_retention ON staff_alerts FOR ALL TO clinical_retenti
 -- clinical table; every function here is a SECURITY DEFINER function that requires the bound, active operator whose role holds the
 -- permission (`_platform_operator_may`, 0054) and touches the support tables and the organisation's name only.
 --
--- ROLLBACK: clinical/migrations_rollback/0057_support_desk.rollback.sql (refuses while any internal note exists).
+-- ROLLBACK: clinical/migrations_rollback/0059_support_desk.rollback.sql (refuses while any internal note exists).
 --
 -- MIGRATION-ASSERT: to_regclass('support_ticket_notes') IS NOT NULL
 -- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'support_ticket_notes' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth', 'clinical_platform'))
@@ -11201,4 +11349,6 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (54, 'support_team_roles', '3d9fc1d4139d8f45735a716dff28daa172c03fcd2c44804b7f85073b1b3b8a3b'),
     (55, 'hospital_setup_support_admins', 'eef0040da8fcece5f9cc812a7ec205a95333c2d52cf03e29181b5ab744f49a68'),
     (56, 'staff_alerts', '4cbd506f009cebd21564773bc34e8da6066425e29284b85fb5f0c39fb1111fb7'),
-    (57, 'support_desk', '73607309de2a57f86006b7e1ff09981c107aee9e7ab8b03f1d7e2425839c945c');
+    (57, 'pipeline_runs', '59b1f7d432c6bae90ab8bd39efc383e736145f80fb0b99e04bee172183316b0e'),
+    (58, 'staff_computers', 'c1ce9fabe1485418f08af0503e00369a353573abfc327be4f827c170bdd85c70'),
+    (59, 'support_desk', 'e2a2bcad381cadb218cdb46f2914a2f50d47be6d6067f0ad3e309a47e43c9d37');

@@ -73,3 +73,102 @@ location /staff/ {
 Do not put a blanket `deny` in front of the API itself: the patient portal and the probes are served by the same API and must
 stay reachable.
 
+
+# Registered hospital computers only
+
+The network check above lets in anything on the hospital Wi-Fi, including a
+phone or a personal laptop. A second check (migration 0058) closes that gap:
+the staff console works only on computers an Administrator has registered.
+Staff still enter a fresh authenticator-app code at every sign-in. This check
+is added on top of that.
+
+How it works
+
+- A registered computer holds a long random key in a cookie (`geper_computer`,
+  HttpOnly, Secure, SameSite=Strict, kept for 400 days). The server stores only
+  a SHA-256 hash of the key, in `staff_computers`.
+- Every sign-in (password login, first authenticator set-up, activation and
+  password reset) and every signed-in request checks the key. A copied session
+  cookie used on another device is refused, because that device has no key.
+- Refusals are `403` with the code `computer_not_registered`. Each one is
+  written to the audit trail (`staff_computer_refused`, or the login failure
+  reason for sign-in).
+
+Setting up a hospital
+
+1. Until the first computer is registered, only an Administrator can sign in
+   (`computers_not_set_up` for everyone else). The Administrator signs in on a
+   hospital computer, opens Administration, then Hospital computers, and uses
+   "Register this computer" with a fresh authenticator code.
+2. For each other computer the Administrator uses "Add another computer". This
+   shows a one-time registration code (for example `ABCD-EFGH-JK23`) that
+   works for 15 minutes and is shown only once.
+3. On that computer, the sign-in page shows "Hospital computers only". Someone
+   types the code under "Register this computer". The code works once; after
+   that the computer is registered.
+
+Withdrawing a computer
+
+"Withdraw" on the list, with a fresh authenticator code, stops the computer at
+its next request. The record is kept for the audit trail. An Administrator
+cannot withdraw the computer they are using, so they cannot lock themselves out.
+If the cookie is cleared (new browser, browser data wiped), the computer must be
+registered again.
+
+Routes
+
+| Route | Who | What |
+|---|---|---|
+| `GET /auth/computer` | anyone on the hospital network | `{required, registered}` for the sign-in page |
+| `POST /auth/computer/register` | anyone on the hospital network, throttled | redeems a registration code and sets the key cookie |
+| `GET /admin/computers` | Administrator | the list, whether set-up is done, and which row is this computer |
+| `POST /admin/computers` | Administrator, fresh code | adds a computer and returns its one-time code |
+| `POST /admin/computers/this` | Administrator, fresh code | registers the computer in use |
+| `POST /admin/computers/{id}/remove` | Administrator, fresh code | withdraws a computer |
+
+For local demos the check is off unless `DEMO_REGISTERED_COMPUTERS=1`.
+Tests pin it off unless they carry the `staff_computer_gate` marker.
+
+# Checklist: putting the hospital-only rules on AWS (or any cloud)
+
+Both rules (hospital network, registered computers) were built and tested
+locally. They have not been tried on a cloud deployment yet. Work through this
+list when deploying, and tick each item on the real system.
+
+1. [ ] **Run the migrations up to 0058** on the production database
+       (`staff_computers` is the table the computer check reads). Stamp and
+       order are in `clinical/schema.sql`.
+2. [ ] **Set `CLINICAL_TRUSTED_PROXIES`** to the load balancer's addresses (see
+       `docs/DEPLOYMENT_SECURITY_HEADERS.md`). The visitor's address is read from
+       `X-Forwarded-For` only from these peers. Unset, every visitor looks like
+       the load balancer, so the network check blocks everyone or admits everyone.
+       Make sure the load balancer *replaces* (not appends to) a client-supplied
+       `X-Forwarded-For`.
+3. [ ] **Enter the hospital's public egress address** (the address the cloud
+       sees, usually the hospital's NAT or firewall address, not `10.x.x.x`) in
+       Administration, Hospital network. Get it from hospital IT. Check from a
+       hospital computer that sign-in works, and from a phone on mobile data that
+       it says "Not permitted".
+4. [ ] **Serve everything over HTTPS only.** The computer key cookie
+       (`geper_computer`) and the session cookie are Secure and SameSite=Strict;
+       a browser will not keep them over plain HTTP.
+5. [ ] **Serve the staff console and the API from the same web address**
+       (for example CloudFront or the load balancer routing `/staff/` to the
+       console files and the API paths to the service). Strict same-site cookies
+       are not sent between different domains, so a console on another domain
+       can't sign in.
+6. [ ] **Do not set the demo switches.** `DEMO_REGISTERED_COMPUTERS` and the
+       other demo-only settings belong to the demo server only. In a deployment
+       the registered-computer check is always on.
+7. [ ] **Register the first computer straight after go-live.** Until one is
+       registered, an Administrator can sign in from any device on the hospital
+       network (set-up mode). Sign in on a hospital computer, open
+       Administration, Hospital computers, and use "Register this computer".
+8. [ ] **Try the refusals on the real system:** a phone on hospital Wi-Fi, a
+       personal laptop, and a copied session cookie on another device should each
+       get "Not permitted" (the audit trail records each one). Withdraw a test
+       computer and confirm it is refused at its next request.
+9. [ ] **Back up and restore test.** `staff_computers` holds only key hashes;
+       after a database restore the registered computers keep working. If the
+       table is lost, an Administrator signs in again (set-up mode) and
+       re-registers each computer.

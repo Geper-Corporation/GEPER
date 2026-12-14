@@ -396,7 +396,7 @@ services:
       # Migration 0053: the staff portal's https:// page that finishes a password reset. A sign-in reset by GEPER support emails the staff
       # member a link to it (`#token=...`); unset, such a reset is refused (the hospital's Administrator resets instead).
       CLINICAL_STAFF_SIGN_IN_RESET_URL: ${CLINICAL_STAFF_SIGN_IN_RESET_URL:-}
-      # Migration 0057: GEPER's response-time targets per priority, `priority=first/resolution` minutes (unset = 1h/8h urgent, 4h/24h high,
+      # Migration 0059: GEPER's response-time targets per priority, `priority=first/resolution` minutes (unset = 1h/8h urgent, 4h/24h high,
       # 8h/3d normal, 24h/5d low). An invalid value refuses to start the service.
       CLINICAL_SUPPORT_SLA_TARGETS: ${CLINICAL_SUPPORT_SLA_TARGETS:-}
       # The hospitals allowed to use the approved support link (comma-separated ids); empty = none (offline hospitals email files instead).

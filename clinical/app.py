@@ -72,7 +72,7 @@ import psycopg.errors
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 
-from clinical import migrate, staff_network, support_tickets, trusted_proxies
+from clinical import migrate, staff_computers, staff_network, support_tickets, trusted_proxies
 from clinical.conflict_handler import unique_violation_response
 from clinical.admin_endpoints import router as admin_router
 from clinical.clinic_endpoints import router as clinic_router
@@ -89,7 +89,8 @@ from clinical.review_endpoints import router as review_router
 from clinical.workflow_endpoints import router as workflow_router
 from clinical.knowledge_endpoints import router as knowledge_router
 from clinical.support_endpoints import router as support_router
-from clinical.data_access import StaffNetworkRefusedError
+from clinical.data_access import StaffComputerRefusedError, StaffNetworkRefusedError
+from clinical.staff_computer_endpoints import router as staff_computer_router
 from clinical.staff_network_endpoints import router as staff_network_router
 from clinical.staff_request_endpoints import admin_router as staff_request_admin_router
 from clinical.staff_request_endpoints import staff_router as staff_request_router
@@ -321,6 +322,9 @@ app.include_router(support_router)
 # Migration 0051: HOSPITAL NETWORK ONLY. The Administrator's list of the networks the organisation's staff may work from (`/admin/network-ranges`);
 # see clinical/staff_network_endpoints.py. The gate itself is a dependency (the staff session dependency and the sign-in pre-check), not middleware.
 app.include_router(staff_network_router)
+# HOSPITAL COMPUTERS ONLY (migration 0058): the Administrator's computer list; see clinical/staff_computer_endpoints.py. The gate itself sits next to the
+# network gate (the staff session dependency and the sign-in check), not in middleware.
+app.include_router(staff_computer_router)
 # Migration 0052: ASK AN ADMINISTRATOR. Any member of staff reaches their own hospital's Administrators (`/help/administrators`,
 # `/help/requests/*`); an Administrator answers, resolves or hands a request on to GEPER (`/admin/staff-requests/*`); see
 # clinical/staff_request_endpoints.py.
@@ -429,6 +433,14 @@ async def _unique_conflict(request, exc) -> JSONResponse:  # noqa: ARG001
 @app.exception_handler(StaffNetworkRefusedError)
 async def _outside_hospital_network(request, exc) -> JSONResponse:  # noqa: ARG001
     return JSONResponse(status_code=403, content=staff_network.refusal_body(exc.code), headers={"Cache-Control": "no-store"})
+
+
+# HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py): a staff sign-in or session from a browser that is not one of the
+# organisation's registered computers (`computer_not_registered`), or a non-Administrator while the organisation has none (`computers_not_set_up`).
+# A subclass of the network refusal (so every path that lets that one through lets this one through); its own handler for its own message.
+@app.exception_handler(StaffComputerRefusedError)
+async def _not_a_hospital_computer(request, exc) -> JSONResponse:  # noqa: ARG001
+    return JSONResponse(status_code=403, content=staff_computers.refusal_body(exc.code), headers={"Cache-Control": "no-store"})
 
 
 @app.exception_handler(RecursionError)

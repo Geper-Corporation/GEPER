@@ -1,4 +1,4 @@
--- ROLLBACK of 0057_support_desk.sql. Internal notes are GEPER's own working record of a ticket and exist nowhere else, so the rollback
+-- ROLLBACK of 0059_support_desk.sql. Internal notes are GEPER's own working record of a ticket and exist nowhere else, so the rollback
 -- REFUSES while any note exists (export them first). Search, response-time targets and metrics hold no data of their own.
 -- NOTE: the application code of the same release calls these functions (/platform/support/tickets search and response-time state,
 -- /platform/support/metrics, /platform/support/tickets/{id}/notes); roll the application back first.

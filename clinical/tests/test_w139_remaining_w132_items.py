@@ -156,6 +156,7 @@ AUTHENTICATED_STAFF_ROUTES = (
     # session-lifecycle state here would be the first staff refusal that
     # varied while a patient identifier was in the URL.
     ("POST", f"/admin/patients/{_UNKNOWN_UUID}/logins", {"email": "x@y.example", "password": "a password"}),
+    ("POST", "/admin/patients/lookup", {"mrn": "H-1"}),
     # w156 (WAVE 6). Report retraction. It is the SECOND route on this surface
     # gated on a role that is not Administrator (`/admin/audit` is Auditor;
     # this one is Approver), which is why `_ADMIN_ROUTES_NOT_GATED_ON_ADMINISTRATOR`

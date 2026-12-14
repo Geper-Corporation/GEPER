@@ -143,7 +143,8 @@ class TestStructure:
         # 176: 173 + 3 for pipeline runs (migration 0057: `start_pipeline_run`, `list_sample_pipeline_runs`, `list_sample_fastq_sets`).
         # 182: 176 + 6 for hospital computers (migration 0058: two sign-in-page routes and four Administrator routes).
         # 183: 182 + the patient's downloadable report (`get_my_report_document` on `portal_endpoints.py`, the sealed summary as a PDF).
-        assert count == 183, f"the census of route handlers changed: {count} (was 183)"
+        # 184: 183 + an Administrator finding a patient by exact hospital number for a portal login (`find_patient_for_login`).
+        assert count == 184, f"the census of route handlers changed: {count} (was 184)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

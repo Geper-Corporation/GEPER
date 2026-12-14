@@ -944,7 +944,8 @@ class TestTheRouteCensus:
         # 218: 215 + 3 for pipeline runs (migration 0057: start and list a sample's runs, and its FASTQ sets).
         # 224: 218 + 6 for hospital computers (migration 0058).
         # 225: 224 + 1 for the patient's downloadable report (`GET /portal/me/reports/{report_id}/document`, the sealed summary as a PDF).
-        assert len(census) == 225, census
+        # 226: 225 + 1 for `POST /admin/patients/lookup` (an Administrator finds a patient by exact hospital number; patient id only).
+        assert len(census) == 226, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

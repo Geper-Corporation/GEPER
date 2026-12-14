@@ -79,6 +79,11 @@ INCLUDE_GLOBS: tuple[str, ...] = (
     "docs/CLINICAL_DEPLOYMENT.md",
     "docs/PROCESSING_DEPLOYMENT.md",
     "docs/DEPLOYMENT_SECURITY_HEADERS.md",
+    # the hospital staff portal served at /staff/: the pin, the proxy's templates and the tool that checks a release against the pin
+    "deployment/staff-portal/PORTAL_RELEASE",
+    "deployment/staff-portal/templates/*.template",
+    "shared/staff_portal_release.py",
+    "docs/STAFF_PORTAL_DEPLOYMENT.md",
     # security-relevant sources: the clinical service, the processing API/worker, review/sign-off and report binding
     "clinical/*.py",
     "clinical/models/**/*.py",

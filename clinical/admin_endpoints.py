@@ -1811,6 +1811,7 @@ class UpdateInstalled(BaseModel):
     kind: str
     base_version: Optional[str] = None
     installed_at: Optional[str] = None
+    staff_portal_version: Optional[str] = None  # the staff portal release this installation serves at /staff/
 
 
 class UpdateDataAge(BaseModel):

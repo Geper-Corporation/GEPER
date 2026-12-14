@@ -1,0 +1,115 @@
+# =============================================================================
+# docker-compose.clinical.staff-portal.yml -- THE STAFF PORTAL AND THE API AS ONE SITE (overlay)
+# =============================================================================
+# Adds, on top of docker-compose.clinical.yml, the TLS proxy that serves the pinned hospital staff portal at /staff/ and the
+# clinical API at every other path, on ONE host name (the staff session cookie works on that one host only). Read
+# docs/STAFF_PORTAL_DEPLOYMENT.md first.
+#
+#   # GEPER's servers: download and check the pinned portal release (deployment/staff-portal/PORTAL_RELEASE)
+#   python3 -I shared/staff_portal_release.py fetch --out ./staff-portal-release --replace
+#   # a hospital on its own servers: the signed update package already holds it, at $GEPER_RELEASE_DIR/payload/staff-portal
+#
+#   GEPER_PUBLIC_HOST=geper.example.in docker compose -f docker-compose.clinical.yml -f docker-compose.clinical.staff-portal.yml \
+#       --env-file .env.clinical up -d
+#
+# `staff-portal-verify` runs first and refuses to let the proxy start unless the folder it would serve is EXACTLY the pinned
+# release (version and file checksum), so the portal can never drift from the backend it was pinned against.
+#
+# The proxy has a FIXED address on the app network, and the API believes forwarded client addresses from that address only
+# (FORWARDED_ALLOW_IPS and CLINICAL_TRUSTED_PROXIES default to it here). Never `*`.
+# =============================================================================
+
+services:
+  staff-portal-verify:
+    image: ${CLINICAL_IMAGE:-geper-clinical:slim}
+    entrypoint:
+      - python
+      - -I
+      - /opt/staff-portal/staff_portal_release.py
+      - --pin
+      - /opt/staff-portal/PORTAL_RELEASE
+      - verify
+      - /srv/www/staff
+    user: "${CLINICAL_UID:-10001}:${CLINICAL_GID:-10001}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    pids_limit: 32
+    volumes:
+      - ./shared/staff_portal_release.py:/opt/staff-portal/staff_portal_release.py:ro
+      - ${GEPER_STAFF_PORTAL_PIN:-./deployment/staff-portal/PORTAL_RELEASE}:/opt/staff-portal/PORTAL_RELEASE:ro
+      - ${GEPER_STAFF_PORTAL_DIR:-./staff-portal-release}:/srv/www/staff:ro
+    restart: "no"
+
+  staff-portal-proxy:
+    image: ${GEPER_STAFF_PORTAL_PROXY_IMAGE:-nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03}
+    environment:
+      # Only GEPER_* variables are put into the templates; nginx's own $variables are left alone.
+      NGINX_ENVSUBST_FILTER: "^GEPER_"
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx/conf.d
+      GEPER_PUBLIC_HOST: ${GEPER_PUBLIC_HOST:?set GEPER_PUBLIC_HOST to the one host name staff and patients use}
+      # Scripts only from the portal's own files; the API is the same origin, so connect-src 'self' covers it.
+      GEPER_STAFF_PORTAL_CSP: ${GEPER_STAFF_PORTAL_CSP:-default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'}
+    read_only: true
+    tmpfs:
+      # the rendered configuration and nginx's run-time files; the image runs as uid 101
+      - /etc/nginx/conf.d:uid=101,gid=101,mode=0755
+      - /var/cache/nginx:uid=101,gid=101,mode=0755
+      - /tmp:uid=101,gid=101,mode=0755
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${GEPER_STAFF_PORTAL_PROXY_MEM_LIMIT:-256m}
+    memswap_limit: ${GEPER_STAFF_PORTAL_PROXY_MEM_LIMIT:-256m}
+    cpus: ${GEPER_STAFF_PORTAL_PROXY_CPUS:-0.5}
+    pids_limit: 64
+    volumes:
+      - ./deployment/staff-portal/templates:/etc/nginx/templates:ro
+      - ${GEPER_STAFF_PORTAL_DIR:-./staff-portal-release}:/srv/www/staff:ro
+    secrets:
+      - staff_tls_cert
+      - staff_tls_key
+    ports:
+      - "${GEPER_STAFF_PORTAL_HTTPS_BIND:-0.0.0.0:443}:8443"
+      - "${GEPER_STAFF_PORTAL_HTTP_BIND:-0.0.0.0:80}:8080"
+    networks:
+      app:
+        ipv4_address: ${GEPER_STAFF_PORTAL_PROXY_ADDRESS:-172.30.80.10}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    depends_on:
+      staff-portal-verify:
+        condition: service_completed_successfully
+      clinical-api:
+        condition: service_started
+    restart: unless-stopped
+
+  clinical-api:
+    environment:
+      # Behind this proxy, the API believes X-Forwarded-For from the proxy's fixed address and from nobody else.
+      FORWARDED_ALLOW_IPS: ${CLINICAL_FORWARDED_ALLOW_IPS:-172.30.80.10}
+      CLINICAL_TRUSTED_PROXIES: ${CLINICAL_TRUSTED_PROXIES:-172.30.80.10}
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: ${GEPER_APP_SUBNET:-172.30.80.0/24}
+
+secrets:
+  # The site's TLS certificate (full chain) and private key. Keep them outside the repository; the key file must be readable by
+  # uid 101 (the proxy's user) and nobody else who does not need it.
+  staff_tls_cert:
+    file: ${GEPER_STAFF_TLS_CERT_FILE:-${CLINICAL_SECRETS_DIR:-./secrets}/staff_tls_cert.pem}
+  staff_tls_key:
+    file: ${GEPER_STAFF_TLS_KEY_FILE:-${CLINICAL_SECRETS_DIR:-./secrets}/staff_tls_key.pem}

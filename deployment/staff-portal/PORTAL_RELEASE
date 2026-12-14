@@ -1,0 +1,7 @@
+# The ONE hospital staff portal release GEPER serves at /staff/ and ships in signed offline update packages.
+# docs/STAFF_PORTAL_DEPLOYMENT.md explains it. To move to a new portal version, change only the `release` line to the
+# line the portal's release notes print, for example:
+#   release = v0.3.0 sha256:<64 hex characters>
+# `unpinned` means no portal release exists yet: deploys and full update packages refuse until a release is pinned.
+repository = kislay-prasad/geper-hospital-portal
+release = unpinned

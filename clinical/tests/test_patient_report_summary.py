@@ -403,3 +403,16 @@ class TestTheDownloadablePdf:
         assert _get(client, cookie, _document_url(ids)).status_code == 200
         _retract(dao, conn, org, ids["report_id"])
         assert _refused(_get(client, cookie, _document_url(ids)))
+
+
+class TestAWithdrawnReportsTest:
+    _ready = TestThePortal._ready
+
+    def test_the_test_says_its_report_was_withdrawn_not_in_progress(self, client, dao, conn, world, vcf, monkeypatch):
+        org, ids = self._ready(dao, conn, world, vcf, monkeypatch)
+        cookie = _portal_login(client, org["org_id"], org["first_email"])
+        before = [o for o in _get(client, cookie, "/portal/me/tests").json() if o["order_id"] == str(ids["order_id"])][0]
+        assert before["report_withdrawn"] is False and before["progress"]["situation"] == "ready"
+        _retract(dao, conn, org, ids["report_id"])
+        after = [o for o in _get(client, cookie, "/portal/me/tests").json() if o["order_id"] == str(ids["order_id"])][0]
+        assert after["report_withdrawn"] is True and after["progress"]["situation"] == "withdrawn"

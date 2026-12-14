@@ -1022,6 +1022,10 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
             # AUTH-14. The patient changes THEIR OWN password: no identifier in any channel (the credential is the session's),
             # the current password is required and checked like login's, and the route ends the calling session.
             "/portal/password",
+            # "Forgot my password": an e-mailed code, then the code and a new password. No session and no identifier; the first answers the same
+            # whether or not the address has an account (test_portal_password_reset.py).
+            "/portal/password-reset",
+            "/portal/password-reset/complete",
             # INDIA-READINESS / DPDP s.11 (docs/india_readiness/06_DPDP_GAP_CLOSURE.md, G-3). The patient's OWN data summary: counts,
             # consent statuses, recipients from release_events, declared processors. No identifier in any channel.
             "/portal/me/data-summary",

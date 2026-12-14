@@ -1,6 +1,6 @@
 ---
 title: The hospital knowledge base in Soma
-status: draft
+status: approved
 ---
 
 # The hospital knowledge base in Soma

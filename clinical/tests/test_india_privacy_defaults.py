@@ -19,7 +19,7 @@ import uuid
 
 import pytest
 
-from clinical import india_privacy, patient_notices
+from clinical import india_privacy, patient_privacy_notices as patient_notices
 from clinical.data_access import (
     AuthenticationError,
     AuthorizationError,

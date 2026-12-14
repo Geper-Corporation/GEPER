@@ -1,133 +1,100 @@
 """
 clinical/patient_notices.py
 ───────────────────────────
-INDIA PRIVACY (migration 0059): the two e-mails the service sends to PATIENTS about their data.
+"YOUR REPORT IS READY": an email to the patient when an Approver releases a report to the patient portal.
 
-  * the erasure warning (DPDP Rules 2025, Rule 8(2)): what will be deleted, when, what is kept, and how to object;
-  * the breach notice (Rule 7(1)): the approved notice to an affected patient.
+THE EMAIL SAYS ONLY THAT SOMETHING NEW IS WAITING, the hospital's name and where to sign in (`CLINICAL_PATIENT_PORTAL_URL`). Never the test,
+the result, a gene, a name or an id: an inbox is not a place for health data, and the portal shows the report only after sign-in. It goes to
+each of the patient's own portal sign-in addresses, after the release committed, on a background thread; a failure is logged with no
+address and the release stands. It uses the support emails' outgoing mail settings (clinical/support_mail.py).
 
-OFF BY DEFAULT. Nothing is sent unless the operator sets `CLINICAL_PATIENT_PRIVACY_EMAILS=on` AND outgoing mail is configured (the
-sign-in codes' SMTP settings, clinical/smtp_settings.py). With either missing, `enabled()` is False, the callers record that no e-mail
-was sent, and the portal remains the place the patient reads the notice.
-
-SENDING NEVER BREAKS THE ACT. The callers queue the e-mails only after their transaction committed; each is sent on a background thread;
-a failure is logged with the kind of e-mail only (never an address, a name or a patient identifier).
+THE SWITCH. `CLINICAL_PATIENT_REPORT_EMAIL`: `on` (the default, where mail is configured) or `off`. Anything else is read as `on`.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import smtplib
-import ssl
 import threading
-from email.message import EmailMessage
-from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple
+from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
-from clinical import smtp_settings
+from clinical import support_mail
 
-_log = logging.getLogger("clinical.patient_notices")
-
-SWITCH_ENV = "CLINICAL_PATIENT_PRIVACY_EMAILS"
-ERASURE_WARNING = "erasure_warning"
-BREACH_NOTICE = "breach_notice"
-
-# Sends run on a background thread; tests set this False to send in line.
+SWITCH_ENV = "CLINICAL_PATIENT_REPORT_EMAIL"
+PORTAL_URL_ENV = "CLINICAL_PATIENT_PORTAL_URL"
 _BACKGROUND = True
-# Tests replace this with a recorder; production sends over SMTP.
-_DELIVER: Any = None
+_log = logging.getLogger(__name__)
 
 
 def enabled(environ: Optional[Mapping[str, str]] = None) -> bool:
-    env = os.environ if environ is None else environ
-    return (env.get(SWITCH_ENV) or "").strip().lower() in ("1", "on", "true", "yes") and smtp_settings.configured(environ)
+    try:
+        env = os.environ if environ is None else environ
+        return (env.get(SWITCH_ENV) or "").strip().lower() != "off" and support_mail.enabled(environ)
+    except Exception:  # noqa: BLE001
+        return False
 
 
-def plain_address(address: Any) -> Optional[str]:
+def compose(organisation_name: Any, environ: Optional[Mapping[str, str]] = None) -> Tuple[str, str]:
+    hospital = support_mail._one_line(organisation_name) or "your hospital"
+    base = support_mail.console_url(PORTAL_URL_ENV, environ)
+    lines = [
+        "Hello,",
+        "",
+        f"{hospital} has added a new report to your MY GE FILE account.",
+        "",
+        (f"Sign in to see it: {base}" if base else "Sign in to MY GE FILE to see it."),
+        "",
+        "For your privacy, this email does not say anything about the report. If you have questions about it, please speak with your doctor.",
+    ]
+    return "A new report is ready in MY GE FILE", "\n".join(lines) + "\n"
+
+
+def _plain(address: Any) -> Optional[str]:
     text = address.strip() if isinstance(address, str) else ""
-    if text and text.isascii() and text.count("@") == 1 and not any(c in text for c in "\r\n,;<>") and not text.endswith(".invalid"):
+    if text and text.isascii() and text.count("@") == 1 and not any(c in text for c in " \r\n,;<>"):
         return text
     return None
 
 
-def _one_line(value: Any, limit: int = 300) -> str:
-    return " ".join(str(value or "").split())[:limit]
-
-
-def _contact_lines(contact: Optional[Mapping[str, Any]], organisation: str) -> str:
-    if not contact:
-        return f"Contact {organisation} and ask for the person who answers questions about your data."
-    parts = [f"{_one_line(contact.get('name'))}, {_one_line(contact.get('title'))}", f"Email: {_one_line(contact.get('email'))}"]
-    if contact.get("phone"):
-        parts.append(f"Phone: {_one_line(contact.get('phone'))}")
-    return "\n".join(parts)
-
-
-def compose_erasure_warning(
-    organisation: str, delete_after: Any, deletes: Sequence[str], keeps: Sequence[str], contact: Optional[Mapping[str, Any]]
-) -> Tuple[str, str]:
-    """(subject, body). No patient name or identifier: the e-mail goes to the address on file and says only what the portal says."""
-    when = delete_after.strftime("%d %B %Y at %H:%M UTC") if hasattr(delete_after, "strftime") else _one_line(delete_after)
-    body = (
-        f"{_one_line(organisation)} has approved your request to delete your information.\n\n"
-        f"On or after {when} we will delete:\n" + "".join(f"  - {d}\n" for d in deletes) + "\n"
-        "We will keep, because the law requires it:\n" + "".join(f"  - {k}\n" for k in keeps) + "\n"
-        "After this you will no longer be able to sign in to the patient portal.\n\n"
-        f"If you do not want this to happen, contact us before {when}:\n{_contact_lines(contact, organisation)}\n"
-    )
-    return f"{_one_line(organisation, 120)}: your information will be deleted", body
-
-
-def compose_breach_notice(organisation: str, content: Mapping[str, Any]) -> Tuple[str, str]:
-    """(subject, body) from the APPROVED notice (Rule 7(1): what happened, the likely consequences, what is being done, what you can
-    do, and who to contact). The text is the approved notice, word for word."""
-    sections = (
-        ("What happened", content.get("description")),
-        ("What this may mean for you", content.get("consequences")),
-        ("What we are doing about it", content.get("mitigation")),
-        ("What you can do to protect yourself", content.get("safety_measures")),
-        ("Who to contact", content.get("contact")),
-    )
-    body = (
-        f"{_one_line(organisation)} is writing to tell you about a problem that affected your personal information.\n\n"
-        + "\n\n".join(f"{title}\n{str(text or '').strip()}" for title, text in sections)
-        + "\n\nYou can also read this notice in the patient portal.\n"
-    )
-    return f"{_one_line(organisation, 120)}: important notice about your personal information", body
-
-
-def _smtp_deliver(to: str, subject: str, body: str) -> None:
-    user = smtp_settings.user()
-    message = EmailMessage()
-    message["From"] = os.environ.get("CLINICAL_SMTP_FROM", "").strip() or user
-    message["To"] = to
-    message["Subject"] = subject
-    message.set_content(body)
-    with smtplib.SMTP(smtp_settings.host(), smtp_settings.port(), timeout=15) as server:
-        server.starttls(context=ssl.create_default_context())
-        server.login(user, smtp_settings.require_password())
-        server.send_message(message)
-
-
-def _send_all(kind: str, messages: Iterable[Tuple[str, str, str]]) -> None:
-    deliver = _DELIVER or _smtp_deliver
+def _send_all(messages: Sequence[Tuple[str, str, str]]) -> None:
     for to, subject, body in messages:
         try:
-            deliver(to, subject, body)
-        except Exception:  # noqa: BLE001 -- best effort: the portal holds the notice, the e-mail is a copy
-            _log.warning("patient e-mail not sent (kind=%s)", kind)
+            support_mail._deliver(to, subject, body)
+        except Exception:  # noqa: BLE001 -- best effort: the portal is the record
+            _log.warning("patient report notice not sent")
 
 
-def send(kind: str, messages: Sequence[Tuple[str, str, str]], *, background: Optional[bool] = None) -> int:
-    """Send (to, subject, body) messages of one kind. Returns how many were queued; 0 when switched off. Never raises."""
+def notify_report_ready_for(dao: Any, session: Any, report_id: Any) -> int:
+    """After a release has committed: look up where the notice goes (its own read, `patient_report_notice_targets`) and queue it. Kept out of the
+    release handler so the handler stays one domain call; the lookup runs only when the notice is switched on. Never raises."""
     try:
-        if not messages or not enabled():
+        if not enabled():
+            return 0
+        targets = dao.patient_report_notice_targets(session, report_id)
+        return notify_report_ready(targets["addresses"], targets["organisation_name"])
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def notify_report_ready(addresses: Sequence[Any], organisation_name: Any, *, background: Optional[bool] = None) -> int:
+    """Queue the notice to each usable address. Returns how many were queued (0 when off or mail is not configured). Never raises."""
+    try:
+        if not enabled():
+            return 0
+        subject, body = compose(organisation_name)
+        seen: List[str] = []
+        for a in addresses:
+            plain = _plain(a)
+            if plain and plain.lower() not in seen:
+                seen.append(plain.lower())
+        messages = [(a, subject, body) for a in seen]
+        if not messages:
             return 0
         if _BACKGROUND if background is None else background:
-            threading.Thread(target=_send_all, args=(kind, list(messages)), daemon=True).start()
+            threading.Thread(target=_send_all, args=(messages,), daemon=True).start()
         else:
-            _send_all(kind, list(messages))
+            _send_all(messages)
         return len(messages)
-    except Exception:  # noqa: BLE001 -- an e-mail must never turn a committed act into an error
-        _log.warning("patient e-mail not prepared (kind=%s)", kind)
+    except Exception:  # noqa: BLE001
+        _log.warning("patient report notice not prepared")
         return 0

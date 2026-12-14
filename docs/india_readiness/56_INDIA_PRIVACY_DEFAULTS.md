@@ -73,8 +73,9 @@ The patient-facing words are plain on purpose. The law references are in the cod
 * **What it does.** An Administrator gives a guardian a portal login for a child
   (`POST /clinic/patients/{patient_id}/guardians/{guardian_id}/portal-login`, body `{"email"}`), only when the guardian holds a guardian
   authorisation for that child that is **verified** (under the existing guardian-consent policy, migration 0029), not withdrawn and not
-  expired, and the child is **under 18**. The login has no usable password: the guardian signs in with Google or Microsoft (a verified
-  address), or an Administrator sets a hand-over password through the existing `POST /admin/patient-logins/{id}/password`.
+  expired, and the child is **under 18**. The login starts with no usable password: the guardian sets one with "Forgot password?" on the sign-in page
+  (`POST /portal/password-reset`, a code e-mailed to the guardian's address; the choice lists "As guardian of …"), signs in with Google
+  or Microsoft (a verified address), or an Administrator sets a hand-over password through the existing `POST /admin/patient-logins/{id}/password`.
 * **When it stops.** On the child's 18th birthday (on the hospital's local date; India's if no time zone is set) and as soon as no verified,
   unwithdrawn, unexpired authorisation is left. This is checked at sign-in AND on every portal request, so a live session ends at its next
   request. The child then gets their own login through the hospital (a guardian login does not block it).
@@ -94,4 +95,4 @@ The patient-facing words are plain on purpose. The law references are in the cod
 Both e-mails (the erasure warning and the breach notice) are **off by default**. They are sent only when the operator sets
 `CLINICAL_PATIENT_PRIVACY_EMAILS=on` and outgoing mail is configured (the sign-in codes' SMTP settings). They are sent after the change is
 committed, on a background thread; a failure never undoes the change and is logged without any address, name or patient identifier
-(`clinical/patient_notices.py`).
+(`clinical/patient_privacy_notices.py`).

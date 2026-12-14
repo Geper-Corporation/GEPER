@@ -1,6 +1,6 @@
 ---
 title: Support tickets from a hospital's own servers
-status: draft
+status: approved
 ---
 
 # Support tickets from a hospital's own servers

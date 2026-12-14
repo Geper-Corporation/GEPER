@@ -5,6 +5,7 @@ Starts the real clinical service against a SCRATCH PostgreSQL, seeds one synthet
 synthetic patients, each paused at a different step of the journey from test order to released report, and serves the staff console (from the separate geper-hospital-portal repository) at
 /staff/ from the same origin. Everything goes through the real DataAccess writers, as the test suite and w6_prototype_server.py do.
 
+    pip install -r clinical/requirements-demo.txt   # the test set plus moto (the in-memory report store)
     CLINICAL_TEST_DSN=postgresql://postgres@localhost:55432/demo CLINICAL_TEST_DB_DISPOSABLE=1 \
     python -m clinical.tests.demo_patient_journey_server --console ../geper-hospital-portal/staff-console --port 8800
 

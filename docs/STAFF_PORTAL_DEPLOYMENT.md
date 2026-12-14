@@ -10,8 +10,8 @@ They are still shipped as **one site**: GEPER names one portal release, and its 
 | The proxy (`docker-compose.clinical.staff-portal.yml`, `deployment/staff-portal/templates/`) | ready; CI runs the real nginx image against a stand-in API |
 | The portal inside signed offline update packages (`shared/update_package.py`) | ready; every full package carries it, tested in CI |
 | GEPER's published API description (`docs/api/clinical-openapi.json`) | ready; CI fails when it is out of date |
-| A portal release to pin | **not yet**: the pin reads `unpinned` until the portal repository publishes its first release |
-| The portal repository's release and contract-check workflows | written, not yet added to that repository |
+| A portal release to pin | ready: v0.1.0 is pinned |
+| The portal repository's release and contract-check workflows | in that repository (`.github/workflows/release.yml`, `ci.yml`) |
 
 ## Why one host
 
@@ -107,7 +107,7 @@ The repository is public, so the file adds no disclosure beyond the code itself;
 
 ## The portal repository's side
 
-Two workflow files and two small scripts, kept ready to copy (not in this repository):
+Two workflow files and two small scripts, in the portal repository (`.github/workflows/`, `scripts/build_release.py`, `scripts/check-api-contract.mjs`):
 
 * **Release** (on a tag `vX.Y.Z`): installs, runs the portal's tests, builds the static files, writes `portal-release.json`
   with the version and the file checksum, packs `geper-hospital-portal-vX.Y.Z.tar.gz`, publishes it as a GitHub release, and

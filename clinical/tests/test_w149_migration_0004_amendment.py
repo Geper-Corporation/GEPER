@@ -1390,6 +1390,7 @@ class TestTheCatalogueSaysWhatTheBehaviourProved:
             # foreign keys are the composite (org_id, ticket_id) into `support_tickets` and (org_id, user_id) into `users`
             "support_ticket_messages",
             "support_ticket_attachments",
+            "staff_request_messages",  # MIGRATION 0052: keyed by message_id; its foreign keys are the composite (org_id, request_id) and (org_id, user_id)
             "support_access_grants",  # keyed by grant_id; its foreign keys are the composite ones into `support_tickets` and `users`
         }, still_lacking
         # `tests` LEFT THIS LIST AT MIGRATION 0007, which gave it

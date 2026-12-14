@@ -435,6 +435,13 @@ class TestTheSurfaceIsMounted:
         (Administrator, Approver or Auditor). It holds no patient's record and
         is declared here rather than absorbed by a looser predicate; it is not
         under `/admin/` because search is open to every staff role.
+
+        ASKING AN ADMINISTRATOR ADDED THE NINTH FAMILY (migration 0052), AND
+        THE GUARD FIRED A FIFTH TIME. `/help/` is how any member of staff
+        reaches their own hospital's Administrators: who they are, and the
+        requests the caller sent. It is not under `/admin/` because every
+        staff role uses it; the Administrators' side of the same requests is
+        `/admin/staff-requests/`. It holds no patient's record.
         """
         from clinical.app import app
         from clinical.tests.test_w132_structural_guards import served_routes
@@ -446,7 +453,7 @@ class TestTheSurfaceIsMounted:
             path == "/"
             or path.startswith(
                 (
-                    "/auth/", "/portal/", "/exceptions/", "/lab/", "/clinic/", "/review/", "/knowledge/", "/healthz", "/readyz",
+                    "/auth/", "/portal/", "/exceptions/", "/lab/", "/clinic/", "/review/", "/knowledge/", "/help/", "/healthz", "/readyz",
                 )
             )
             for path in non_admin

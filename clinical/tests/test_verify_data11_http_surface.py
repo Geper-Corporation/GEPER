@@ -496,6 +496,11 @@ class TestResponseHeaders:
             ("POST", "/admin/support/tickets/{ticket_id}/replies"),
             ("POST", "/admin/support/tickets/{ticket_id}/access"),
             ("POST", "/admin/support/import-reply"),
+            # Staff requests (0052) are `NoEchoRoute`s for the same reason: a request's text must never come back in an error.
+            ("POST", "/help/requests"),
+            ("POST", "/help/requests/{request_id}/replies"),
+            ("POST", "/admin/staff-requests/{request_id}/replies"),
+            ("POST", "/admin/staff-requests/{request_id}/escalate"),
         }
         allowed += [w for w in with_headers if (w[0], w[1]) in no_echo_422 and w[2] == 422 and w[3] == ["cache-control"]]
         # Patient portal port: every `/portal/` answer is private to one patient, so `PrivateRoute` sets `Cache-Control: no-store` on it, refusals included.

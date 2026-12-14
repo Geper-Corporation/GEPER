@@ -433,6 +433,12 @@ NO_RESOURCE_ID = {
     # Migration 0051 (hospital network only): the Administrator's view of the organisation's staff networks is a page of rows and two
     # booleans, a result set, not an identifier (the two changes name their range: from the result, and from the `range_id` parameter).
     "list_staff_network_ranges",
+    # Migration 0052 (asking an Administrator): the Administrators' names and addresses are a result set, and both request lists are pages
+    # of rows; none names one resource (the reads and changes of one request name it from the `request_id` parameter, and sending one from
+    # the result).
+    "list_administrators",
+    "list_sent_staff_requests",
+    "list_staff_requests",
     # Migration 0050 (offline ticket files): the export for the approved link is every open ticket at once, a page of signed files; only
     # the count is recorded (the details builder), and no one ticket is named.
     "export_open_support_tickets",

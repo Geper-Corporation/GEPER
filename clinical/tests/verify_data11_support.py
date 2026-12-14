@@ -230,6 +230,8 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "support_ticket_messages": {"kind": "reply", "body": "seed reply", "author_kind": "hospital", "author_user_id": lambda: uuid.uuid4()},
     # a grant of support access expires after it is granted and within a day (`support_access_grants_window`)
     "support_access_grants": {"granted_at": "2026-08-01T12:00:00+00", "expires_at": "2026-08-01T16:00:00+00"},
+    # MIGRATION 0050 (ask an Administrator): a thread entry is a reply with a body (the `kind_whole` CHECK relates columns the seeding leaves NULL)
+    "staff_request_messages": {"kind": "reply", "body": "seed reply", "author_side": "sender"},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

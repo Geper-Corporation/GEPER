@@ -216,6 +216,39 @@ def get_workspace(request: Request) -> Workspace:
     return workspace
 
 
+def staff_access(request: Request):
+    """The person's own GEPER roles and capabilities, asked fresh from GEPER.
+
+    {'roles': [...], 'capabilities': [...] or None}, or None outside hospital
+    mode (one person's own Soma, where nothing is hidden). Capabilities are None
+    when GEPER's answer did not carry them: then nothing is hidden either.
+    """
+    check = getattr(request.app.state, "session_check", None)
+    if check is None:
+        return None
+    token = (request.scope.get("state") or {}).get("geper_session")
+    ask = getattr(check, "access", None)
+    if callable(ask):
+        access = ask(token)
+        if access is None:
+            return None  # GEPER did not answer: Soma's usual screen, and GEPER still checks every request
+        caps = access.get("capabilities")
+        return {"roles": list(access.get("roles") or []), "capabilities": None if caps is None else list(caps)}
+    ask_roles = getattr(check, "roles", None)
+    if not callable(ask_roles):
+        return None
+    return {"roles": list(ask_roles(token) or []), "capabilities": None}
+
+
+def require_feature(feature):
+    """A route dependency: refuse (403) a feature the person's GEPER capabilities do not allow."""
+    def check(request: Request):
+        from ..roles import require
+        access = staff_access(request)
+        require(None if access is None else access["capabilities"], feature)
+    return check
+
+
 def get_conversation(cid: str, workspace: Workspace = Depends(get_workspace)):
     return workspace.session.conversation(cid)
 

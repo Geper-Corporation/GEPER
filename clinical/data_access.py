@@ -1211,6 +1211,18 @@ class StaffNetworkRangeError(ValueError):
         self.code = code
 
 
+class StaffRequestError(ValueError):
+    """Migration 0052: a request to the organisation's Administrators was refused. `code` is one of `staff_requests`'s closed set; the text
+    is fixed and echoes nothing the caller sent."""
+
+    def __init__(self, code: str) -> None:
+        from clinical import staff_requests
+
+        assert code in staff_requests.MESSAGES, code
+        super().__init__(staff_requests.MESSAGES[code])
+        self.code = code
+
+
 class MfaRecoveryError(AuthorizationError):
     """AUTH-15: a two-custodian recovery step was refused (same person twice, no pending request, expired request). Fixed texts."""
 
@@ -2632,6 +2644,9 @@ ORG_SCOPED_TABLES = (
     # Migration 0051 (hospital network only): every statement binds `org_id = %s` except the sign-in pre-check, which reads every
     # organisation's list on the authenticator connection and groups by `org_id` (it returns two booleans, no organisation).
     "staff_network_ranges",
+    # Migration 0052 (asking an Administrator): every statement in this file against them binds `org_id = %s`.
+    "staff_requests",
+    "staff_request_messages",
 )
 
 
@@ -15654,6 +15669,378 @@ class DataAccess:
         )
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
         return self._network_list_view(session, current_address)
+    # ── Ask an Administrator (migration 0052; clinical/staff_requests.py) ───────────────────────────────────────────────────────────
+    #
+    # Any member of staff sends a request to their own organisation's Administrators and follows the requests THEY sent; an Administrator
+    # reads, answers and resolves every request of the organisation and may hand one on to GEPER as a support ticket. Audit rows carry ids,
+    # the category and statuses only: never a subject, body or reply.
+
+    def _require_staff_member(self, session: Session) -> frozenset:
+        """Any signed-in member of staff (at least one held role; never a system session). Returns the held roles. The second-factor rule
+        (AUTH-15) applies as it does to every gated act."""
+        if session.system:
+            raise AuthorizationError("This action is for members of staff.")
+        held = frozenset(a.role for a in self._user_roles_rows(session))
+        if not held:
+            raise AuthorizationError("This action is for members of staff.")
+        self._enforce_second_factor(session, held)
+        return held
+
+    @staticmethod
+    def _request_target(request_id: Any) -> uuid.UUID:
+        try:
+            return uuid.UUID(str(request_id))
+        except ValueError:
+            raise NotFoundError() from None
+
+    def _administrator_rows(self, session: Session) -> List[tuple]:
+        """(user_id, name, email) of the organisation's enabled, non-system accounts holding a live Administrator role."""
+        from clinical import staff_requests as sr
+
+        return self._query(
+            "SELECT u.user_id, NULLIF(btrim(u.full_name), ''), u.email FROM users u WHERE u.org_id = %s AND NOT u.disabled "
+            "AND NOT u.is_system_account AND EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.org_id = u.org_id AND ra.user_id = u.user_id "
+            "AND ra.role = 'Administrator' AND ra.revoked_at IS NULL) ORDER BY lower(COALESCE(NULLIF(btrim(u.full_name), ''), u.email)) LIMIT %s",
+            (session.org_id, sr.ADMINISTRATORS_MAX),
+        )
+
+    @auditable(action="administrators_listed", resource_type="user", requires_session=True)
+    @transactional
+    def list_administrators(self, session: Session) -> dict[str, Any]:
+        """
+        Who a member of staff can ask: the name and work address of each enabled Administrator of the caller's organisation (never a role
+        list, a state or an id), whether the caller is one, and the categories a request takes. Any member of staff.
+        """
+        from clinical import staff_requests as sr
+
+        held = self._require_staff_member(session)
+        return {
+            "administrators": [{"name": r[1], "email": r[2]} for r in self._administrator_rows(session) if r[0] != session.user_id],
+            "you_are_administrator": "Administrator" in held,
+            "categories": [{"value": c, "label": sr.CATEGORY_LABELS[c]} for c in sr.CATEGORIES],
+            "patient_data_warning": sr.PATIENT_DATA_WARNING,
+        }
+
+    def _request_status_change(self, session: Session, request_id: uuid.UUID, from_status: str, to_status: str, side: str, now: Any) -> None:
+        self._execute(
+            "INSERT INTO staff_request_messages (org_id, request_id, kind, from_status, to_status, author_side, author_user_id, author_name, "
+            "created_at) VALUES (%s, %s, 'status_change', %s, %s, %s, %s, %s, %s)",
+            (session.org_id, request_id, from_status, to_status, side, session.user_id, self._support_author_name(session), now),
+        )
+        self._execute(
+            "UPDATE staff_requests SET status = %s, status_changed_at = %s, updated_at = %s WHERE org_id = %s AND request_id = %s",
+            (to_status, now, now, session.org_id, request_id),
+        )
+
+    def _request_lock(self, session: Session, request_id: uuid.UUID, *, sender_only: bool) -> tuple:
+        """(status, created_by, support_ticket_id) of one request, locked. `sender_only`: a request the caller did not send is NOT FOUND,
+        exactly like an unknown one."""
+        row = self._query_one(
+            "SELECT status, created_by, support_ticket_id FROM staff_requests WHERE org_id = %s AND request_id = %s FOR UPDATE",
+            (session.org_id, request_id),
+        )
+        if row is None or (sender_only and row[1] != session.user_id):
+            raise NotFoundError()
+        return row
+
+    def _request_view_or_none(self, session: Session, request_id: uuid.UUID, *, administrator: bool) -> Optional[dict[str, Any]]:
+        from clinical import staff_requests as sr
+        from clinical import support_tickets as st
+
+        row = self._query_one(
+            "SELECT request_id, subject, category, body, status, created_by, created_by_name, created_at, updated_at, status_changed_at, "
+            "support_ticket_id, escalated_at FROM staff_requests WHERE org_id = %s AND request_id = %s",
+            (session.org_id, request_id),
+        )
+        if row is None or (not administrator and row[5] != session.user_id):
+            return None
+        messages = self._query(
+            "SELECT message_id, kind, body, from_status, to_status, author_side, author_name, created_at FROM staff_request_messages "
+            "WHERE org_id = %s AND request_id = %s ORDER BY created_at, (kind = 'status_change'), message_id",
+            (session.org_id, request_id),
+        )
+        status_ = row[4]
+        return {
+            "request_id": row[0],
+            "reference": sr.reference(row[0]),
+            "subject": row[1],
+            "category": row[2],
+            "category_label": sr.CATEGORY_LABELS.get(row[2], row[2]),
+            "body": row[3],
+            "status": status_,
+            "created_by": row[5],
+            "created_by_name": row[6],
+            "created_at": row[7],
+            "updated_at": row[8],
+            "status_changed_at": row[9],
+            "support_ticket": (
+                {"ticket_id": row[10], "reference": st.reference(row[10]), "escalated_at": row[11]} if row[10] is not None else None
+            ),
+            "messages": [
+                {
+                    "message_id": m[0],
+                    "kind": m[1],
+                    "body": m[2],
+                    "from_status": m[3],
+                    "to_status": m[4],
+                    "author_side": m[5],
+                    "author": (m[6] or "Administrator") if m[5] == "administrator" else (m[6] or "Staff member"),
+                    "created_at": m[7],
+                }
+                for m in messages
+            ],
+            "can_reply": True,
+            "can_resolve": status_ != "resolved",
+            "can_escalate": administrator and row[10] is None,
+        }
+
+    def _request_view(self, session: Session, request_id: uuid.UUID, *, administrator: bool) -> dict[str, Any]:
+        view = self._request_view_or_none(session, request_id, administrator=administrator)
+        if view is None:
+            raise NotFoundError()
+        return view
+
+    def _request_view_after_write(self, session: Session, request_id: uuid.UUID, *, administrator: bool) -> dict[str, Any]:
+        """The request this transaction has just written. For the email that follows the commit (clinical/staff_request_mail.py), never for
+        the answer: the organisation's name, the sender's address while that account is enabled (`notify_email`) and the enabled
+        Administrators' addresses (`notify_admins`). The endpoint removes both before it answers."""
+        view = self._request_view_or_none(session, request_id, administrator=administrator)
+        if view is None:
+            raise RuntimeError("staff request written in this transaction is not readable")
+        org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+        sender = self._query_one(
+            "SELECT email FROM users WHERE org_id = %s AND user_id = %s AND NOT disabled", (session.org_id, view["created_by"])
+        )
+        view["organisation_name"] = org[0] if org else None
+        view["notify_email"] = sender[0] if sender else None
+        view["notify_admins"] = [r[2] for r in self._administrator_rows(session) if r[0] != session.user_id]
+        return view
+
+    @staticmethod
+    def _request_summary(r: tuple) -> dict[str, Any]:
+        from clinical import staff_requests as sr
+        from clinical import support_tickets as st
+
+        return {
+            "request_id": r[0],
+            "reference": sr.reference(r[0]),
+            "subject": r[1],
+            "category": r[2],
+            "category_label": sr.CATEGORY_LABELS.get(r[2], r[2]),
+            "status": r[3],
+            "created_by_name": r[4],
+            "created_at": r[5],
+            "updated_at": r[6],
+            "support_ticket_reference": st.reference(r[7]) if r[7] is not None else None,
+            "reply_count": int(r[8]),
+        }
+
+    _REQUEST_LIST = (
+        "SELECT q.request_id, q.subject, q.category, q.status, q.created_by_name, q.created_at, q.updated_at, q.support_ticket_id, "
+        "(SELECT count(*) FROM staff_request_messages m WHERE m.org_id = q.org_id AND m.request_id = q.request_id AND m.kind = 'reply') "
+        "FROM staff_requests q WHERE q.org_id = %s AND (%s::uuid IS NULL OR q.created_by = %s::uuid) "
+        "AND (%s::text IS NULL OR q.status = %s::text) ORDER BY q.updated_at DESC, q.request_id LIMIT %s OFFSET %s"
+    )
+
+    def _list_requests(self, session: Session, sender: Optional[uuid.UUID], status: Optional[str], limit: int, offset: int) -> List[dict]:
+        from clinical import staff_requests as sr
+
+        if status is not None and status not in sr.STATUSES:
+            raise StaffRequestError(sr.INVALID_STATUS)
+        limit = max(1, min(int(limit), sr.LIST_LIMIT_MAX))
+        offset = max(0, min(int(offset), 1_000_000))
+        rows = self._query(self._REQUEST_LIST, (session.org_id, sender, sender, status, status, limit, offset))
+        return [self._request_summary(r) for r in rows]
+
+    @auditable(action="staff_requests_list_mine", resource_type="staff_request", requires_session=True)
+    @transactional
+    def list_sent_staff_requests(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
+        """The requests the caller sent, most recently changed first. Any member of staff."""
+        self._require_staff_member(session)
+        return self._list_requests(session, session.user_id, status, limit, offset)
+
+    @auditable(action="staff_requests_list", resource_type="staff_request", requires_session=True)
+    @transactional
+    def list_staff_requests(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
+        """Every request of the organisation (the Administrators' inbox), most recently changed first. Administrator only."""
+        self._require_role(session, "Administrator")
+        return self._list_requests(session, None, status, limit, offset)
+
+    @auditable(
+        action="staff_request_created",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_from_result=lambda result: result["request_id"] if result else None,
+        details_builder=lambda params, result: {"category": result["category"]} if result else {},
+    )
+    @transactional
+    def create_staff_request(self, session: Session, subject: Any, category: Any, body: Any) -> dict[str, Any]:
+        """
+        Send a request to the organisation's Administrators (status `open`). Any member of staff. Refusals (`StaffRequestError`): an invalid
+        subject, category or body, and `no_administrator` when the organisation has no enabled Administrator besides the caller to read it.
+        """
+        from clinical import staff_requests as sr
+
+        self._require_staff_member(session)
+        clean_subject = sr.clean_text(subject, sr.SUBJECT_MAX)
+        if clean_subject is None:
+            raise StaffRequestError(sr.INVALID_SUBJECT)
+        if category not in sr.CATEGORIES:
+            raise StaffRequestError(sr.INVALID_CATEGORY)
+        clean_body = sr.clean_text(body, sr.TEXT_MAX)
+        if clean_body is None:
+            raise StaffRequestError(sr.INVALID_BODY)
+        if not [r for r in self._administrator_rows(session) if r[0] != session.user_id]:
+            raise StaffRequestError(sr.NO_ADMINISTRATOR)
+        now = self._clock.now()
+        request_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO staff_requests (org_id, request_id, subject, category, body, status, created_by, created_by_name, created_at, "
+            "updated_at, status_changed_at) VALUES (%s, %s, %s, %s, %s, 'open', %s, %s, %s, %s, %s)",
+            (session.org_id, request_id, clean_subject, category, clean_body, session.user_id, self._support_author_name(session), now, now, now),
+        )
+        return self._request_view_after_write(session, request_id, administrator=False)
+
+    @auditable(
+        action="staff_request_read", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def get_sent_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
+        """One request the caller sent, with its thread. Unknown, malformed, another person's and another organisation's request are the
+        same `NotFoundError`."""
+        self._require_staff_member(session)
+        return self._request_view(session, self._request_target(request_id), administrator=False)
+
+    @auditable(
+        action="staff_request_read_admin", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def get_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
+        """Any request of the organisation, with its thread. Administrator only."""
+        self._require_role(session, "Administrator")
+        return self._request_view(session, self._request_target(request_id), administrator=True)
+
+    def _reply_request(self, session: Session, request_id: Any, body: Any, *, administrator: bool) -> dict[str, Any]:
+        from clinical import staff_requests as sr
+
+        target = self._request_target(request_id)
+        current, _sender, _ticket = self._request_lock(session, target, sender_only=not administrator)
+        text = sr.clean_text(body, sr.TEXT_MAX)
+        if text is None:
+            raise StaffRequestError(sr.INVALID_REPLY)
+        side = "administrator" if administrator else "sender"
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO staff_request_messages (org_id, request_id, kind, body, author_side, author_user_id, author_name, created_at) "
+            "VALUES (%s, %s, 'reply', %s, %s, %s, %s, %s)",
+            (session.org_id, target, text, side, session.user_id, self._support_author_name(session), now),
+        )
+        after = sr.status_after_reply(current, administrator)
+        if after is not None:
+            self._request_status_change(session, target, current, after, side, now)
+        else:
+            self._execute("UPDATE staff_requests SET updated_at = %s WHERE org_id = %s AND request_id = %s", (now, session.org_id, target))
+        return self._request_view_after_write(session, target, administrator=administrator)
+
+    @auditable(
+        action="staff_request_replied", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        denied_on=(NotFoundError,), details_builder=lambda params, result: {"status": result["status"]} if result else {},
+    )
+    @transactional
+    def reply_sent_staff_request(self, session: Session, request_id: Any, body: Any) -> dict[str, Any]:
+        """The sender's reply: the request goes back to the Administrators (`open`), a resolved one included. Any member of staff, on a
+        request they sent."""
+        self._require_staff_member(session)
+        return self._reply_request(session, request_id, body, administrator=False)
+
+    @auditable(
+        action="staff_request_answered", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        denied_on=(NotFoundError,), details_builder=lambda params, result: {"status": result["status"]} if result else {},
+    )
+    @transactional
+    def reply_staff_request(self, session: Session, request_id: Any, body: Any) -> dict[str, Any]:
+        """An Administrator's reply: the request waits on its sender (`answered`). Administrator only."""
+        self._require_role(session, "Administrator")
+        return self._reply_request(session, request_id, body, administrator=True)
+
+    def _resolve_request(self, session: Session, request_id: Any, *, administrator: bool) -> dict[str, Any]:
+        from clinical import staff_requests as sr
+
+        target = self._request_target(request_id)
+        current, _sender, _ticket = self._request_lock(session, target, sender_only=not administrator)
+        if current == "resolved":
+            raise StaffRequestError(sr.ALREADY_RESOLVED)
+        self._request_status_change(session, target, current, "resolved", "administrator" if administrator else "sender", self._clock.now())
+        return self._request_view_after_write(session, target, administrator=administrator)
+
+    @auditable(
+        action="staff_request_resolved", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def resolve_sent_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
+        """The sender marks their own request resolved (`request_already_resolved` when it is). Any member of staff."""
+        self._require_staff_member(session)
+        return self._resolve_request(session, request_id, administrator=False)
+
+    @auditable(
+        action="staff_request_resolved_admin", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def resolve_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
+        """An Administrator marks a request resolved. Administrator only."""
+        self._require_role(session, "Administrator")
+        return self._resolve_request(session, request_id, administrator=True)
+
+    @auditable(
+        action="staff_request_escalated", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"ticket_id": str(result["ticket"]["ticket_id"])} if result else {},
+    )
+    @transactional
+    def escalate_staff_request(
+        self, session: Session, request_id: Any, subject: Any, category: Any, priority: Any, description: Any
+    ) -> dict[str, Any]:
+        """
+        An Administrator hands a request on to GEPER: a support ticket raised from the fields given here (the Administrator's own words:
+        the console fills them from the request for the Administrator to edit, never sends the request itself), linked to the request, and a
+        reply on the request telling its sender. Once per request (`request_already_escalated`). Administrator only; every refusal of
+        `create_support_ticket` applies. Returns `{"request": ..., "ticket": ...}`.
+        """
+        from clinical import staff_requests as sr
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        target = self._request_target(request_id)
+        current, _sender, ticket_link = self._request_lock(session, target, sender_only=False)
+        if ticket_link is not None:
+            raise StaffRequestError(sr.ALREADY_ESCALATED)
+        ticket = self.create_support_ticket(session, subject, category, priority, description, None)
+        now = self._clock.now()
+        self._execute(
+            "UPDATE staff_requests SET support_ticket_id = %s, escalated_at = %s, updated_at = %s WHERE org_id = %s AND request_id = %s",
+            (ticket["ticket_id"], now, now, session.org_id, target),
+        )
+        self._execute(
+            "INSERT INTO staff_request_messages (org_id, request_id, kind, body, author_side, author_user_id, author_name, created_at) "
+            "VALUES (%s, %s, 'reply', %s, 'administrator', %s, %s, %s)",
+            (
+                session.org_id,
+                target,
+                f"I have passed this on to GEPER support as ticket {st.reference(ticket['ticket_id'])}. I will update you here.",
+                session.user_id,
+                self._support_author_name(session),
+                now,
+            ),
+        )
+        after = sr.status_after_reply(current, True)
+        if after is not None:
+            self._request_status_change(session, target, current, after, "administrator", now)
+        view = self._request_view_after_write(session, target, administrator=True)
+        return {"request": view, "ticket": ticket}
 
     # Read methods (org-isolated, non-auditable)
 

@@ -32,6 +32,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from clinical import password_policy as _password_policy
+from clinical import staff_computers as _staff_computers
 from clinical import staff_network as _staff_network
 from clinical.data_access import (
     GENERIC_AUTH_ERROR,
@@ -41,6 +42,7 @@ from clinical.data_access import (
     IncompleteClinicianIdentityError,
     NotFoundError,
     Session,
+    StaffComputerRefusedError,
     StaffNetworkRefusedError,
 )
 from clinical.route_classes import BoundedBodyRoute
@@ -494,6 +496,7 @@ def _get_session_password_change_allowed(
     except AuthenticationError:
         raise _anonymous_refusal()
     _refuse_outside_staff_network(request, session, dao)
+    _refuse_unregistered_computer(request, session, dao)
     return session
 
 
@@ -518,6 +521,26 @@ def _refuse_outside_staff_network(request: Request, session: Session, dao: DataA
         raise _anonymous_refusal()
     if code is not None:
         raise StaffNetworkRefusedError(code)
+
+
+def _refuse_unregistered_computer(request: Request, session: Session, dao: DataAccess) -> None:
+    """
+    HOSPITAL COMPUTERS ONLY (migration 0054, clinical/staff_computers.py). A VALID staff session used from a browser that holds no key of its
+    organisation's registered computers (its `geper_computer` cookie), or, while the organisation has none, a session that is not an
+    Administrator's, is refused with 403 `{"detail": ..., "code": "computer_not_registered" | "computers_not_set_up"}` and the route body
+    never runs. Next to the network gate, in the one dependency every staff session passes through, so a session cookie copied to a phone
+    is refused on its first request. A no-op while the pin is off (`staff_computers.STAFF_COMPUTER_GATE_ENFORCED`).
+    """
+    if not _staff_computers.gate_enforced():
+        return
+    from clinical.auth_endpoints import _client_ip
+
+    try:
+        code = dao.staff_computer_refusal_for_session(session, request.cookies.get(_staff_computers.COOKIE), _client_ip(request))
+    except AuthenticationError:
+        raise _anonymous_refusal()
+    if code is not None:
+        raise StaffComputerRefusedError(code)
 
 
 def _get_session(

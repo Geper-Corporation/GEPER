@@ -1074,8 +1074,8 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0049 (GEPER support): 66 -> 69; the new ones are `support_tickets`, `support_ticket_messages` and `support_ticket_attachments`
         # and 69 -> 70 with `support_access_grants` (the hospital's grant of read access to GEPER support)
         # MIGRATION 0052 (staff requests): 71 -> 73 with `staff_requests` and `staff_request_messages`
-        # MIGRATION 0053 (pipeline runs): 73 -> 74 with `pipeline_runs`
-        assert len(tables) == 74 and "pipeline_runs" in tables and {"staff_requests", "staff_request_messages"} <= set(tables) and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
+        # MIGRATION 0054 (staff computers): 74 -> 75 with `staff_computers`; MIGRATION 0053 (pipeline runs): 73 -> 74 with `pipeline_runs`
+        assert len(tables) == 75 and "staff_computers" in tables and "pipeline_runs" in tables and {"staff_requests", "staff_request_messages"} <= set(tables) and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
             for t in tables
@@ -1123,7 +1123,7 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0047: `knowledge_documents` and `knowledge_chunks` are read by both roles: two more
         # MIGRATION 0051: `staff_network_ranges` is read by both roles: one more
         # MIGRATION 0049: the four support tables are read by both roles: four more
-        assert readable == (70 if role == "web" else 69)  # MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        assert readable == (71 if role == "web" else 70)  # MIGRATION 0054: one more table read by both roles; MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1671,7 +1671,8 @@ class TestTheWiringIsPinned:
             # 9 with the patient portal port: plus the Google / Microsoft sign-in callback (it opens the patient session on the authenticator connection).
             # 4 with AUTH-15: the two login routes and the two first-enrolment routes (all four are unauthenticated credential routes); 8 with HOSPITAL ONBOARDING (0024, WP4): plus the four token routes (`/auth/activate/*`, `/auth/password-reset/complete`)
             # 10 with the hospital network (migration 0051): the sign-in pre-check `_staff_network_verdict`, before any credential, on the same connection
-            auth_source.count("Depends(_get_auth_data_access)") == 10 and "Depends(_get_data_access)" not in auth_source
+            # 12 with hospital computers (migration 0054): `/auth/computer` and `/auth/computer/register`, before anyone is signed in
+            auth_source.count("Depends(_get_auth_data_access)") == 12 and "Depends(_get_data_access)" not in auth_source
         )
         for name in (
             "endpoints.py",
@@ -1914,6 +1915,11 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                     "analysis_request_id", "last_error_code", "updated_at", "finished_at"))
             ):
                 continue  # MIGRATION 0053: a NEW table: both roles read and insert, and update the status and progress columns only
+            if relname == "staff_computers" and (
+                (attname is None and privilege in ("SELECT", "INSERT"))
+                or (privilege == "UPDATE" and attname in ("removed_by", "removed_at"))
+            ):
+                continue  # MIGRATION 0054: a NEW table: both roles read and insert, and update the withdrawal columns only
             if relname == "support_access_grants" and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (privilege == "UPDATE" and attname in ("ended_at", "ended_by_kind", "ended_by_user", "end_reason"))

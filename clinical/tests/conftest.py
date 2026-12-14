@@ -122,6 +122,10 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "staff_computer_gate: run with the hospital-computer gate ON, the production state (see _staff_computer_gate_is_off_unless_asked)",
+    )
+    config.addinivalue_line(
+        "markers",
         "key_custody_production: run with the D-09 two-custodian key custody enforced, the production state (see _key_custody_legacy_single_key_unless_asked)",
     )
     _pytest_configure_database_requirement(config)
@@ -505,6 +509,41 @@ def _staff_network_gate_pin_for_module_scoped_fixtures():
 
     pin = pytest.MonkeyPatch()
     pin.setattr(staff_network_module, "STAFF_NETWORK_GATE_ENFORCED", False)
+    try:
+        yield
+    finally:
+        pin.undo()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _staff_computer_gate_pin_for_module_scoped_fixtures():
+    """Migration 0054 (see `_staff_computer_gate_is_off_unless_asked`): the SESSION-wide half of the pin, for module-scoped fixtures that sign
+    staff in over HTTP before any function-scoped fixture runs. ITS OWN MonkeyPatch, undone at the end of the session."""
+    import clinical.staff_computers as staff_computers_module
+
+    pin = pytest.MonkeyPatch()
+    pin.setattr(staff_computers_module, "STAFF_COMPUTER_GATE_ENFORCED", False)
+    try:
+        yield
+    finally:
+        pin.undo()
+
+
+@pytest.fixture(autouse=True)
+def _staff_computer_gate_is_off_unless_asked(request, _staff_computer_gate_pin_for_module_scoped_fixtures):
+    """
+    HOSPITAL COMPUTERS ONLY (migration 0054). Production code refuses every staff sign-in and request from a browser that holds no key of
+    one of the organisation's registered computers (`clinical.staff_computers.STAFF_COMPUTER_GATE_ENFORCED`, True, readable by no
+    environment variable). Thousands of older tests sign in from no registered computer and are about something else; for them the gate is
+    switched OFF here, per test. A test carrying `@pytest.mark.staff_computer_gate` runs with it ON; `test_staff_computer_gate.py` proves
+    the production default is True, that no environment variable reads it, and that only the conftests and the demo server turn it off.
+    """
+    import clinical.staff_computers as staff_computers_module
+
+    pin = pytest.MonkeyPatch()
+    pin.setattr(
+        staff_computers_module, "STAFF_COMPUTER_GATE_ENFORCED", request.node.get_closest_marker("staff_computer_gate") is not None
+    )
     try:
         yield
     finally:

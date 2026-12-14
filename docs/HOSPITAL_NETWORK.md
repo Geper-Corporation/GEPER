@@ -73,3 +73,58 @@ location /staff/ {
 Do not put a blanket `deny` in front of the API itself: the patient portal and the probes are served by the same API and must
 stay reachable.
 
+
+# Registered hospital computers only
+
+The network check above lets in anything on the hospital Wi-Fi, including a
+phone or a personal laptop. A second check (migration 0054) closes that gap:
+the staff console works only on computers an Administrator has registered.
+Staff still enter a fresh authenticator-app code at every sign-in. This check
+is added on top of that.
+
+How it works
+
+- A registered computer holds a long random key in a cookie (`geper_computer`,
+  HttpOnly, Secure, SameSite=Strict, kept for 400 days). The server stores only
+  a SHA-256 hash of the key, in `staff_computers`.
+- Every sign-in (password login, first authenticator set-up, activation and
+  password reset) and every signed-in request checks the key. A copied session
+  cookie used on another device is refused, because that device has no key.
+- Refusals are `403` with the code `computer_not_registered`. Each one is
+  written to the audit trail (`staff_computer_refused`, or the login failure
+  reason for sign-in).
+
+Setting up a hospital
+
+1. Until the first computer is registered, only an Administrator can sign in
+   (`computers_not_set_up` for everyone else). The Administrator signs in on a
+   hospital computer, opens Administration, then Hospital computers, and uses
+   "Register this computer" with a fresh authenticator code.
+2. For each other computer the Administrator uses "Add another computer". This
+   shows a one-time registration code (for example `ABCD-EFGH-JK23`) that
+   works for 15 minutes and is shown only once.
+3. On that computer, the sign-in page shows "Hospital computers only". Someone
+   types the code under "Register this computer". The code works once; after
+   that the computer is registered.
+
+Withdrawing a computer
+
+"Withdraw" on the list, with a fresh authenticator code, stops the computer at
+its next request. The record is kept for the audit trail. An Administrator
+cannot withdraw the computer they are using, so they cannot lock themselves out.
+If the cookie is cleared (new browser, browser data wiped), the computer must be
+registered again.
+
+Routes
+
+| Route | Who | What |
+|---|---|---|
+| `GET /auth/computer` | anyone on the hospital network | `{required, registered}` for the sign-in page |
+| `POST /auth/computer/register` | anyone on the hospital network, throttled | redeems a registration code and sets the key cookie |
+| `GET /admin/computers` | Administrator | the list, whether set-up is done, and which row is this computer |
+| `POST /admin/computers` | Administrator, fresh code | adds a computer and returns its one-time code |
+| `POST /admin/computers/this` | Administrator, fresh code | registers the computer in use |
+| `POST /admin/computers/{id}/remove` | Administrator, fresh code | withdraws a computer |
+
+For local demos the check is off unless `DEMO_REGISTERED_COMPUTERS=1`.
+Tests pin it off unless they carry the `staff_computer_gate` marker.

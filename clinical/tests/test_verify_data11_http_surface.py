@@ -480,6 +480,8 @@ class TestResponseHeaders:
             "/auth/activate/begin",
             "/auth/activate/complete",
             "/auth/password-reset/complete",
+            # Migration 0054: the registration of a hospital computer takes a one-time code and answers with the computer's key cookie
+            "/auth/computer/register",
         }
         allowed = [w for w in with_headers if w[1] in one_time_secret_routes and w[3] == ["cache-control"]]
         assert allowed, "the one-time-secret routes no longer carry Cache-Control: no-store (or this census no longer reaches them)"
@@ -492,6 +494,10 @@ class TestResponseHeaders:
         no_echo_422 = {
             ("POST", "/admin/network-ranges"),
             ("POST", "/admin/network-ranges/{range_id}/remove"),
+            # Hospital computers only (0054): a computer change carries an authenticator code too.
+            ("POST", "/admin/computers"),
+            ("POST", "/admin/computers/this"),
+            ("POST", "/admin/computers/{computer_id}/remove"),
             ("POST", "/admin/support/tickets"),
             ("POST", "/admin/support/tickets/{ticket_id}/replies"),
             ("POST", "/admin/support/tickets/{ticket_id}/access"),

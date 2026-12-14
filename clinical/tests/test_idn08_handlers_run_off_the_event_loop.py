@@ -52,6 +52,7 @@ ENDPOINT_MODULES = [
     "staff_request_endpoints",  # migration 0052: staff asking their Administrator, and the Administrator's inbox
     "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
     "staff_network_endpoints",  # migration 0051 (hospital network only): the Administrator's list of staff networks
+    "staff_computer_endpoints",  # migration 0054 (hospital computers only): the Administrator's list of hospital computers
     "workflow_endpoints",
 ]
 # The coroutine endpoints that are allowed to remain: they read nothing and write nothing.
@@ -138,7 +139,8 @@ class TestStructure:
         # Still 170 with migration 0052: `staff_request_endpoints.py` joins ENDPOINT_MODULES (so the no-await check above covers it), but its
         # handlers sit on `staff_router` and `admin_router`, which this decorator census does not count; the route census counts them.
         # 173: 170 + 3 for pipeline runs (migration 0053: `start_pipeline_run`, `list_sample_pipeline_runs`, `list_sample_fastq_sets`).
-        assert count == 173, f"the census of route handlers changed: {count} (was 173)"
+        # 179: 173 + 6 for hospital computers (migration 0054: two sign-in-page routes and four Administrator routes).
+        assert count == 179, f"the census of route handlers changed: {count} (was 179)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

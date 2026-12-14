@@ -213,6 +213,10 @@ def main() -> int:
     os.environ.setdefault("CLINICAL_STAFF_SETUP_NETWORKS", "127.0.0.1/32")
     os.environ[PATIENT_SUMMARY_ENV] = "1"
     da_module._STAFF_MFA_MANDATORY = False  # DEMO ONLY: see the module docstring
+    if os.environ.get("DEMO_REGISTERED_COMPUTERS") != "1":
+        import clinical.staff_computers as staff_computers_module
+
+        staff_computers_module.STAFF_COMPUTER_GATE_ENFORCED = False  # DEMO ONLY: the registered-computer gate (DEMO_REGISTERED_COMPUTERS=1 keeps it on)
 
     dao = DataAccess(conn, password_hasher=BcryptHasher(rounds=4))
     org_id = dao.create_organisation(HOSPITAL)

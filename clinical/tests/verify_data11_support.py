@@ -234,6 +234,8 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "staff_request_messages": {"kind": "reply", "body": "seed reply", "author_side": "sender"},
     # MIGRATION 0053 (pipeline runs): the pipeline's sample name has a fixed shape
     "pipeline_runs": {"pipeline_sample_ref": "GEPER-seed"},
+    # MIGRATION 0054 (hospital computers): a seeded computer is a WAITING one, with its 32-byte code hash (unique) and the code's expiry
+    "staff_computers": {"code_hash": lambda: hashlib.sha256(uuid.uuid4().bytes).digest(), "code_expires_at": "2026-08-01T12:15:00+00"},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

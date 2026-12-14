@@ -436,6 +436,9 @@ NO_RESOURCE_ID = {
     # Migration 0051 (hospital network only): the Administrator's view of the organisation's staff networks is a page of rows and two
     # booleans, a result set, not an identifier (the two changes name their range: from the result, and from the `range_id` parameter).
     "list_staff_network_ranges",
+    # Migration 0054 (hospital computers only): the Administrator's view of the organisation's computers is a page of rows, not an identifier
+    # (the changes name their computer: from the result, and from the `computer_id` parameter).
+    "list_staff_computers",
     # Migration 0052 (asking an Administrator): the Administrators' names and addresses are a result set, and both request lists are pages
     # of rows; none names one resource (the reads and changes of one request name it from the `request_id` parameter, and sending one from
     # the result).

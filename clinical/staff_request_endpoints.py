@@ -234,7 +234,7 @@ def list_my_requests(
     session: Session = Depends(_get_session),
     dao: DataAccess = Depends(_get_data_access),
 ):
-    return _list(dao.list_my_staff_requests, session, status_filter, limit, offset)
+    return _list(dao.list_sent_staff_requests, session, status_filter, limit, offset)
 
 
 @staff_router.post(
@@ -256,7 +256,7 @@ def create_request(body: RequestCreate, session: Session = Depends(_get_session)
 
 @staff_router.get("/requests/{request_id}", response_model=RequestView, summary="One of your requests", responses=_BY_ID)
 def get_my_request(request_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
-    return _act(dao.get_my_staff_request, session, _target(request_id))
+    return _act(dao.get_sent_staff_request, session, _target(request_id))
 
 
 @staff_router.post(
@@ -265,14 +265,14 @@ def get_my_request(request_id: str, session: Session = Depends(_get_session), da
 def reply_my_request(
     request_id: str, body: RequestReply, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
 ):
-    return _act(dao.reply_my_staff_request, session, _target(request_id), body.body, notice=staff_request_mail.SENDER_REPLIED)
+    return _act(dao.reply_sent_staff_request, session, _target(request_id), body.body, notice=staff_request_mail.SENDER_REPLIED)
 
 
 @staff_router.post(
     "/requests/{request_id}/resolve", response_model=RequestView, summary="Mark your request resolved", responses={**_BY_ID, **_CODED}
 )
 def resolve_my_request(request_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
-    return _act(dao.resolve_my_staff_request, session, _target(request_id))
+    return _act(dao.resolve_sent_staff_request, session, _target(request_id))
 
 
 # ── Administrator ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

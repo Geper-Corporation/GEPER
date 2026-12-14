@@ -15854,7 +15854,7 @@ class DataAccess:
 
     @auditable(action="staff_requests_list_mine", resource_type="staff_request", requires_session=True)
     @transactional
-    def list_my_staff_requests(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
+    def list_sent_staff_requests(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
         """The requests the caller sent, most recently changed first. Any member of staff."""
         self._require_staff_member(session)
         return self._list_requests(session, session.user_id, status, limit, offset)
@@ -15906,7 +15906,7 @@ class DataAccess:
         denied_on=(NotFoundError,),
     )
     @transactional
-    def get_my_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
+    def get_sent_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
         """One request the caller sent, with its thread. Unknown, malformed, another person's and another organisation's request are the
         same `NotFoundError`."""
         self._require_staff_member(session)
@@ -15949,7 +15949,7 @@ class DataAccess:
         denied_on=(NotFoundError,), details_builder=lambda params, result: {"status": result["status"]} if result else {},
     )
     @transactional
-    def reply_my_staff_request(self, session: Session, request_id: Any, body: Any) -> dict[str, Any]:
+    def reply_sent_staff_request(self, session: Session, request_id: Any, body: Any) -> dict[str, Any]:
         """The sender's reply: the request goes back to the Administrators (`open`), a resolved one included. Any member of staff, on a
         request they sent."""
         self._require_staff_member(session)
@@ -15980,7 +15980,7 @@ class DataAccess:
         denied_on=(NotFoundError,),
     )
     @transactional
-    def resolve_my_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
+    def resolve_sent_staff_request(self, session: Session, request_id: Any) -> dict[str, Any]:
         """The sender marks their own request resolved (`request_already_resolved` when it is). Any member of staff."""
         self._require_staff_member(session)
         return self._resolve_request(session, request_id, administrator=False)

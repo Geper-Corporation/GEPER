@@ -140,3 +140,4 @@ torchaudio-2.7.1+cpu-cp312-cp312-manylinux_2_28_x86_64.whl
 
 # The hospital staff portal release fetched by shared/staff_portal_release.py (docs/STAFF_PORTAL_DEPLOYMENT.md)
 /staff-portal-release/
+demo_accounts.json

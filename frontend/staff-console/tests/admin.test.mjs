@@ -224,3 +224,14 @@ test("admin.js has no em dash or en dash, no exclamation marks in copy", () => {
   const strings = src.match(/"[^"\n]*"|`[^`\n]*`/g) || [];
   for (const s of strings) assert.ok(!/[A-Za-z.]!\s|[a-z]!["`]/.test(s), s);
 });
+
+test("a support ticket reads as a conversation", () => {
+  const t = admin.supportTicketHtml(ticket({ description: "It broke", created_by_name: "Dr Meera Iyer" }), contact);
+  // The description opens the thread as the hospital's own message.
+  assert.match(t, /<li class="chat-msg chat-hospital">[\s\S]*?Dr Meera Iyer[\s\S]*?It broke/);
+  assert.match(t, /<li class="chat-msg chat-geper">[\s\S]*?GEPER support \(Ravi\)[\s\S]*?Please try again/);
+  assert.match(t, /<li class="chat-event">/);
+  assert.match(t, /<span class="chat-avatar" aria-hidden="true">DM<\/span>/);
+  const closed = admin.supportTicketHtml(ticket({ can_reply: false }), contact);
+  assert.match(closed, /can't take a reply/);
+});

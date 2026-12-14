@@ -495,20 +495,50 @@ export function supportNewHtml(contact, { values = {} } = {}) {
   return page("New support request", supportContactLine(c) + body + backLink("#/support", "Back to support requests"));
 }
 
+// The ticket reads as a conversation: GEPER support on the left, the hospital on the
+// right, status changes as quiet lines between messages. Order is the server's.
+function initials(name) {
+  const words = String(name || "").replace(/\(.*?\)/g, " ").split(/\s+/).filter(Boolean);
+  return (words.slice(0, 2).map((w) => w[0]).join("") || "?").toUpperCase();
+}
+
+function chatMessage({ side, who, when, avatar, body, extra = "" }) {
+  return `<li class="chat-msg chat-${side}">
+      <span class="chat-avatar" aria-hidden="true">${esc(avatar)}</span>
+      <div class="chat-body">
+        <p class="chat-meta"><strong>${who}</strong> <span class="chat-time">${when}</span></p>
+        <div class="chat-bubble">${body}</div>${extra}
+      </div>
+    </li>`;
+}
+
 function messageHtml(m) {
-  const who = esc(m.author || (m.author_kind === "geper" ? "GEPER support" : "Your hospital"));
+  const geper = m.author_kind === "geper";
+  const who = esc(m.author || (geper ? "GEPER support" : "Your hospital"));
   const when = esc(fmtDateTime(m.created_at));
   if (m.kind === "status_change") {
-    return `<li><p class="hint">${who} changed the status from ${esc(labelFor(SUPPORT_STATUS_LABELS, m.from_status))} to ${esc(labelFor(SUPPORT_STATUS_LABELS, m.to_status))}, ${when}.</p>${m.body ? `<p>${esc(m.body)}</p>` : ""}</li>`;
+    return `<li class="chat-event"><p>${who} changed the status from ${esc(labelFor(SUPPORT_STATUS_LABELS, m.from_status))} to ${esc(labelFor(SUPPORT_STATUS_LABELS, m.to_status))}, ${when}.</p>${m.body ? `<p class="chat-event-note">${esc(m.body)}</p>` : ""}</li>`;
   }
-  return `<li><h3>${who} <span class="hint">${when}</span></h3><div class="summary-body">${esc(m.body)}</div></li>`;
+  return chatMessage({ side: geper ? "geper" : "hospital", who, when, avatar: geper ? "G" : initials(m.author), body: esc(m.body) });
+}
+
+function composer(id, warning) {
+  return `<form data-form="support-reply" data-id="${esc(id)}" class="composer" novalidate>
+      ${warning}
+      <label for="f-body" class="visually-hidden">Your reply</label>
+      <textarea id="f-body" name="body" rows="4" required maxlength="10000" placeholder="Write a reply to GEPER support" aria-describedby="f-body-hint"></textarea>
+      <div class="composer-bar">
+        <p class="hint" id="f-body-hint">GEPER support sees every reply on this request.</p>
+        <button type="submit" class="btn btn-primary">Send reply</button>
+      </div>
+    </form>`;
 }
 
 export function supportTicketHtml(t, contact) {
   const k = t || {};
   const id = k.ticket_id;
   const facts = dl([
-    ["Reference", esc(k.reference)],
+    ["Reference", `<code>${esc(k.reference)}</code>`],
     ["Status", badge(labelFor(SUPPORT_STATUS_LABELS, k.status), TICKET_TONES[k.status] || "neutral")],
     ["Category", esc(labelFor(SUPPORT_CATEGORY_LABELS, k.category))],
     ["Priority", esc(labelFor(SUPPORT_PRIORITY_LABELS, k.priority))],
@@ -516,20 +546,28 @@ export function supportTicketHtml(t, contact) {
     ["Opened", esc(fmtDateTime(k.created_at))],
     ["Updated", esc(fmtDateTime(k.updated_at))],
   ]);
-  const desc = section("Description", `<div class="summary-body">${esc(k.description)}</div>` +
-    (k.attachment ? `<p>Attachment: <a href="/admin/support/tickets/${encodeURIComponent(String(id))}/attachment" download>${esc(k.attachment.file_name)}</a> <span class="hint">${esc(`${Math.max(1, Math.round((Number(k.attachment.size_bytes) || 0) / 1024))} KB`)}</span></p>` : ""));
+  const attachment = k.attachment
+    ? `<p class="chat-attachment">Attachment: <a href="/admin/support/tickets/${encodeURIComponent(String(id))}/attachment" download>${esc(k.attachment.file_name)}</a> <span class="hint">${esc(`${Math.max(1, Math.round((Number(k.attachment.size_bytes) || 0) / 1024))} KB`)}</span></p>`
+    : "";
+  // The description opens the conversation as the hospital's first message.
+  const opening = chatMessage({
+    side: "hospital", who: esc(k.created_by_name || "Your hospital"), when: esc(fmtDateTime(k.created_at)),
+    avatar: initials(k.created_by_name || "Your hospital"), body: esc(k.description), extra: attachment,
+  });
   const msgs = k.messages || [];
-  const thread = section("Messages", msgs.length ? `<ol class="results">${msgs.map(messageHtml).join("")}</ol>` : empty("No messages yet."));
-  const reply = k.can_reply ? section("Reply", warningNotice(k.patient_data_warning || (contact && contact.patient_data_warning)) + form("support-reply",
-    field("body", "Your reply", { type: "textarea", rows: 6, required: true, maxlength: 10000 }),
-    { submit: "Send reply", data: { id } })) : "";
+  const thread = `<section class="chat" aria-labelledby="chat-title">
+      <h2 id="chat-title" class="visually-hidden">Messages</h2>
+      <ol class="chat-thread">${opening}${msgs.map(messageHtml).join("")}</ol>
+      ${msgs.length ? "" : `<p class="chat-empty">No replies yet. GEPER support will answer here.</p>`}
+      ${k.can_reply ? composer(id, warningNotice(k.patient_data_warning || (contact && contact.patient_data_warning))) : `<p class="chat-closed">This request is not open, so it can't take a reply.</p>`}
+    </section>`;
   const buttons = [
-    k.can_close ? `<button type="button" class="btn btn-danger" data-action="support-close" data-id="${esc(id)}">Close request</button>` : "",
     k.can_reopen ? `<button type="button" class="btn" data-action="support-reopen" data-id="${esc(id)}">Reopen request</button>` : "",
-  ].filter(Boolean).join(" ");
+    k.can_close ? `<button type="button" class="btn btn-danger" data-action="support-close" data-id="${esc(id)}">Close request</button>` : "",
+  ].filter(Boolean).join("");
   const reopenNote = k.can_reopen && k.reopen_until ? `<p class="hint">You can reopen this request until ${esc(fmtDateTime(k.reopen_until))}.</p>` : "";
-  const act = buttons ? `<p>${buttons}</p>${reopenNote}` : "";
-  return page(k.subject || "Support request", supportContactLine(contact) + facts + act + desc + thread + reply + backLink("#/support", "Back to support requests"));
+  const side = `<aside class="ticket-side panel" aria-label="Request details"><h2>Details</h2>${facts}${buttons ? `<div class="ticket-actions">${buttons}</div>` : ""}${reopenNote}</aside>`;
+  return page(k.subject || "Support request", supportContactLine(contact) + `<div class="ticket-layout">${thread}${side}</div>` + backLink("#/support", "Back to support requests"));
 }
 
 // Check an attachment in the browser before it is read and sent.

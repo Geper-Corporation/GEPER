@@ -3,7 +3,7 @@
 // fetches, mounts HTML and turns form submits into API calls.
 import { createClient, ApiError } from "./api.js";
 import { qs, esc } from "./util.js";
-import { visibleSections, can } from "./access.js";
+import { visibleSections, can, roleLabel } from "./access.js";
 import { notice } from "./ui.js";
 import * as signin from "./signin.js";
 import * as clinic from "./clinic.js";
@@ -56,17 +56,34 @@ async function soft(p) {
   try { return await p; } catch (e) { if (e instanceof ApiError && e.status === 401) throw e; return { error: msg(e) }; }
 }
 
+// Sidebar groups. A section not listed here falls into the last group, so a new
+// section in access.js still shows up without touching this file.
+const NAV_GROUPS = [
+  ["Clinical work", ["worklist", "patients", "orders", "lab", "reports", "corrected", "exceptions"]],
+  ["Knowledge", ["knowledge", "soma", "documents", "retractions"]],
+  ["Hospital", ["admin", "audit", "support"]],
+];
+
+function navItem(s, current) {
+  if (s.external) return `<li><a href="${esc(s.href)}" target="_blank" rel="noopener">${esc(s.label)}<span class="nav-ext" aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a></li>`;
+  return `<li><a href="#/${s.id === "worklist" ? "" : s.id}"${s.id === current ? ' aria-current="page"' : ""}>${esc(s.label)}</a></li>`;
+}
+
 function renderNav() {
   const nav = $nav();
+  document.body.classList.toggle("signed-in", Boolean(state.me));
   if (!state.me) { nav.innerHTML = ""; nav.hidden = true; return; }
   nav.hidden = false;
   const current = route().parts[0] || "worklist";
-  const items = visibleSections(state.me)
-    .map((s) => s.external
-      ? `<li><a href="${esc(s.href)}" target="_blank" rel="noopener">${esc(s.label)}<span class="visually-hidden"> (opens in a new tab)</span></a></li>`
-      : `<li><a href="#/${s.id === "worklist" ? "" : s.id}"${s.id === current ? ' aria-current="page"' : ""}>${esc(s.label)}</a></li>`)
-    .join("");
-  nav.innerHTML = `<ul>${items}</ul><ul class="nav-account"><li><a href="#/account"${current === "account" ? ' aria-current="page"' : ""}>Your account</a></li><li><button type="button" class="link-button" data-action="sign-out">Sign out</button></li></ul>`;
+  const visible = visibleSections(state.me);
+  const known = new Set(NAV_GROUPS.flatMap(([, ids]) => ids));
+  const groups = NAV_GROUPS.map(([label, ids], i) => {
+    const last = i === NAV_GROUPS.length - 1;
+    const items = visible.filter((s) => ids.includes(s.id) || (last && !known.has(s.id)));
+    return items.length ? `<p class="nav-group">${esc(label)}</p><ul>${items.map((s) => navItem(s, current)).join("")}</ul>` : "";
+  }).join("");
+  const roles = (state.me.roles || []).map(roleLabel).filter(Boolean).join(", ");
+  nav.innerHTML = `<div class="nav-sections">${groups}</div><div class="nav-account">${roles ? `<p class="nav-who"><span class="visually-hidden">Signed in as </span>${esc(roles)}</p>` : ""}<ul><li><a href="#/account"${current === "account" ? ' aria-current="page"' : ""}>Your account</a></li><li><button type="button" class="link-button" data-action="sign-out">Sign out</button></li></ul></div>`;
 }
 
 async function loadMe() {

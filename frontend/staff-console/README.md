@@ -1,6 +1,12 @@
 # GEPER staff console
 
-The hospital staff web app: no build step, no dependencies. Serve this folder at `/staff/` on the same host as the clinical API.
+The hospital staff web app: no build step, no dependencies.
+
+**Look.** Colours follow GEPER's website and Soma (`soma-chatbot/soma/web/static/css/tokens.css`): paper background, ink text and one
+blue for what you can act on; green, amber and red carry state only. Signed in, the console has a dark sidebar with the sections in
+three groups (Clinical work, Knowledge, Hospital); signed out, the sign-in card sits on Soma's graph paper. A GEPER support request
+reads as a conversation: GEPER support on the left, the hospital on the right, status changes as lines between messages, and the
+reply box at the foot of the thread. No web fonts are loaded (the CSP allows none). Serve this folder at `/staff/` on the same host as the clinical API.
 See `docs/STAFF_CONSOLE.md` for the nginx block, what is in scope and the switches.
 
 * `index.html`, `staff.css`, `favicon.svg`: the page shell.
@@ -11,5 +17,5 @@ See `docs/STAFF_CONSOLE.md` for the nginx block, what is in scope and the switch
 Run the tests from the repository root:
 
 ```sh
-node --test frontend/staff-console/tests/foundation.test.mjs frontend/staff-console/tests/views.test.mjs
+node --test frontend/staff-console/tests/*.test.mjs
 ```

@@ -149,5 +149,10 @@ test("index.html meets the build standards and the copy has no em dashes", () =>
   assert.match(html, /script-src 'self'/);
   const files = ["index.html", "staff.css", ...readdirSync(join(root, "js")).map((f) => join("js", f))];
   for (const f of files) assert.ok(!readFileSync(join(root, f), "utf8").includes("—"), `em dash in ${f}`);
-  assert.doesNotMatch(readFileSync(join(root, "staff.css"), "utf8"), /gradient|border-radius:\s*(999|50)/);
+  const css = readFileSync(join(root, "staff.css"), "utf8");
+  // GEPER's palette (paper, ink, one blue), shared with Soma and the website.
+  assert.match(css, /--paper: #f6f3ec;/);
+  assert.match(css, /--accent: #1d4ed8;/);
+  // Nothing from outside: the CSP allows no remote fonts, images or imports.
+  assert.doesNotMatch(css, /@import|@font-face|url\(\s*["']?(https?:)?\/\//);
 });

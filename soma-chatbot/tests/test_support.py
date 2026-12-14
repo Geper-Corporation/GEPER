@@ -136,7 +136,7 @@ class DraftToolTests(unittest.TestCase):
 
     def test_only_an_administrator_gets_a_draft(self):
         with support.turn(False) as state:
-            self.assertEqual(support.draft_support_ticket(dict(ASK)), support.NOT_ADMINISTRATOR)
+            self.assertEqual(support.draft_support_ticket(dict(ASK)), support.NOT_ADMINISTRATOR_TOOL)
         self.assertEqual(state["drafts"], [])
 
     def test_the_role_is_asked_once_and_only_when_needed(self):
@@ -148,7 +148,7 @@ class DraftToolTests(unittest.TestCase):
             support.draft_support_ticket(dict(ASK))
         self.assertEqual(asked, [1])
         with support.turn(lambda: 1 / 0) as state:   # GEPER could not say: not an Administrator
-            self.assertEqual(support.draft_support_ticket(dict(ASK)), support.NOT_ADMINISTRATOR)
+            self.assertEqual(support.draft_support_ticket(dict(ASK)), support.NOT_ADMINISTRATOR_TOOL)
         self.assertEqual(state["drafts"], [])
 
     def test_the_draft_is_scrubbed_and_not_sent(self):

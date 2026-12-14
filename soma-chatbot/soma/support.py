@@ -64,6 +64,20 @@ DRAFT_NOTICE = ("Draft only: nothing has been sent. Check it, then press Raise t
                 "from your own account, or Discard.")
 NOT_ADMINISTRATOR = ("Only a hospital Administrator can raise a GEPER support ticket. "
                      "Please ask your hospital's GEPER Administrator to contact GEPER support.")
+# What the draft tool tells the model when the person is not an Administrator: offer the other route.
+NOT_ADMINISTRATOR_TOOL = (NOT_ADMINISTRATOR + " No ticket draft was made. Offer to draft a request to their hospital's "
+                          "Administrators instead (draft_admin_request); the person sends it with their own button.")
+
+# Ask an Administrator (GEPER's /help/requests, clinical/staff_requests.py). GEPER checks them again.
+REQUEST_CATEGORIES = ("access", "how_to", "problem", "change", "other")
+REQUEST_BODY_MAX = 5000
+REQUEST_NOTICE = ("Draft only: nothing has been sent. Check it, then press Send to Administrators to send it "
+                  "from your own account, or Discard.")
+IS_ADMINISTRATOR_TOOL = ("This person is an Administrator, so there is no one above them in the hospital to ask. "
+                         "No request was drafted. Offer a GEPER support ticket (draft_support_ticket) if the help "
+                         "notes did not solve it.")
+TICKET, ADMIN_REQUEST = "support_ticket", "admin_request"
+SENT = "sent"
 NOT_AVAILABLE = "Support tickets can only be drafted in Soma's web page, signed in to GEPER."
 
 WAITING, RAISED, DISCARDED, REPLACED = "waiting", "raised", "discarded", "replaced"
@@ -344,7 +358,7 @@ def draft_support_ticket(arguments):
         except Exception:   # GEPER could not say: treat as not an Administrator
             state["admin"] = False
     if not state["admin"]:
-        return NOT_ADMINISTRATOR
+        return NOT_ADMINISTRATOR_TOOL
     try:
         draft = make_draft(arguments.get("subject"), arguments.get("category"), arguments.get("priority"),
                            arguments.get("problem"), arguments.get("tried"))
@@ -356,6 +370,72 @@ def draft_support_ticket(arguments):
     return ("A draft ticket is now shown to the Administrator under your answer. It has NOT been sent." + removed +
             " Tell them to check it and press Raise ticket if it is right, or tell you what to change. "
             "Do not say it was raised or sent.")
+
+
+def make_request_draft(subject, category, message):
+    """An Ask-an-Administrator draft as the person will see it, with patient data taken out. Raises SomaError for a bad field."""
+    category = str(category or "").strip().lower()
+    if category not in REQUEST_CATEGORIES:
+        category = "other"
+    subject, cut_subject = redact(" ".join(_clean(subject, SUBJECT_MAX * 2).split()))
+    body, cut_body = redact(_clean(message, REQUEST_BODY_MAX))
+    subject = subject[:SUBJECT_MAX].strip()
+    if not subject:
+        raise SomaError("The request needs a short subject.", code="request_subject_missing")
+    if not body.strip():
+        raise SomaError("The request needs a message.", code="request_message_missing")
+    return {
+        "kind": ADMIN_REQUEST,
+        "draft_id": uuid.uuid4().hex[:16],
+        "subject": subject,
+        "category": category,
+        "body": body.strip()[:REQUEST_BODY_MAX],
+        "removed": cut_subject + cut_body,
+        "status": WAITING,
+        "created": time.time(),
+        "notice": REQUEST_NOTICE,
+        "warning": PATIENT_DATA_WARNING,
+    }
+
+
+def draft_admin_request(arguments):
+    """The model's tool, for anyone below the Administrator. It makes a draft; it never sends anything."""
+    state = _TURN.get()
+    if state is None:
+        return NOT_AVAILABLE
+    if callable(state["admin"]):
+        try:
+            state["admin"] = bool(state["admin"]())
+        except Exception:   # GEPER could not say: let them ask (GEPER refuses if there is no one to ask)
+            state["admin"] = False
+    if state["admin"]:
+        return IS_ADMINISTRATOR_TOOL
+    try:
+        draft = make_request_draft(arguments.get("subject"), arguments.get("category"), arguments.get("message"))
+    except SomaError as error:
+        return f"No draft was made: {error}"
+    state["drafts"] = [draft]   # one draft per answer: the latest wins
+    removed = (f" {draft['removed']} piece(s) that looked like patient data were taken out."
+               if draft["removed"] else "")
+    return ("A draft request to the hospital's Administrators is now shown under your answer. It has NOT been sent."
+            + removed + " Tell them to check it and press Send to Administrators if it is right, or tell you what "
+            "to change. Do not say it was sent.")
+
+
+def edited_request(draft, changes):
+    """The request draft with the person's own edits, checked and with patient data taken out again."""
+    changes = changes or {}
+    category = str(changes.get("category", draft["category"]) or "").strip().lower()
+    if category not in REQUEST_CATEGORIES:
+        raise SomaError("The category must be one of: " + ", ".join(REQUEST_CATEGORIES) + ".", code="request_category_invalid")
+    subject, cut_subject = redact(" ".join(_clean(changes.get("subject", draft["subject"]), SUBJECT_MAX * 2).split()))
+    body, cut_body = redact(_clean(changes.get("body", draft["body"]), REQUEST_BODY_MAX))
+    subject = subject[:SUBJECT_MAX].strip()
+    if not subject:
+        raise SomaError("The request needs a short subject.", code="request_subject_missing")
+    if not body.strip():
+        raise SomaError("The request needs a message.", code="request_message_missing")
+    return {"subject": subject, "category": category, "body": body.strip(), "removed": cut_subject + cut_body}
 
 
 def edited(draft, changes):
@@ -452,3 +532,33 @@ class SupportClient:
             raise SomaError("Tickets are turned off on this installation, so the ticket was not raised. "
                             "Copy the draft into an email to GEPER support instead.", code="support_tickets_off")
         raise SomaError(f"GEPER did not raise the ticket ({detail or response.status_code}).", code="ticket_refused")
+
+    def send_staff_request(self, request):
+        """Ask the hospital's Administrators (`POST /help/requests`), as the person themselves."""
+        body = {k: request[k] for k in ("subject", "category", "body")}
+        response = self._send("POST", "/help/requests", json=body)
+        if response.status_code == 201:
+            try:
+                view = response.json()
+                return {"request_id": str(view["request_id"]), "reference": str(view["reference"]),
+                        "status": str(view["status"])}
+            except (ValueError, KeyError, TypeError):
+                raise SomaError("GEPER took the request but sent an answer Soma cannot read. "
+                                "Check your requests in the staff app before sending it again.", code="geper_answer_unreadable")
+        if response.status_code == 401:
+            raise SomaError("Your GEPER session has ended. Sign in again; the request was not sent.",
+                            code="geper_session_expired")
+        if response.status_code == 403:
+            error = SomaError("GEPER did not let this account send a request.", code="request_not_permitted")
+            error.status = 403
+            raise error
+        code = ""
+        try:
+            data = response.json()
+            code = data.get("code") if isinstance(data, dict) and isinstance(data.get("code"), str) else ""
+        except ValueError:
+            pass
+        if code == "no_administrator":
+            raise SomaError("Your hospital has no Administrator to ask yet, so the request was not sent.",
+                            code="no_administrator")
+        raise SomaError(f"GEPER did not take the request ({code or response.status_code}).", code="request_refused")

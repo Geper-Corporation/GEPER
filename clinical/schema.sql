@@ -9125,7 +9125,7 @@ GRANT EXECUTE ON FUNCTION public.platform_support_set_status(UUID, TEXT) TO clin
 --
 -- ROLLBACK: clinical/migrations_rollback/0050_support_ticket_files.rollback.sql (refuses while any imported ticket or message exists).
 --
--- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'support_tickets' AND column_name = 'imported_at') AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'support_ticket_messages' AND column_name = 'imported')
+-- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.support_tickets'::regclass AND attname = 'imported_at' AND NOT attisdropped) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.support_ticket_messages'::regclass AND attname = 'imported' AND NOT attisdropped)
 -- MIGRATION-ASSERT: EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'support_tickets_raiser_known')
 -- MIGRATION-ASSERT: has_function_privilege('clinical_platform', 'platform_support_import(jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('clinical_web', 'platform_support_import(jsonb,jsonb)', 'EXECUTE')
 
@@ -9429,5 +9429,5 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (47, 'knowledge_base', '20c8fcfc405da77083d0e0884d372a64cde17fef8e4a1c528886145d0c87f3dc'),
     (48, 'patient_detail_changes', 'c9cd0959f3d8a66f1c7ed1a10cc356458df856d8371793f3203b3d8862c5205b'),
     (49, 'support_tickets', 'b84b09d798344e76ba48a1ba9f6744a1ea528c7385b4f286c8442707adf6a929'),
-    (50, 'support_ticket_files', 'ca250614705610c8b346480cf7e80deb15de91ad4b25695d3459277d74b8bbbb'),
+    (50, 'support_ticket_files', 'e09e77f0f90139a7f33126c0751ffed03681073e33045bec5da012575f04907b'),
     (51, 'staff_network_ranges', 'dbc7977fee0ac8d5ba117767cc3d81229082208cdb6e6d2abdd142fd76b4eaed');

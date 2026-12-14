@@ -25,12 +25,14 @@ from clinical.tests.test_support_platform import seed_ticket
 
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 
-def _rollback_sql() -> str:
+def _rollback_sql(name: str = "0054_support_team_roles") -> str:
     import pathlib
 
-    return (
-        pathlib.Path(migrate.__file__).resolve().parent / "migrations_rollback" / "0054_support_team_roles.rollback.sql"
-    ).read_text(encoding="utf-8")
+    return (pathlib.Path(migrate.__file__).resolve().parent / "migrations_rollback" / f"{name}.rollback.sql").read_text(encoding="utf-8")
+
+
+def _allows(c, role, permission):
+    return c.execute("SELECT public._platform_role_allows(%s, %s)", (role, permission)).fetchone()[0]
 
 
 def _upto(version):
@@ -66,6 +68,7 @@ class TestThePermissionTable:
         admin, lead, agent, viewer = (pa.ROLE_PERMISSIONS[r] for r in pa.SUPPORT_ROLES)
         assert viewer == {"ticket_read"} and viewer < agent < lead < admin and admin == set(pa.PERMISSIONS)
         assert "staff_manage" not in lead and {"ticket_assign", "ticket_close", "support_fix"} <= lead - agent
+        assert {r for r in pa.SUPPORT_ROLES if "hospital_manage" in pa.ROLE_PERMISSIONS[r]} == {"support_admin"}
 
     def test_the_platform_role_cannot_call_the_helpers(self, stack):
         for sig in ("_platform_role_allows(text,text)", "_platform_operator_may(text)"):
@@ -149,9 +152,14 @@ class TestTheAgent:
         # a lead hands it to anyone
         assert team["lead"].client.post(url, json={"assignee_id": str(other.operator_id)}).status_code == 200
 
-    def test_sets_up_hospitals_as_a_plain_operator_did(self, team):
-        r = team["agent"].client.post("/platform/organisations", json={"name": f"Hospital {uuid.uuid4().hex[:8]}"})
+    def test_sets_up_no_hospital_and_neither_does_a_lead(self, team):
+        """Hospital setup is the support admin's alone (Kislay's choice): inviting a first Administrator hands over a whole hospital."""
+        for who in ("agent", "lead"):
+            r = team[who].client.post("/platform/organisations", json={"name": f"Hospital {uuid.uuid4().hex[:8]}"})
+            assert r.status_code == 403 and r.json() == {"detail": "role_not_permitted"}, (who, r.text)
+        r = team["admin"].client.post("/platform/organisations", json={"name": f"Hospital {uuid.uuid4().hex[:8]}"})
         assert r.status_code == 201, r.text
+        assert team["agent"].client.get("/platform/organisations").status_code == 200  # reading hospitals stays open to every role
 
     def test_takes_no_safe_fix_and_manages_nobody(self, stack, team):
         a = team["agent"]
@@ -231,6 +239,13 @@ class TestTheUpgradeAndTheRollback:
             c.commit()
             roles = dict(c.execute("SELECT operator_id, role FROM platform_operators").fetchall())
             assert roles == {admin: "support_admin", plain: "support_agent"}
+            # 0055: hospital setup is the support admin's alone; its rollback gives it back to leads and agents (0054's table)
+            assert _allows(c, "support_admin", "hospital_manage") and not _allows(c, "support_agent", "hospital_manage")
+            assert not _allows(c, "support_lead", "hospital_manage")
+            c.execute(_rollback_sql("0055_hospital_setup_support_admins"))
+            c.execute("DELETE FROM schema_migrations WHERE version = 55")
+            c.commit()
+            assert _allows(c, "support_agent", "hospital_manage") and _allows(c, "support_lead", "hospital_manage")
 
             # a lead blocks the rollback (the old roles cannot hold one), and nothing changes
             lead = c.execute(

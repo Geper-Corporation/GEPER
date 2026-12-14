@@ -90,22 +90,14 @@ export function mountChat(ctx, host) {
   }
 
   function welcome() {
-    // Staff sign-in mode: fitted to the person's GEPER roles (soma/roles.py, app/access.js).
-    const access = store.get().access;
-    const roles = access?.roles || [];
-    const greeting = access?.greeting || {
-      title: 'Start a case, or ask a question',
-      text: 'Load a VCF to check it against GEPER’s reviewed results, or ask about genes, variants, ClinVar and the GEPER code. Answers come from a model running on this computer.',
-    };
     const cards = registry.suggestions.list().map((item) => h('button', {
       type: 'button', class: 'suggestion', onClick: () => actions.attempt(() => item.run(ctx)),
     }, icon(item.icon || 'message', 18), h('strong', null, item.title), h('span', null, item.text)));
     return h('div', { class: 'welcome' },
       h('div', { class: 'welcome-mark' }, h('img', { src: '/static/img/soma-mark.webp', alt: '' })),
       h('div', null,
-        h('h1', null, greeting.title),
-        h('p', null, greeting.text),
-        roles.length ? h('p', { class: 'welcome-roles' }, roles.map((r) => h('span', { class: 'role-chip' }, r))) : null),
+        h('h1', null, 'Start a case, or ask a question'),
+        h('p', null, 'Load a VCF to check it against GEPER’s reviewed results, or ask about genes, variants, ClinVar and the GEPER code. Answers come from a model running on this computer.')),
       cards.length ? h('div', { class: 'suggestions' }, cards) : null);
   }
 

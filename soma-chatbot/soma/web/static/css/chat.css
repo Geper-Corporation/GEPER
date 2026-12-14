@@ -25,11 +25,6 @@
   font-weight: 700; letter-spacing: -0.03em; max-width: 22ch; text-wrap: balance;
 }
 .welcome p { margin: 8px 0 0; max-width: 56ch; color: var(--ink-muted); }
-.welcome .welcome-roles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.role-chip {
-  display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px;
-  background: var(--accent-tint); color: var(--accent-ink); font-size: 12.5px; font-weight: 600;
-}
 .suggestions { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .suggestion {
   display: grid; gap: 6px; align-content: start; padding: 14px; min-height: 104px; text-align: left;

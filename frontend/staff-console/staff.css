@@ -74,7 +74,11 @@ p { margin: 0 0 .75rem; }
 /* ---------- shell: dark sidebar, paper workspace ---------- */
 .shell { min-height: 100vh; }
 .sidebar { display: none; }
-body.signed-in .shell { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
+body.signed-in .shell {
+  display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  /* The dark column runs the full page height, even past the sticky sidebar on long pages. */
+  background: linear-gradient(90deg, var(--side) var(--sidebar-w), transparent var(--sidebar-w));
+}
 body.signed-in .sidebar {
   display: flex; flex-direction: column; gap: 1rem;
   position: sticky; top: 0; height: 100vh; overflow-y: auto;

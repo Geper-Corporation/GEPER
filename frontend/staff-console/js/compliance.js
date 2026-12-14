@@ -53,7 +53,7 @@ export const CODE = Object.freeze({
   data_principal_request_state: "This request is already closed, or that step was already recorded.",
   final_artifact_store_unavailable: "Report storage is not available right now, so nothing was changed. Try again shortly.",
   final_report_integrity_failure: "The stored report no longer matches its recorded hash. Tell an administrator.",
-  embedding_refused: "The server needs an embedding made on GEPER's own servers for each section. This console can't make them, so upload through the knowledge ingest tool.",
+  embedding_refused: "The server needs an embedding made on GEPER Labs' own servers for each section. This console can't make them, so upload through the knowledge ingest tool.",
   chunks_refused: "A document has between 1 and 200 sections, each with text.",
   chunk_text_refused: "Each section's text must be at most 4000 characters. Split the longest section.",
   language_refused: "The language must be English or Hindi.",

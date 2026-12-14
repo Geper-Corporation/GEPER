@@ -131,7 +131,7 @@ export const ADMIN_AREAS = Object.freeze([
   ["#/admin/organisation", "Organisation", "The hospital's registered details."],
   ["#/admin/system", "System updates", "The installed version and any updates waiting."],
   ["#/admin/activity", "Activity", "Recent administration actions."],
-  ["#/support", "GEPER support", "Ask GEPER for help and follow your requests."],
+  ["#/support", "GEPER Labs support", "Ask GEPER Labs for help and follow your requests."],
 ]);
 
 export function adminHomeHtml() {
@@ -376,7 +376,7 @@ export function organisationHtml(org) {
     ["Registered", esc(fmtDateTime(o.created_at))],
     o.updated_at ? ["Last changed", esc(fmtDateTime(o.updated_at))] : null,
   ]);
-  return page("Organisation", notice("GEPER support keeps these details. To correct one, open a support request.", "info") + facts +
+  return page("Organisation", notice("GEPER Labs support keeps these details. To correct one, open a support request.", "info") + facts +
     `<p><a class="btn" href="#/support/new">Open a support request</a></p>` + backLink("#/admin", "Back to administration"));
 }
 
@@ -384,7 +384,7 @@ export function organisationHtml(org) {
 
 export function systemHtml(s) {
   const st = s || {};
-  const urgent = st.urgent_update_waiting ? notice("An urgent update is waiting to be installed. Contact GEPER support to arrange it.", "danger") : "";
+  const urgent = st.urgent_update_waiting ? notice("An urgent update is waiting to be installed. Contact GEPER Labs support to arrange it.", "danger") : "";
   const inst = st.installed || {};
   const data = st.data || {};
   const facts = dl([
@@ -403,7 +403,7 @@ export function systemHtml(s) {
     { label: "Urgent", render: (w) => w.urgent ? badge("Urgent", "danger") : esc("No") },
     { label: "Notes", render: (w) => esc(w.notes) },
   ], st.waiting_to_install || [], { emptyText: "No updates waiting." }));
-  return page("System updates", urgent + facts + waiting + backLink("#/admin", "Back to administration"), { lede: "Read only. GEPER installs updates." });
+  return page("System updates", urgent + facts + waiting + backLink("#/admin", "Back to administration"), { lede: "Read only. GEPER Labs installs updates." });
 }
 
 // ---------- Activity ----------
@@ -414,7 +414,7 @@ export function activityHtml(data, query = {}) {
   const list = table([
     { label: "When", render: (a) => esc(fmtDateTime(a.timestamp)) },
     { label: "Action", render: (a) => esc(String(a.action || "").replace(/[._]/g, " ")) },
-    { label: "By", render: (a) => esc(a.actor_kind === "user" ? (a.actor_user_id || "") : labelFor({ system: "System", geper: "GEPER support" }, a.actor_kind)) },
+    { label: "By", render: (a) => esc(a.actor_kind === "user" ? (a.actor_user_id || "") : labelFor({ system: "System", geper: "GEPER Labs support" }, a.actor_kind)) },
     { label: "On", render: (a) => esc([a.resource_type, a.resource_id].filter(Boolean).join(" ")) },
     { label: "Outcome", render: (a) => esc(a.outcome || "") },
   ], rows, { emptyText: "No activity." });
@@ -428,7 +428,7 @@ export function networkHtml(data) {
   const d = data || {};
   const ranges = d.ranges || [];
   const top = notice("The staff console only works from the network addresses listed here. Staff on any other network can't sign in.", "info");
-  const setup = d.setup_networks_in_use ? notice("The temporary set-up networks are in use. Once the hospital's own ranges are added, ask GEPER support to clear the set-up networks.", "warn") : "";
+  const setup = d.setup_networks_in_use ? notice("The temporary set-up networks are in use. Once the hospital's own ranges are added, ask GEPER Labs support to clear the set-up networks.", "warn") : "";
   const mine = d.your_address_allowed === false ? notice("The address you are using now is not on this list. Add the range your computer is on first.", "warn") : "";
   const first = ranges.length === 0 ? `<p class="hint">The first range you add must include the address you are using now, so that you don't lock yourself out.</p>` : "";
   const list = table([
@@ -449,7 +449,7 @@ export function networkHtml(data) {
 
 function supportContactLine(contact) {
   const email = contact && contact.email ? String(contact.email) : "";
-  return email ? `<p>Email GEPER support at <a href="mailto:${esc(email)}">${esc(email)}</a>.</p>` : "";
+  return email ? `<p>Email GEPER Labs support at <a href="mailto:${esc(email)}">${esc(email)}</a>.</p>` : "";
 }
 
 function warningNotice(text) {
@@ -473,8 +473,8 @@ export function supportListHtml(data, contact, query = {}) {
   const prev = offset > 0 ? `<a class="btn" href="${esc("#/support" + qs({ status: query.status, offset: Math.max(0, offset - limit) }))}">Previous</a>` : "";
   const next = rows.length >= limit ? `<a class="btn" href="${esc("#/support" + qs({ status: query.status, offset: offset + limit }))}">Next</a>` : "";
   const nav = prev || next ? `<nav class="pager" aria-label="Pages">${prev}${next}</nav>` : "";
-  return page("GEPER support", supportContactLine(contact) + errorNotice(data) + filter + list + nav,
-    { actions: `<a class="btn btn-primary" href="#/support/new">New support request</a>`, lede: "Ask GEPER for help with the system. Your requests and their replies are listed here." });
+  return page("GEPER Labs support", supportContactLine(contact) + errorNotice(data) + filter + list + nav,
+    { actions: `<a class="btn btn-primary" href="#/support/new">New support request</a>`, lede: "Ask GEPER Labs for help with the system. Your requests and their replies are listed here." });
 }
 
 export function supportNewHtml(contact, { values = {} } = {}) {
@@ -514,7 +514,7 @@ function chatMessage({ side, who, when, avatar, body, extra = "" }) {
 
 function messageHtml(m) {
   const geper = m.author_kind === "geper";
-  const who = esc(m.author || (geper ? "GEPER support" : "Your hospital"));
+  const who = esc(m.author || (geper ? "GEPER Labs support" : "Your hospital"));
   const when = esc(fmtDateTime(m.created_at));
   if (m.kind === "status_change") {
     return `<li class="chat-event"><p>${who} changed the status from ${esc(labelFor(SUPPORT_STATUS_LABELS, m.from_status))} to ${esc(labelFor(SUPPORT_STATUS_LABELS, m.to_status))}, ${when}.</p>${m.body ? `<p class="chat-event-note">${esc(m.body)}</p>` : ""}</li>`;
@@ -526,9 +526,9 @@ function composer(id, warning) {
   return `<form data-form="support-reply" data-id="${esc(id)}" class="composer" novalidate>
       ${warning}
       <label for="f-body" class="visually-hidden">Your reply</label>
-      <textarea id="f-body" name="body" rows="4" required maxlength="10000" placeholder="Write a reply to GEPER support" aria-describedby="f-body-hint"></textarea>
+      <textarea id="f-body" name="body" rows="4" required maxlength="10000" placeholder="Write a reply to GEPER Labs support" aria-describedby="f-body-hint"></textarea>
       <div class="composer-bar">
-        <p class="hint" id="f-body-hint">GEPER support sees every reply on this request.</p>
+        <p class="hint" id="f-body-hint">GEPER Labs support sees every reply on this request.</p>
         <button type="submit" class="btn btn-primary">Send reply</button>
       </div>
     </form>`;
@@ -558,7 +558,7 @@ export function supportTicketHtml(t, contact) {
   const thread = `<section class="chat" aria-labelledby="chat-title">
       <h2 id="chat-title" class="visually-hidden">Messages</h2>
       <ol class="chat-thread">${opening}${msgs.map(messageHtml).join("")}</ol>
-      ${msgs.length ? "" : `<p class="chat-empty">No replies yet. GEPER support will answer here.</p>`}
+      ${msgs.length ? "" : `<p class="chat-empty">No replies yet. GEPER Labs support will answer here.</p>`}
       ${k.can_reply ? composer(id, warningNotice(k.patient_data_warning || (contact && contact.patient_data_warning))) : `<p class="chat-closed">This request is not open, so it can't take a reply.</p>`}
     </section>`;
   const buttons = [
@@ -775,7 +775,7 @@ export function register(ctx) {
         body.attachment = { file_name: file.name, content_type: file.type, content_base64: await readBase64(file) };
       }
       const made = await call(api.post("/admin/support/tickets", body));
-      flash("Support request sent. GEPER support will reply here.");
+      flash("Support request sent. GEPER Labs support will reply here.");
       go(made && made.ticket_id ? `#/support/${enc(made.ticket_id)}` : "#/support");
     },
     async "support-reply"(v, d) {

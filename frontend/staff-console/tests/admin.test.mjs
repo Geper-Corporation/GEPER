@@ -149,7 +149,7 @@ test("support forms both carry the patient-data warning", () => {
 
 test("support shows a mailto link with the email from the contact response", () => {
   for (const html of [admin.supportListHtml({ tickets: [] }, contact), admin.supportNewHtml(contact), admin.supportTicketHtml(ticket(), contact)]) {
-    assert.match(html, /Email GEPER support at <a href="mailto:support@geper\.in">support@geper\.in<\/a>/);
+    assert.match(html, /Email GEPER Labs support at <a href="mailto:support@geper\.in">support@geper\.in<\/a>/);
   }
 });
 

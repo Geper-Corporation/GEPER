@@ -44,7 +44,7 @@ const CODE_MESSAGES = Object.freeze({
   second_factor_enrolment_required: "Set up your authenticator app to finish signing in.",
   organisation_choice_required: "Choose which hospital you are signing in to.",
   outside_hospital_network: "This is only available on the hospital network.",
-  hospital_network_not_configured: "The hospital network has not been set up yet. Ask your administrator or GEPER support.",
+  hospital_network_not_configured: "The hospital network has not been set up yet. Ask your administrator or GEPER Labs support.",
   step_up_required: "Enter a fresh code from your authenticator app to confirm this change.",
   forbidden_origin: "This page is not on the same address as the API, so the request was refused.",
   review_changed: "The report changed while you were reading it. Reload it before you approve.",

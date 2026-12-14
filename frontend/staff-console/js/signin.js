@@ -43,7 +43,7 @@ function field(name, labelText, { type = "text", autocomplete = "", value = "", 
 
 export function credentialsHtml({ email = "", error = null } = {}) {
   return `<section class="auth-card" aria-labelledby="auth-title">
-    <h1 id="auth-title">Sign in to GEPER Clinical</h1>
+    <h1 id="auth-title">Sign in to GEPER Labs</h1>
     <p class="lede">For hospital staff. Patients use the patient portal.</p>
     ${errorBox(error)}
     <form data-form="login" novalidate>
@@ -142,7 +142,7 @@ export function networkBlockedHtml(code = "outside_hospital_network") {
   return `<section class="auth-card" aria-labelledby="auth-title">
     <h1 id="auth-title">Hospital network only</h1>
     <p class="lede">${notSetUp
-      ? "The hospital network has not been set up for this console yet. Your administrator sets it up, with help from GEPER support at support@geper.in."
+      ? "The hospital network has not been set up for this console yet. Your administrator sets it up, with help from GEPER Labs support at support@geper.in."
       : "The staff console only works on a hospital workstation connected to the hospital network. Open it from a workstation inside the hospital."}</p>
   </section>`;
 }

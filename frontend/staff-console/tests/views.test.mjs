@@ -153,6 +153,11 @@ test("index.html meets the build standards and the copy has no em dashes", () =>
   // GEPER's palette (paper, ink, one blue), shared with Soma and the website.
   assert.match(css, /--paper: #f6f3ec;/);
   assert.match(css, /--accent: #1d4ed8;/);
+  // The GEPER Labs logo is a local file: in the sidebar, on the sign-in card and as the favicon.
+  assert.match(html, /<img src="logo-mark\.png" alt=""/);
+  assert.match(html, /rel="icon" href="favicon\.png"/);
+  assert.match(css, /url\("logo\.png"\)/);
+  for (const f of ["logo.png", "logo-mark.png", "favicon.png"]) assert.ok(readFileSync(join(root, f)).length > 0, f);
   // Nothing from outside: the CSP allows no remote fonts, images or imports.
   assert.doesNotMatch(css, /@import|@font-face|url\(\s*["']?(https?:)?\/\//);
 });

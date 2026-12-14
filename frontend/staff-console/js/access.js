@@ -16,7 +16,7 @@ export const SECTIONS = Object.freeze([
   { id: "documents", label: "Procedure documents", any: ["knowledge.upload", "knowledge.approve", "knowledge.retire"] },
   { id: "admin", label: "Administration", roles: ["administrator"] },
   { id: "audit", label: "Audit and compliance", roles: ["auditor", "legal_and_privacy", "administrator"] },
-  { id: "support", label: "GEPER support", roles: ["administrator"] },
+  { id: "support", label: "GEPER Labs support", roles: ["administrator"] },
 ]);
 
 function norm(s) {

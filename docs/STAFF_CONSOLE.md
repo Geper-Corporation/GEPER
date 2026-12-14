@@ -31,7 +31,7 @@ location /staff/ {
 }
 ```
 
-Copy only `index.html`, `favicon.svg`, `staff.css` and `js/` to the served folder. `tests/` and `package.json` are not needed there.
+Copy only `index.html`, `favicon.png`, `logo.png`, `logo-mark.png`, `staff.css` and `js/` to the served folder. `tests/` and `package.json` are not needed there.
 
 ## What is in this release
 

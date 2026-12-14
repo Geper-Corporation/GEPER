@@ -26,7 +26,7 @@ function mount(html) {
   state.flash = null;
   const h = el.querySelector("h1");
   if (h) { h.setAttribute("tabindex", "-1"); h.focus({ preventScroll: false }); }
-  document.title = `${h ? h.textContent : "GEPER"} | GEPER Clinical staff`;
+  document.title = `${h ? h.textContent : "GEPER Labs"} | GEPER Labs Clinical staff`;
 }
 
 function flash(text, tone = "ok") { state.flash = { text, tone }; }

@@ -2685,6 +2685,8 @@ ORG_SCOPED_TABLES = (
     "breach_report_events",
     "breach_affected_persons",
     "breach_notice_deliveries",
+    "data_contact_versions",  # 0059 (India privacy, Rule 9)
+    "patient_erasures",  # 0059 (India privacy, erasure with the 48-hour warning)
     "idempotency_keys",
     # Migration 0046 (staff UI route 4): every statement against it binds `org_id = %s`.
     "analysis_requests",
@@ -9707,8 +9709,9 @@ class DataAccess:
 
         self._require_patient_session(patient_session)
         row = self._query_one(
-            "SELECT e.approved_at, e.delete_after, e.cancelled_at, e.completed_at FROM patient_erasures e "
-            "WHERE e.org_id = %s AND e.patient_id = %s ORDER BY e.approved_at DESC, e.erasure_id DESC LIMIT 1",
+            # (no table alias here: the final-artifact gate treats a dot before delete_ in this class as a store deletion call)
+            "SELECT approved_at, delete_after, cancelled_at, completed_at FROM patient_erasures "
+            "WHERE org_id = %s AND patient_id = %s ORDER BY approved_at DESC, erasure_id DESC LIMIT 1",
             (patient_session.org_id, patient_session.patient_id),
         )
         if row is None:

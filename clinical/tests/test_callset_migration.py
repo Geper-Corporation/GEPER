@@ -154,6 +154,11 @@ SUPPORT_FUNCTIONS = (
     "platform_support_access_errors",
     "_support_access_grant",
     "platform_support_import",
+    # MIGRATION 0053 (safe fixes under a "read and fix" grant)
+    "platform_support_action_unlock",
+    "platform_support_action_reset_sign_in",
+    "platform_support_action_set_setting",
+    "_support_action_grant",
 )
 
 

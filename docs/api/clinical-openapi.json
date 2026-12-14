@@ -6970,8 +6970,12 @@
       },
       "SupportAccessGrant": {
         "additionalProperties": false,
-        "description": "`extra=\"forbid\"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set).",
+        "description": "`extra=\"forbid\"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set).\n`allow_actions` (default false, read only): true also lets GEPER support unlock a staff account, reset a non-Administrator's sign-in\n(the person is emailed their own link; support never sees a password) and change the hospital's postal address while the grant lives.",
         "properties": {
+          "allow_actions": {
+            "default": false,
+            "title": "Allow Actions"
+          },
           "hours": {
             "title": "Hours"
           }
@@ -6980,8 +6984,13 @@
         "type": "object"
       },
       "SupportAccessView": {
-        "description": "GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data.",
+        "description": "GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data.\n`allows_actions`: the Administrator also allowed the few safe fixes (unlock, sign-in reset, postal address).",
         "properties": {
+          "allows_actions": {
+            "default": false,
+            "title": "Allows Actions",
+            "type": "boolean"
+          },
           "expires_at": {
             "title": "Expires At",
             "type": "string"
@@ -7013,6 +7022,95 @@
           "expires_at"
         ],
         "title": "SupportAccessView",
+        "type": "object"
+      },
+      "SupportActionView": {
+        "description": "One fix GEPER support made on this ticket under a \"read and fix\" grant (migration 0053).",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "new_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Value"
+          },
+          "old_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Value"
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setting"
+          },
+          "target_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Name"
+          },
+          "target_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target User Id"
+          }
+        },
+        "required": [
+          "action_id",
+          "action",
+          "by",
+          "target_user_id",
+          "target_name",
+          "setting",
+          "old_value",
+          "new_value",
+          "created_at"
+        ],
+        "title": "SupportActionView",
         "type": "object"
       },
       "SupportContact": {
@@ -7535,6 +7633,14 @@
                 "type": "null"
               }
             ]
+          },
+          "support_actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SupportActionView"
+            },
+            "title": "Support Actions",
+            "type": "array"
           },
           "ticket_id": {
             "title": "Ticket Id",
@@ -11248,7 +11354,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Let GEPER support read this hospital's settings, users and error log for a few hours (Administrator)",
+        "summary": "Let GEPER support read this hospital's settings, users and error log for a few hours, and optionally make safe fixes (Administrator)",
         "tags": [
           "administration"
         ]

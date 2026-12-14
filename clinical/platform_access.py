@@ -235,6 +235,10 @@ _REASONS = frozenset(
         "support_status_unchanged",
         "support_assignment_unchanged",
         "support_access_not_granted",
+        # migration 0053: safe fixes under a "read and fix" grant
+        "support_actions_not_allowed",
+        "support_action_unchanged",
+        "support_action_target_not_allowed",
         # tickets from hospitals without a live link (clinical/support_exchange.py)
         "invalid_support_file",
         "support_file_signature_invalid",
@@ -1211,6 +1215,39 @@ class PlatformAccess:
     def support_access_errors(self, op: PlatformSession, ticket_id: uuid.UUID, days: int = 7, limit: int = 100) -> List[Dict[str, Any]]:
         self._bound(op)
         return self._value("SELECT platform_support_access_errors(%s, %s, %s)", (ticket_id, days, limit)) or []
+
+    # ── safe fixes (migration 0053): only while the hospital's live grant on THIS ticket allows them ("read and fix"), each with a FRESH
+    # authenticator code (`_step_up`), each in that hospital's audit trail and on the ticket. Never patient records, reports, samples or sign-off;
+    # never a password: a sign-in reset sends the person their own link (clinical/support_actions.py) and the operator never sees it ───────────
+
+    def support_action_unlock(
+        self, op: PlatformSession, ticket_id: uuid.UUID, user_id: uuid.UUID, totp_code: Optional[str]
+    ) -> Dict[str, Any]:
+        self._bound(op)
+        self._step_up(op, totp_code)
+        return self._value("SELECT platform_support_action_unlock(%s, %s)", (ticket_id, user_id))
+
+    def support_action_reset_sign_in(
+        self, op: PlatformSession, ticket_id: uuid.UUID, user_id: uuid.UUID, totp_code: Optional[str]
+    ) -> Tuple[Dict[str, Any], str]:
+        """(the answer, the raw link token). The token goes ONLY into the email to the person (the caller sends it after the commit); it is
+        never answered to the operator, logged or audited, and the database keeps its SHA-256 only."""
+        from clinical import support_actions
+
+        self._bound(op)
+        if not support_actions.can_send_reset():
+            raise PlatformConflictError(support_actions.NEEDS_MAIL)
+        self._step_up(op, totp_code)
+        raw, digest = new_invitation_token()
+        result = self._value("SELECT platform_support_action_reset_sign_in(%s, %s, %s)", (ticket_id, user_id, digest))
+        return result, raw
+
+    def support_action_set_setting(
+        self, op: PlatformSession, ticket_id: uuid.UUID, setting: str, value: Optional[str], totp_code: Optional[str]
+    ) -> Dict[str, Any]:
+        self._bound(op)
+        self._step_up(op, totp_code)
+        return self._value("SELECT platform_support_action_set_setting(%s, %s, %s)", (ticket_id, setting, value))
 
     # ── tickets from hospitals on their own servers (clinical/support_exchange.py): the operator imports the hospital's signed file, and
     # downloads GEPER's signed reply file for it. The signature is checked HERE, with that hospital's key derived from the master key

@@ -462,6 +462,51 @@ class TestSupportAccess:
             span["granted_at"]
         ) == _datetime.timedelta(hours=2)
 
+    def test_read_only_is_the_default_and_read_and_fix_is_a_choice(self, env, make_client):
+        """Migration 0053: the Administrator chooses read only (the default) or read and fix; the choice is shown and audited, and the
+        fixes GEPER makes are listed on the ticket by operator name (never by id)."""
+        hospital = Hospital(env)
+        client = _client(make_client, hospital.session)
+        plain = _raise(client, uuid.uuid4().hex)["ticket_id"]
+        shown = client.post(f"/admin/support/tickets/{plain}/access", json={}).json()
+        assert shown["support_access"]["allows_actions"] is False and shown["support_actions"] == []
+
+        ticket = _raise(client, uuid.uuid4().hex)["ticket_id"]
+        since = env.last_log()
+        granted = client.post(f"/admin/support/tickets/{ticket}/access", json={"allow_actions": True})
+        assert granted.status_code == 200, granted.text
+        grant = granted.json()["support_access"]
+        assert grant["allows_actions"] is True
+        row = env.audit(hospital.org, "support_access_granted", since)
+        assert row and (row[0][5] or {}).get("allows_actions") is True
+
+        operator = uuid.uuid4()
+        env.execute(
+            "INSERT INTO platform_operators (operator_id, email, display_name, role, bootstrap_origin) VALUES (%s, %s, 'Ravi', 'operator', TRUE)",
+            (operator, f"op-{uuid.uuid4().hex[:8]}@platform.test"),
+        )
+        env.execute(
+            "INSERT INTO support_access_actions (org_id, ticket_id, grant_id, action, operator_id, operator_name, setting, old_value, new_value, "
+            "created_at) VALUES (%s, %s, %s, 'setting_changed', %s, 'Ravi', 'city', NULL, 'Chennai', now())",
+            (hospital.org, ticket, grant["grant_id"], operator),
+        )
+        view = client.get(f"/admin/support/tickets/{ticket}")
+        assert view.status_code == 200
+        actions = view.json()["support_actions"]
+        assert [(a["action"], a["by"], a["setting"], a["new_value"]) for a in actions] == [
+            ("setting_changed", "GEPER support (Ravi)", "city", "Chennai")
+        ]
+        assert str(operator) not in view.text
+
+    def test_the_read_and_fix_choice_is_checked(self, env, make_client):
+        hospital = Hospital(env)
+        client = _client(make_client, hospital.session)
+        ticket = _raise(client, uuid.uuid4().hex)["ticket_id"]
+        for value in ("yes", 1, None, "true"):
+            refused = client.post(f"/admin/support/tickets/{ticket}/access", json={"allow_actions": value})
+            assert refused.status_code == 400 and refused.json()["code"] == st.INVALID_ALLOW_ACTIONS, (value, refused.text)
+        assert env.scalar("SELECT count(*) FROM support_access_grants WHERE ticket_id = %s", (ticket,)) == 0
+
     def test_the_length_is_checked(self, env, make_client):
         hospital = Hospital(env)
         client = _client(make_client, hospital.session)

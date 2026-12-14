@@ -10,7 +10,8 @@ THE SUPPORT CONTACT. `CLINICAL_SUPPORT_EMAIL` is the address a hospital's Admini
 
 SUPPORT ACCESS. On one open ticket an Administrator may let GEPER support READ that hospital's settings, staff accounts and error log for a
 few hours (`CLINICAL_SUPPORT_ACCESS_HOURS`, default 4, at most 24), and end it at any time; closing the ticket ends it too. Patient records,
-reports and samples are never reachable this way (migration 0049, `platform_support_access_*`).
+reports and samples are never reachable this way (migration 0049, `platform_support_access_*`). When granting, the Administrator may also
+allow a few safe fixes ("read and fix", migration 0053, clinical/support_actions.py); read only stays the default.
 
 OFFLINE INSTALLS. `CLINICAL_SUPPORT_TICKETS` is one of:
   * `on` (the default): tickets live on GEPER's shared servers, where GEPER support works them directly.
@@ -76,6 +77,7 @@ ALREADY_CLOSED = "support_ticket_already_closed"
 NOT_REOPENABLE = "support_ticket_not_reopenable"
 REOPEN_WINDOW_PASSED = "support_reopen_window_passed"
 INVALID_ACCESS_HOURS = "invalid_support_access_hours"
+INVALID_ALLOW_ACTIONS = "invalid_support_allow_actions"
 ACCESS_ALREADY_GRANTED = "support_access_already_granted"
 ACCESS_NOT_ACTIVE = "support_access_not_active"
 ACCESS_TICKET_NOT_OPEN = "support_access_ticket_not_open"
@@ -105,6 +107,7 @@ MESSAGES = {
     NOT_REOPENABLE: "Only a resolved or closed ticket can be reopened.",
     REOPEN_WINDOW_PASSED: f"This ticket was resolved or closed more than {REOPEN_WINDOW_DAYS} days ago. Raise a new ticket instead.",
     INVALID_ACCESS_HOURS: f"Support access lasts a whole number of hours from 1 to {MAX_ACCESS_HOURS}.",
+    INVALID_ALLOW_ACTIONS: "allow_actions is true (read and fix) or false (read only).",
     ACCESS_ALREADY_GRANTED: "GEPER support already has access on this ticket. End it first to grant it again.",
     ACCESS_NOT_ACTIVE: "GEPER support has no access on this ticket to end.",
     ACCESS_TICKET_NOT_OPEN: "Support access can be granted only while the ticket is open with GEPER.",
@@ -132,6 +135,7 @@ BAD_REQUEST_CODES = frozenset(
         ATTACHMENT_TOO_LARGE,
         ATTACHMENT_TYPE_REFUSED,
         INVALID_ACCESS_HOURS,
+        INVALID_ALLOW_ACTIONS,
         INVALID_FILE,
         BAD_SIGNATURE,
         WRONG_HOSPITAL,

@@ -207,7 +207,7 @@ class TestNoTenantFunction:
         # 37 since 0044 (five hospital directory listing functions); 32 since 0037 (platform_set_organisation_timezone); 31 since 0025: the 22 of WP1b plus the 8 ONB-41 credential-verifier functions plus the ONB-51 read
         # 46 since 0049 (six GEPER support ticket functions and three support-access reads)
         # 47 with platform_support_import (offline ticket files)
-        assert len(platform) == 47 and len(others) >= 40, (len(platform), len(others))
+        assert len(platform) == 50 and len(others) >= 40, (len(platform), len(others))
         for _name, ident, _args in platform:
             assert conn.execute(
                 "SELECT has_function_privilege(current_user, %s::regprocedure, 'EXECUTE')", (ident,)

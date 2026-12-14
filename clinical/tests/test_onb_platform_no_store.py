@@ -26,7 +26,7 @@ class TestNoStore:
     def test_secret_bearing_and_refusal_responses_are_never_cacheable(self, stack):
         a1 = stack.admin("nostore-one")
         a2 = stack.admin("nostore-two")
-        op = stack.operator(a1, a2, "nostore-three")
+        op = stack.operator(a1, a2, "nostore-three", role="support_admin")  # hospital setup is a support admin's (0054)
         client = op.client
 
         # a refusal (no cookie) is also no-store

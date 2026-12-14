@@ -38,7 +38,7 @@ def stack():
 def cast(stack):
     a1 = stack.admin("fc-one")
     a2 = stack.admin("fc-two")
-    return a1, a2, stack.operator(a1, a2, "fc-op")
+    return a1, a2, stack.operator(a1, a2, "fc-op", role="support_admin")  # sets up hospitals: a support admin (0054)
 
 
 def digest(su):
@@ -303,7 +303,7 @@ class TestDatabaseLayer:
         self, stack, cast
     ):
         a1, a2, _ = cast
-        victim = stack.operator(a1, a2, "disabled-midway", role="support_agent")
+        victim = stack.operator(a1, a2, "disabled-midway", role="support_admin")
         token = login_token(victim)
         before = digest(stack.su)
         with stack.access() as access:

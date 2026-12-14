@@ -332,7 +332,7 @@ class TestTheBindingIsPerTransactionAndTheActorIsTheBoundOperator:
 
     def test_an_operator_disabled_inside_the_bound_transaction_loses_the_authority_at_once(self, world, ops):
         conn = world.conn
-        op = new_operator(conn, role="support_agent")
+        op = new_operator(conn, role="support_admin")  # registers a hospital: a support admin's act (0054)
         token = new_platform_session(conn, op)
         with platform_conn(token) as c:
             assert (
@@ -406,9 +406,17 @@ class TestOperatorAdminActsAreRefusedToAPlainOperator:
             _err(_call(c, name, *ADMIN_ONLY[name]), "42501", "needs a support admin")
         assert digest(world.conn, ("platform_operators",)) == before
 
-    def test_a_plain_operator_may_register_and_invite_which_are_the_operator_acts(self, world, ops):
+    def test_hospital_setup_is_a_support_admins_and_a_support_agent_is_refused_it(self, world, ops):
+        """Migration 0054 (Kislay's choice): registering and inviting set up a whole hospital, so only a support admin may."""
         with platform_conn(ops.tp) as c:
-            org = run(c, "SELECT public.platform_register_organisation('Plain Operator Hospital', NULL, '{}'::jsonb)")
+            _err(
+                run(c, "SELECT public.platform_register_organisation('Plain Operator Hospital', NULL, '{}'::jsonb)"),
+                "42501",
+                "role_not_permitted",
+            )
+            c.rollback()
+        with platform_conn(ops.t1) as c:
+            org = run(c, "SELECT public.platform_register_organisation('Admin Hospital', NULL, '{}'::jsonb)")
             assert org[0] == "ok"
             c.rollback()
 

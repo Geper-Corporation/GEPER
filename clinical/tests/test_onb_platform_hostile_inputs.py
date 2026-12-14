@@ -36,7 +36,7 @@ DATABASE_WORDS = re.compile(
 def stack():
     s = PlatformStack()
     a1, a2 = s.admin("hostile-one"), s.admin("hostile-two")
-    s.cast = (a1, a2, s.operator(a1, a2, "hostile-op"))
+    s.cast = (a1, a2, s.operator(a1, a2, "hostile-op", role="support_admin"))
     yield s
     s.close()
 

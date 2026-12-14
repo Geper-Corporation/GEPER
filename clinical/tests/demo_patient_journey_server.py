@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT))
 HOSPITAL = "Sunrise Genomics Hospital (demo)"
 DOMAIN = "sunrise-demo.invalid"
 PASSWORD = "Demo-Sunrise-2026!"
+DEMO_COMPUTER_CODE = "DEMK-WRKS-TN23"  # DEMO ONLY: used when DEMO_REGISTERED_COMPUTERS=1
 PANEL_TEST = "Hereditary Breast and Ovarian Cancer panel"
 PANEL_GENES = ("BRCA1", "BRCA2")
 
@@ -236,6 +237,19 @@ def main() -> int:
         users[key] = {"email": email, "name": name, "roles": list(roles), "user_id": user_id}
     conn.commit()
     sess = {key: dao.login(u["email"], org_id, PASSWORD) for key, u in users.items()}
+
+    if os.environ.get("DEMO_REGISTERED_COMPUTERS") == "1":
+        # DEMO ONLY: the demo has no authenticator app, so an Administrator cannot pass the fresh-code step to add a computer.
+        # Seed one WAITING computer with a known code so the sign-in page's "Register this computer" can be shown live.
+        from clinical import staff_computers as _sc
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO staff_computers (org_id, computer_id, name, code_hash, code_expires_at, added_by, added_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (org_id, uuid.uuid4(), "Demo workstation", _sc.code_hash(DEMO_COMPUTER_CODE), t0 + dt.timedelta(hours=8), users["admin"]["user_id"], t0),
+            )
+        conn.commit()
+        print(f"  registered-computer gate ON; registration code for the demo workstation: {DEMO_COMPUTER_CODE} (valid 8 hours)", flush=True)
 
     test_id = uuid.uuid4()
     with conn.cursor() as cur:

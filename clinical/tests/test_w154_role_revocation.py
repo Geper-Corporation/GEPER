@@ -560,7 +560,10 @@ class TestTheProductionWriterExists:
         # LIKE reader of the same predicate -- it COUNTS the organisation's active Administrators before `revoke_role` / `set_user_disabled` may remove one.
         # It enforces nothing on the request path (it only refuses an act that would leave the organisation with none), so the two sites that ENFORCE
         # authorisation on this state are still the two that always did. Re-authored, not loosened: the census still names every reader.
+        # MIGRATION 0052 (asking an Administrator): `_administrator_rows` is a fourth DISPLAY-ONLY reader -- it lists the organisation's live
+        # Administrators so staff can see whom to ask and so a request's emails reach them. It grants and refuses nothing.
         assert _revocation_readers() == [
+            ("data_access.py", "_administrator_rows"),
             ("data_access.py", "_get_actor_role"),
             ("data_access.py", "_guard_last_administrator"),
             ("data_access.py", "_staff_directory_roles"),

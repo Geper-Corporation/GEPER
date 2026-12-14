@@ -1,6 +1,6 @@
 ---
 title: An analysis is stuck or has failed
-status: draft
+status: approved
 ---
 
 # An analysis is stuck or has failed

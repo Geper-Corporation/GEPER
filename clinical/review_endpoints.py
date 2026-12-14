@@ -896,6 +896,16 @@ def release_report(
         )
     except ValueError as exc:
         raise _bad_request(exc)
+    # After the release committed: tell the patient that something new is waiting (no detail of the report; clinical/patient_notices.py).
+    # Never turns the release into an error.
+    try:
+        from clinical import patient_notices
+
+        if patient_notices.enabled():
+            targets = dao.patient_report_notice_targets(session, target)
+            patient_notices.notify_report_ready(targets["addresses"], targets["organisation_name"])
+    except Exception:  # noqa: BLE001
+        pass
     return ReleaseRecorded(release_id=str(release_id))
 
 

@@ -63,6 +63,7 @@ import ipaddress
 import os
 import threading
 import time
+import secrets
 import uuid
 from typing import Deque, Dict, Optional
 
@@ -80,6 +81,7 @@ from clinical.data_access import (
     DataAccess,
     InvalidInvitationError,
     InvalidPasswordError,
+    NotFoundError,
     OnboardingConflictError,
     OnboardingInputError,
     OrganisationChoiceRequiredError,
@@ -87,7 +89,7 @@ from clinical.data_access import (
     StaffComputerError,
     StaffNetworkRefusedError,
 )
-from clinical.endpoints import _SESSION_COOKIE, _anonymous_refusal, _get_auth_data_access
+from clinical.endpoints import _SESSION_COOKIE, _anonymous_refusal, _clear_session_cookie, _get_auth_data_access
 from clinical.portal_endpoints import _PATIENT_SESSION_COOKIE
 from clinical.route_classes import NoEchoRoute, PrivateRoute
 
@@ -976,6 +978,115 @@ def submit_sign_in_code(
     _set_session_cookie(response, _PATIENT_SESSION_COOKIE, session_value, path="/portal")
     if payload.trust_device:
         _set_second_step_cookie(response, _DEVICE_COOKIE, sign_in_code.trust_note(account), "lax", sign_in_code.TRUST_SECONDS)
+    return response
+
+
+# ─── "Forgot my password" (patients only) ─────────────────────────────────────
+#
+# Step 1 e-mails a code to the address the patient types, IF it is a usable patient account; the answer is the same 202 either way, and a
+# challenge cookie is set either way, so the answer says nothing about whether the address has an account. Step 2 takes the code and the new
+# password: the code is checked first and spent only once the password has been stored. Every live session of the account then ends; no
+# session is opened (the patient signs in with the new password). The code store, its throttle (five codes per account in ten minutes) and
+# its single use are `clinical/sign_in_code.py`'s. Off (503 `reset_not_available`) unless e-mail is configured.
+
+_RESET_COOKIE = "geper_portal_reset"
+
+
+class PatientPasswordResetStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)
+
+
+class PatientPasswordResetCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=1, max_length=12)
+    new_password: str = Field(min_length=1, max_length=1024)
+    org_id: Optional[uuid.UUID] = None
+
+
+@_portal_login_router.post(
+    "/portal/password-reset",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="A patient who forgot their password asks for a code (the same answer whether or not the address has an account)",
+    responses={503: {"description": "`reset_not_available`: e-mail is not set up here"}, 429: {"description": "Too many attempts"}},
+)
+def start_patient_password_reset(
+    payload: PatientPasswordResetStartRequest,
+    request: Request,
+    _throttle: None = Depends(_rate_limit_login),
+    dao: DataAccess = Depends(_get_auth_data_access),
+) -> Response:
+    if not sign_in_code.mail_enabled():
+        return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": "reset_not_available"})
+    address = payload.email.strip().lower()
+    accounts = dao.patient_reset_accounts(address)
+    challenge = secrets.token_urlsafe(32)  # a decoy unless a code is really sent: the cookie is set either way
+    if accounts:
+        try:
+            challenge = sign_in_code.hold(address, f"reset:{address}", accounts[0]["email"], purpose="password_reset")
+        except sign_in_code.CodeNotSent:
+            pass  # throttled or not sendable: the answer is the same, and no code arrives
+    response = JSONResponse(status_code=status.HTTP_202_ACCEPTED, content={"detail": "code_sent_if_account"})
+    _set_second_step_cookie(response, _RESET_COOKIE, challenge, "strict", sign_in_code.CODE_SECONDS)
+    return response
+
+
+@_portal_login_router.post(
+    "/portal/password-reset/complete",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="The e-mailed code and the new password: the password is changed and every session of the account ends",
+    responses={
+        204: {"description": "Changed; sign in with the new password"},
+        400: {"description": "`code_expired` (ask for a new code), or the new password is refused (the reason)"},
+        401: {"description": "`wrong_code`"},
+        409: {"description": "`organisation_choice_required` (with `organisations`): the address has accounts at several hospitals"},
+        429: {"description": "Too many attempts"},
+    },
+)
+def complete_patient_password_reset(
+    payload: PatientPasswordResetCompleteRequest,
+    request: Request,
+    _throttle: None = Depends(_rate_limit_login),
+    dao: DataAccess = Depends(_get_auth_data_access),
+) -> Response:
+    challenge = request.cookies.get(_RESET_COOKIE, "")
+    try:
+        address, account = sign_in_code.redeem(challenge, payload.code, consume=False)
+    except sign_in_code.CodeWrong:
+        return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"detail": "wrong_code"})
+    except sign_in_code.CodeSpent:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": "code_expired"})
+    if not account.startswith("reset:"):  # a sign-in code is never a reset code
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": "code_expired"})
+    accounts = dao.patient_reset_accounts(address)
+    if payload.org_id is not None:
+        accounts = [a for a in accounts if a["org_id"] == payload.org_id]
+    if not accounts:
+        sign_in_code.forget(challenge)
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": "code_expired"})
+    if len(accounts) > 1:
+        # only after the mailbox was proven, as at sign-in: the person picks the hospital, nothing is chosen for them
+        return JSONResponse(
+            status_code=status.HTTP_409_CONFLICT,
+            content={
+                "detail": "organisation_choice_required",
+                "organisations": [{"org_id": str(a["org_id"]), "name": a["org_name"]} for a in accounts],
+            },
+        )
+    try:
+        dao.reset_own_patient_password_by_code(
+            accounts[0]["patient_login_id"], accounts[0]["org_id"], payload.new_password, ip_address=_client_ip(request)
+        )
+    except (InvalidPasswordError, ValueError) as exc:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": str(exc)})
+    except NotFoundError:
+        sign_in_code.forget(challenge)
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": "code_expired"})
+    sign_in_code.forget(challenge)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_session_cookie(response, _RESET_COOKIE, path="/portal")
     return response
 
 

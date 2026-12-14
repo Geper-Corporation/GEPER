@@ -556,7 +556,7 @@ class TestTheNewFunctionsHaveExactlyTheDesignedExecuteGrants:
             len(PLATFORM_FUNCTIONS) == 50  # +3 safe fixes (0053); +1 platform_support_import (offline ticket files); +9 GEPER support (0049: six for tickets, three support-access reads); +5 directory listing (0044); +1 for 0037 (platform_set_organisation_timezone); 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
             and len(TENANT_FUNCTIONS) == 5
             and len(AUTH_FUNCTIONS) == 3
-            and len(INTERNAL_FUNCTIONS) == 21  # +1 the fix gate (0053); +3 GEPER support helpers (0049)
+            and len(INTERNAL_FUNCTIONS) == 23  # +2 the support team permission table and its gate (0054); +1 the fix gate (0053); +3 GEPER support helpers (0049)
         )
 
     def test_each_new_function_is_executable_by_exactly_its_designed_role_and_public_holds_none(self, world):

@@ -240,7 +240,7 @@ class TestPlatformAccessValidation:
         from clinical.platform_access import PlatformAccess, PlatformInvalidError
 
         class _Op:
-            pass
+            role = "support_agent"  # migration 0054: setting a zone needs a role that sets up hospitals
 
         access = PlatformAccess.__new__(PlatformAccess)
         access._bound = lambda op: None  # the zone check is the unit under test; binding is covered elsewhere

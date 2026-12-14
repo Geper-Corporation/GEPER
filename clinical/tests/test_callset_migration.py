@@ -153,6 +153,7 @@ SUPPORT_FUNCTIONS = (
     "platform_support_access_users",
     "platform_support_access_errors",
     "_support_access_grant",
+    "platform_support_import",
 )
 
 

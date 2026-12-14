@@ -646,7 +646,8 @@ TOOL_REGISTRY.add(
 # makes a draft: the Administrator raises the ticket with their own button.
 TOOL_REGISTRY.add(
     "search_geper_help",
-    "Search GEPER's help notes (sign-in problems, support tickets, the knowledge base, Soma itself). "
+    "Search GEPER's approved help notes (sign-in, staff accounts, the network block, analyses, reports, updates, "
+    "support access, support tickets, the knowledge base, Soma itself). "
     "Returns numbered passages [H1], [H2] ... to cite.",
     {"type": "object", "properties": {
         "query": {"type": "string", "description": "The problem in a few words."},
@@ -829,7 +830,8 @@ GEPER SUPPORT RULES (hospital Administrators):
 50. When someone describes a problem with GEPER or Soma (signing in,
     reports, samples, the knowledge base, Soma itself), first search
     search_geper_help and walk them through the steps it gives, citing
-    [H1], [H2] ... as numbered. Say that the help notes are drafts.
+    [H1], [H2] ... as numbered. Answer ONLY from what the notes say; never
+    guess how GEPER works. If the tool says a passage is a draft, say so.
 51. Ask whether that solved it. Only when they say it did not, or the notes
     have nothing that fits, offer a support ticket. Call
     draft_support_ticket when they agree.

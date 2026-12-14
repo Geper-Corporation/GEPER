@@ -381,6 +381,13 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/admin/support/tickets/{_UNKNOWN_UUID}/reopen", None),
     ("POST", f"/admin/support/tickets/{_UNKNOWN_UUID}/access", {}),
     ("POST", f"/admin/support/tickets/{_UNKNOWN_UUID}/access/revoke", None),
+    ("GET", f"/admin/support/tickets/{_UNKNOWN_UUID}/export", None),
+    ("POST", "/admin/support/import-reply", {"file": "{}"}),
+    ("POST", "/admin/support/sync", None),
+    # Migration 0051 (hospital network only): the Administrator's list of staff networks, behind the same staff session dependency.
+    ("GET", "/admin/network-ranges", None),
+    ("POST", "/admin/network-ranges", {"cidr": "10.20.0.0/16", "label": "Ward", "totp_code": "123456"}),
+    ("POST", f"/admin/network-ranges/{_UNKNOWN_UUID}/remove", None),
 )
 
 # The administrative paths whose role gate is NOT Administrator. The fixture
@@ -1868,8 +1875,9 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 142: 136 + the patient MRN route (`PUT /clinic/patients/{patient_id}/mrn`) + Soma's knowledge base (migration 0047: search, upload, approve, list, retire).
         # 143: 142 + correcting a patient's details (`PATCH /clinic/patients/{patient_id}`).
         # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
+        # 162: 159 + the three hospital-network routes (migration 0051).
         # 156: 146 + the ten GEPER support routes (migration 0049, `/admin/support`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 156, "a staff route left the list without being probed"
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 162, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1904,7 +1912,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1248, observed  # 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1296, observed  # 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2009,11 +2017,22 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("GET", "/admin/support/contact"): 200,  # migration 0049: the GEPER support contact (no target)
                 ("GET", "/admin/support/tickets"): 200,  # migration 0049: the organisation's own tickets (no target)
                 ("POST", "/admin/support/tickets"): 201,  # migration 0049: raising a ticket names no target; it creates one
+                # offline ticket files: refused with 409 on an installation with a live link (the default), before any target is looked up
+                ("GET", f"/admin/support/tickets/{_UNKNOWN_UUID}/export"): 409,
+                ("POST", "/admin/support/import-reply"): 409,
+                ("POST", "/admin/support/sync"): 409,
+                ("GET", "/admin/network-ranges"): 200,  # migration 0051: the organisation's own list (no target)
             }
             if (method, path) in own_shape:
                 made = _call(client, method, path, credential, body)
                 assert (made.status_code, made.content) != THE_REFUSAL, (path, made.text)
                 assert made.status_code == own_shape[(method, path)], (method, path, made.text)
+                continue
+            if (method, path) == ("POST", "/admin/network-ranges"):
+                # Migration 0051. Adding a staff network needs a fresh code, which this Administrator (no enrolled authenticator) cannot give.
+                needs_code = _call(client, method, path, credential, body)
+                assert (needs_code.status_code, needs_code.content) != THE_REFUSAL, needs_code.text
+                assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), needs_code.text
                 continue
             if method == "PUT" and path == "/admin/organisation/retention-policy":
                 # ONB-53 (option C). Like the password-reset invitation, it needs a fresh code, which this Administrator (no enrolled authenticator) cannot give.

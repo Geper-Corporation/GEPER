@@ -1237,6 +1237,8 @@ class SupportMessageOut(BaseModel):
     author_operator_id: Optional[uuid.UUID] = None
     author_name: Optional[str] = None
     created_at: _dt.datetime
+    #: copied in from the hospital's signed file (a hospital on its own servers): the author is known by name only
+    imported: bool = False
 
 
 class SupportTicketSummaryOut(BaseModel):
@@ -1256,6 +1258,8 @@ class SupportTicketSummaryOut(BaseModel):
     assigned_name: Optional[str] = None
     has_attachment: bool
     reply_count: int
+    #: when the ticket was first imported from an offline hospital's file, or null for a ticket raised on GEPER's servers
+    imported_at: Optional[_dt.datetime] = None
 
 
 class SupportTicketListOut(BaseModel):
@@ -1279,6 +1283,8 @@ class SupportTicketOut(BaseModel):
     assigned_operator_id: Optional[uuid.UUID] = None
     assigned_name: Optional[str] = None
     assigned_at: Optional[_dt.datetime] = None
+    #: when the ticket was first imported from an offline hospital's file (answer it with a reply file), or null
+    imported_at: Optional[_dt.datetime] = None
     attachment: Optional[SupportAttachmentOut] = None
     messages: List[SupportMessageOut]
     #: the hospital's live grant of read access on this ticket, or null (then the `/access/*` reads are 403 `support_access_not_granted`)
@@ -1360,9 +1366,11 @@ def _support_reference(ticket_id: Any) -> str:
 
 def _support_ticket(row: Dict[str, Any], notice: Optional[str] = None) -> SupportTicketOut:
     """The answer. After a change (`notice` names the event) the hospital's email goes out first (clinical/support_mail.py: the change has
-    committed, the send runs in the background and never fails the request); `notify_email` is used for that only and never answered."""
+    committed, the send runs in the background and never fails the request); `notify_email` is used for that only and never answered.
+    On an imported ticket of a hospital on the approved link, GEPER's new signed reply file is left for that hospital to fetch."""
     if notice is not None:
         support_mail.notify(notice, row)
+        _leave_reply_for_link(row)
     return SupportTicketOut(**support_mail.strip_notice_fields(row), reference=_support_reference(row["ticket_id"]))
 
 
@@ -1533,3 +1541,176 @@ def support_access_errors(
     with _operator(token) as (access, op):
         rows = access.support_access_errors(op, ticket_id, days, limit)
     return SupportAccessErrorListOut(errors=[SupportAccessErrorOut(**r) for r in rows])
+
+
+# ── tickets from hospitals on their own servers (clinical/support_exchange.py) ─────────────────────────────────────────────────────────
+#
+# The hospital's Administrator emails a signed ticket file to support@geper.in (or, on the approved link, it waits in the inbox below).
+# The operator imports it; the answer goes back as a signed reply file. Signatures are checked before anything is written.
+
+_EXCHANGE_REFUSALS: Dict[Union[int, str], Dict[str, Any]] = {
+    401: {"description": "Authentication failed"},
+    404: {"description": "No such ticket"},
+    409: {"description": "`support_file_conflict` / `support_ticket_not_imported` / `support_exchange_not_set_up`"},
+    422: {"description": "`invalid_support_file` / `support_file_signature_invalid` / `support_file_wrong_direction` / "
+          "`support_file_unknown_hospital`"},
+}
+
+
+class SupportFileIn(_Body):
+    #: the hospital's file: the JSON object itself, or its text (or base64 of it)
+    file: Any = None
+
+
+class SupportImportOut(BaseModel):
+    ticket: SupportTicketOut
+    created: bool
+    messages_added: int
+
+
+class SupportInboxItemOut(BaseModel):
+    name: str
+    org_id: uuid.UUID
+    organisation_name: Optional[str] = None
+    ticket_id: Optional[uuid.UUID] = None
+    reference: Optional[str] = None
+    subject: Optional[str] = None
+    issued_at: Optional[str] = None
+
+
+class SupportInboxOut(BaseModel):
+    files: List[SupportInboxItemOut]
+
+
+class SupportInboxImportOut(BaseModel):
+    imported: int
+    refused: int
+    tickets: List[SupportTicketOut]
+
+
+def _leave_reply_for_link(row: Dict[str, Any]) -> None:
+    """Best effort: never fails the operator's request (the operator can still download the reply file and email it)."""
+    from clinical import support_exchange as sx
+
+    try:
+        if not row.get("imported_at") or str(row.get("org_id")) not in sx.linked_orgs():
+            return
+        key = sx.geper_key_for(row["org_id"])
+        if key is not None:
+            sx.outbox_save(sx.reply_file(row, key))
+    except Exception:  # noqa: BLE001 - a full disk or a bad setting must not undo a committed reply
+        logging.getLogger(__name__).warning("support link: the reply file was not left for the hospital")
+
+
+def _imported(row: Dict[str, Any]) -> SupportImportOut:
+    created = bool(row.pop("import_created", False))
+    added = int(row.pop("import_messages_added", 0) or 0)
+    return SupportImportOut(ticket=_support_ticket(row), created=created, messages_added=added)
+
+
+@router.post(
+    "/support/import",
+    response_model=SupportImportOut,
+    summary="Import an offline hospital's signed ticket file (creates the ticket, or adds the hospital's newer replies)",
+    responses=_EXCHANGE_REFUSALS,
+)
+def import_support_ticket(payload: SupportFileIn, token: Optional[str] = Depends(_cookie)) -> SupportImportOut:
+    with _operator(token) as (access, op):
+        row = access.import_support_ticket(op, payload.file)
+    return _imported(row)
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/reply-file",
+    summary="GEPER's signed reply file for an imported ticket, to email to the hospital (audited read)",
+    responses={**_EXCHANGE_REFUSALS, 200: {"content": {"application/json": {}}}},
+    response_class=Response,
+)
+def support_reply_file(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> Response:
+    from clinical import support_exchange as sx
+
+    with _operator(token) as (access, op):
+        payload = access.support_reply_file(op, ticket_id)
+    return Response(
+        content=sx.encode(payload),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{sx.file_name(payload)}"', "X-Content-Type-Options": "nosniff", **_NO_STORE},
+    )
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/help-note-draft",
+    summary="A draft Soma help note from a solved ticket, for GEPER to edit and approve (audited read)",
+    responses={409: {"description": "`support_ticket_not_solved`"}, 200: {"content": {"text/markdown": {}}}},
+    response_class=Response,
+)
+def support_help_note_draft(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> Response:
+    with _operator(token) as (access, op):
+        text = access.support_help_note_draft(op, ticket_id)
+    return Response(
+        content=text,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="help-note-{ticket_id}.md"', "X-Content-Type-Options": "nosniff", **_NO_STORE},
+    )
+
+
+@router.get(
+    "/support/inbox",
+    response_model=SupportInboxOut,
+    summary="Ticket files delivered over the approved link, waiting to be imported",
+    responses={401: {"description": "Authentication failed"}},
+)
+def support_inbox(token: Optional[str] = Depends(_cookie)) -> SupportInboxOut:
+    from clinical import support_exchange as sx
+
+    with _operator(token):
+        items = sx.inbox_list()
+    out = []
+    for item in items:
+        data = item["data"]
+        ticket = data.get("ticket") or {}
+        try:
+            ticket_id = uuid.UUID(str(ticket.get("ticket_id")))
+        except ValueError:
+            ticket_id = None
+        out.append(
+            SupportInboxItemOut(
+                name=item["name"],
+                org_id=data["org_id"],
+                organisation_name=data.get("organisation_name") if isinstance(data.get("organisation_name"), str) else None,
+                ticket_id=ticket_id,
+                reference=_support_reference(ticket_id) if ticket_id else None,
+                subject=str(ticket.get("subject"))[:200] if ticket.get("subject") else None,
+                issued_at=str(data.get("issued_at"))[:40] if data.get("issued_at") else None,
+            )
+        )
+    return SupportInboxOut(files=out)
+
+
+@router.post(
+    "/support/inbox/import",
+    response_model=SupportInboxImportOut,
+    summary="Import every ticket file waiting in the link inbox (each one checked and audited; a refused file is set aside)",
+    responses={401: {"description": "Authentication failed"}},
+)
+def import_support_inbox(token: Optional[str] = Depends(_cookie)) -> SupportInboxImportOut:
+    from clinical import support_exchange as sx
+
+    imported: List[SupportTicketOut] = []
+    refused = 0
+    for item in sx.inbox_list():
+        try:
+            with _operator(token) as (access, op):
+                row = access.import_support_ticket(op, item["data"])
+        except HTTPException as exc:
+            if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_429_TOO_MANY_REQUESTS, status.HTTP_503_SERVICE_UNAVAILABLE):
+                raise
+            refused += 1
+            sx.inbox_set_aside(item["path"])
+            continue
+        imported.append(_imported(row).ticket)
+        sx.inbox_done(item["path"])
+    if not imported and not refused:
+        with _operator(token):
+            pass  # an empty inbox still needs a signed-in operator
+    return SupportInboxImportOut(imported=len(imported), refused=refused, tickets=imported)

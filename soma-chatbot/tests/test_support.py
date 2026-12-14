@@ -95,25 +95,33 @@ class RedactionTests(unittest.TestCase):
 
 
 class HelpNoteTests(unittest.TestCase):
-    def test_every_note_is_a_marked_draft_with_no_patient_data(self):
-        passages = support.load_help()
-        self.assertTrue(passages)
-        for passage in passages:
-            self.assertEqual(passage["status"], "draft", passage["file"])
+    def setUp(self):
+        self.drafts = support.load_help(include_drafts=True)
+
+    def test_every_note_has_a_status_and_no_patient_data(self):
+        self.assertGreaterEqual(len({p["file"] for p in self.drafts}), 10)
+        for passage in self.drafts:
+            self.assertIn(passage["status"], ("draft",) + support.APPROVED, passage["file"])
             self.assertEqual(support.redact(passage["text"])[1], 0, passage["text"])
 
-    def test_search_finds_the_right_note(self):
-        found = support.find_help("a staff member is locked out after a wrong password")
-        self.assertIn("Locked out", found[0]["heading"])
-        self.assertIn("support@geper.in", " ".join(p["text"] for p in support.find_help("support email phone")))
-        self.assertEqual(support.find_help("the and of"), [])
+    def test_only_approved_notes_reach_a_hospital(self):
+        approved = support.load_help(include_drafts=False)
+        self.assertTrue(all(p["status"] in support.APPROVED for p in approved))
+        self.assertFalse(support.drafts_allowed({}))
+        self.assertTrue(support.drafts_allowed({support.DRAFTS_ENV: "on"}))
 
-    def test_tool_numbers_passages_and_says_they_are_drafts(self):
+    def test_search_finds_the_right_note(self):
+        found = support.find_help("a staff member is locked out after a wrong password", self.drafts)
+        self.assertIn("Locked out", found[0]["heading"])
+        self.assertIn("support@geper.in", " ".join(p["text"] for p in support.find_help("support email phone", self.drafts)))
+        self.assertEqual(support.find_help("the and of", self.drafts), [])
+
+    def test_tool_numbers_passages_and_says_when_they_are_drafts(self):
         with support.turn(False):
-            text = support.search_geper_help("locked out password")
+            text = support.search_geper_help("locked out password", self.drafts)
             numbered = support.turn_help()
         self.assertIn("[H1]", text)
-        self.assertIn("DRAFT", text)
+        self.assertIn("DRAFTS", text)
         self.assertIn("H1", numbered)
         self.assertEqual(support.validate_help_citations("Unlock it [H1] [H7].", numbered).split("\n")[0],
                          "Unlock it [H1].")

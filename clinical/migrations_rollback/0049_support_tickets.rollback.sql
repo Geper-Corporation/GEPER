@@ -8,6 +8,7 @@ BEGIN
         RAISE EXCEPTION 'cannot roll back 0049: support_tickets holds hospital support tickets. Export and remove them deliberately first.';
     END IF;
 END $$;
+DROP FUNCTION IF EXISTS public.platform_support_import(JSONB, JSONB);  -- 0050's, so this file still leaves nothing of the support tickets behind
 DROP FUNCTION IF EXISTS public.platform_support_access_errors(UUID, INTEGER, INTEGER);
 DROP FUNCTION IF EXISTS public.platform_support_access_users(UUID);
 DROP FUNCTION IF EXISTS public.platform_support_access_settings(UUID);

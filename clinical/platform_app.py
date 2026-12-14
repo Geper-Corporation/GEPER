@@ -37,6 +37,7 @@ from clinical import key_custody as _key_custody
 from clinical import tenancy, trusted_proxies
 from clinical.conflict_handler import unique_violation_response
 from clinical.platform_endpoints import router as platform_router
+from clinical.support_link_endpoints import router as support_link_router
 
 _LOG = logging.getLogger("clinical.platform.readyz")
 
@@ -68,6 +69,8 @@ app = FastAPI(
 )
 
 app.include_router(platform_router)
+# the approved link of a hospital on its own servers (CLINICAL_SUPPORT_TICKETS=link): signed files only, no session, no database
+app.include_router(support_link_router)
 
 
 @app.exception_handler(StarletteHTTPException)

@@ -1017,6 +1017,19 @@ installer writes it into the hospital's `CLINICAL_SUPPORT_EXCHANGE_KEY_FILE` (mo
 that hospital; changing the master key changes every hospital's key, so each installation then needs its new key. A file that was edited,
 signed for another hospital, or sent the wrong way is refused (`support_file_signature_invalid`, `support_file_wrong_direction`).
 
+WHERE EACH PIECE IS WIRED (the Compose files, so nobody has to add an override by hand):
+
+| Piece | GEPER's servers (`docker-compose.aws.yml`) | A hospital's own servers (`docker-compose.clinical.support-onsite.yml`) |
+|---|---|---|
+| Ticket mode | `CLINICAL_SUPPORT_TICKETS=on` in `.env.aws` | `CLINICAL_SUPPORT_TICKETS` must be `offline`, `link` or `off`; the overlay refuses to render without it |
+| Signing key | secret `clinical_support_exchange_master_key` -> `CLINICAL_SUPPORT_EXCHANGE_MASTER_KEY_FILE`, platform service only | secret `clinical_support_exchange_key` -> `CLINICAL_SUPPORT_EXCHANGE_KEY_FILE`, API only, from GEPER's installer (`off` with mode `off`) |
+| Inbox of delivered files | named volume `clinical-support-link` at `/var/lib/clinical/support-link` on the platform service (`CLINICAL_SUPPORT_LINK_INBOX`); the image creates that directory owned by uid 10001 so the empty volume is writable | none |
+| Hospitals allowed on the link | `CLINICAL_SUPPORT_LINK_ORGS` in `.env.aws` (empty = none) | `CLINICAL_SUPPORT_LINK_URL` in `.env.clinical`, link mode only |
+| Outgoing mail | `CLINICAL_SMTP_*` in `.env.aws`, password as secret `clinical_smtp_password` on the API and the platform service | none: a hospital site holds no mail login |
+
+After a deploy on GEPER's servers, `python -m clinical.support_exchange check` inside the platform service (the `support` step of
+scripts/aws_smoke_test.py) says whether the key is set up and the inbox is writable, without printing the key.
+
 **The SMTP password (the support emails and the sign-in codes).** Mail is off unless `CLINICAL_SMTP_HOST`, `CLINICAL_SMTP_USER` and a
 password are all set. The password is a secret: it is never in the repository, in `.env.clinical` or in the Compose file. Mount it as a file
 from GEPER's cloud secret store (India region) and set `CLINICAL_SMTP_PASSWORD_FILE` to its path; a developer's laptop may use

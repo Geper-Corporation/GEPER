@@ -19,6 +19,8 @@
 #   3. The settings the clinical API and the platform service read but the base files never passed in: the deployment environment
 #      and the synthetic-data switch (clinical/deployment_environment.py), the outgoing-mail account (clinical/smtp_settings.py, the
 #      password as a mounted file secret), and the optional SSE-KMS key of the final-artefact bucket.
+#   4. What GEPER support needs on GEPER's own servers: the signing key for hospitals' ticket files (a mounted file secret) and a
+#      writable inbox volume for files delivered over a support link (clinical/support_exchange.py).
 #
 # NOTHING HERE LOOSENS A CONTAINER. The new service has the same hardening as the processing workers (unprivileged user 10002,
 # read-only root, no capability, bounded resources and logs). No port is published by this file: the one-site proxy (443/80) is
@@ -64,8 +66,19 @@ services:
   clinical-platform:
     environment:
       <<: *aws-mail-env
+      # GEPER support's signing key for ticket files from hospitals on their own servers (clinical/support_exchange.py): ONE master key
+      # on GEPER's servers, from Secrets Manager. Every hospital's own key is derived from it and that hospital's id, so a key leaked at
+      # one hospital signs only for that hospital. A file holding `off` (or fewer than 32 characters) = not set up: importing a hospital's
+      # file and downloading a reply file are refused (support_exchange_not_set_up); everything else works.
+      CLINICAL_SUPPORT_EXCHANGE_MASTER_KEY_FILE: /run/secrets/clinical_support_exchange_master_key
+      # The inbox where ticket files delivered over an approved support link wait for an operator to import them. A named volume, so
+      # it survives a container rebuild; the image creates the directory owned by the service user (clinical/Dockerfile.slim).
+      CLINICAL_SUPPORT_LINK_INBOX: /var/lib/clinical/support-link
     secrets:
       - clinical_smtp_password
+      - clinical_support_exchange_master_key
+    volumes:
+      - clinical-support-link:/var/lib/clinical/support-link
 
   # ---------------------------------------------------------------------------
   # The engine's workers: on the clinical stack's database network as well as their own
@@ -144,6 +157,14 @@ secrets:
   # Holds `off` until the real one is fetched (deployment/aws/secrets-sync.sh pull writes it; see docs/AWS_DEPLOYMENT.md).
   clinical_smtp_password:
     file: ${CLINICAL_SECRETS_DIR:-./secrets}/clinical_smtp_password
+  # 64 random hex characters, made once on the host (docs/AWS_DEPLOYMENT.md, step 6) and kept in Secrets Manager. NEVER in git.
+  clinical_support_exchange_master_key:
+    file: ${CLINICAL_SECRETS_DIR:-./secrets}/clinical_support_exchange_master_key
   # "org_uuid:key,org_uuid:key". Owned by uid 10002 like clinical_worker_dsn (Compose ignores a secret's owner and mode).
   analysis_sender_api_keys:
     file: ${CLINICAL_SECRETS_DIR:-./secrets}/analysis_sender_api_keys
+
+volumes:
+  # GEPER support's inbox of delivered ticket files (clinical-platform above). It only holds files waiting to be imported; the hospital
+  # keeps its ticket and sends it again on its next sync, so losing the volume loses nothing that cannot be sent again.
+  clinical-support-link: {}

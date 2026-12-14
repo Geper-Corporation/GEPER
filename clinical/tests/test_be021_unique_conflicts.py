@@ -66,6 +66,7 @@ BUSINESS_UNIQUE = frozenset(
         ("patient_sessions", "patient_sessions_token_hash"),
         ("platform_operators", "platform_operators_email_unique"),
         ("platform_sessions", "platform_sessions_token_hash_unique"),
+        ("staff_alerts", "staff_alerts_once"),  # migration 0053: one alert per person, kind, subject and occurrence; written with ON CONFLICT DO NOTHING
         ("staff_network_ranges", "staff_network_ranges_one_active"),  # migration 0051: a range is listed once while active
         ("support_ticket_attachments", "support_ticket_attachments_one_per_ticket"),  # migration 0049: one file per ticket
         ("release_events", "release_events_portal_once"),

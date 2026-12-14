@@ -234,6 +234,8 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "staff_request_messages": {"kind": "reply", "body": "seed reply", "author_side": "sender"},
     # MIGRATION 0053 (support actions): an action row is one of three shapes (the `whole` CHECK relates columns the seeding leaves NULL)
     "support_access_actions": {"action": "setting_changed", "setting": "city", "new_value": "seed"},
+    # MIGRATION 0056 (staff alerts): the kind and the subject type are paired (`staff_alerts_kind_subject`)
+    "staff_alerts": {"kind": "new_order", "subject_type": "order"},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

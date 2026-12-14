@@ -439,6 +439,10 @@ NO_RESOURCE_ID = {
     "list_administrators",
     "list_sent_staff_requests",
     "list_staff_requests",
+    # Migration 0056 (staff alerts): the caller's own alerts are a page of rows, and marking all read changes a set; neither names one
+    # resource (marking one read names it from the `alert_id` parameter).
+    "list_received_staff_alerts",
+    "mark_all_staff_alerts_read",
     # Migration 0050 (offline ticket files): the export for the approved link is every open ticket at once, a page of signed files; only
     # the count is recorded (the details builder), and no one ticket is named.
     "export_open_support_tickets",

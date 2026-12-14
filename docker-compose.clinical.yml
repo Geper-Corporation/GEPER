@@ -213,6 +213,8 @@ services:
       CLINICAL_SUPPORT_MAIL_FROM: ${CLINICAL_SUPPORT_MAIL_FROM:-}
       CLINICAL_SUPPORT_CONSOLE_URL: ${CLINICAL_SUPPORT_CONSOLE_URL:-}
       CLINICAL_STAFF_CONSOLE_URL: ${CLINICAL_STAFF_CONSOLE_URL:-}
+      # Migration 0056: staff alerts. on (unset) = on screen and by email where mail is set up; screen = no email; off = none.
+      CLINICAL_STAFF_ALERTS: ${CLINICAL_STAFF_ALERTS:-}
       # How long the Administrator's grant of support access lasts by default (whole hours, 1 to 24; unset = 4), and `off` for an installation
       # with no link to GEPER (an offline hospital): the support address is still shown, raising a ticket is refused. Unset = on.
       CLINICAL_SUPPORT_ACCESS_HOURS: ${CLINICAL_SUPPORT_ACCESS_HOURS:-}

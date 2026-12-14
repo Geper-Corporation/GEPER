@@ -67,7 +67,9 @@ _NO_PERSON = {
     "organisation", "retention_policy", "test", "database", "caller_approval", "session", "totp", "role", "none", "submission",
     "fastq_set", "notification", "retraction_notification", "retraction", "legal_hold", "patient_session", "guardian_policy", "breach_incident", "breach_report",
     "system_update", "knowledge_document", "support_ticket", "staff_network_range", "staff_request",
+    "staff_alert",
 }  # fmt: skip
+# staff_alert: a member of staff's own reminder that something needs them (migration 0053); it names a kind and ids, never a patient.
 # staff_request: a member of staff's question to their own Administrators (migration 0052) is about using the service, not a patient; the
 # sender is told not to put patient data in it, and its audit rows carry ids, the category and statuses only.
 # staff_network_range: a hospital's list of the networks its staff may sign in from (migration 0051) is configuration, not a person.

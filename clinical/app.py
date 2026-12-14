@@ -93,6 +93,7 @@ from clinical.data_access import StaffNetworkRefusedError
 from clinical.staff_network_endpoints import router as staff_network_router
 from clinical.staff_request_endpoints import admin_router as staff_request_admin_router
 from clinical.staff_request_endpoints import staff_router as staff_request_router
+from clinical.staff_alert_endpoints import router as staff_alert_router
 
 _DSN_ENV = "CLINICAL_DSN"
 
@@ -325,6 +326,9 @@ app.include_router(staff_network_router)
 # clinical/staff_request_endpoints.py.
 app.include_router(staff_request_router)
 app.include_router(staff_request_admin_router)
+# Migration 0056: STAFF ALERTS. Each member of staff's own list of alerts (a failed analysis, a report ready for sign-off, a new order),
+# shown on their screen by the hospital portal (`/alerts`); see clinical/staff_alert_endpoints.py and clinical/staff_alerts.py.
+app.include_router(staff_alert_router)
 
 # w162. THE ORDERING CLINICIAN'S SURFACE -- patient registration and consent,
 # the two acts that precede an order, and the THIRD prefix this service

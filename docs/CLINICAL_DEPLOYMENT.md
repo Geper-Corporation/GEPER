@@ -975,15 +975,57 @@ decides whose `X-Forwarded-For` the application itself believes, for the login t
 as `trusted_proxies_invalid`; `*` and any `/0` network are refused with no override.** Read `docs/DEPLOYMENT_SECURITY_HEADERS.md` ("Client
 address and the login throttle") and `docs/review/HOSPITAL_PROXY_AND_SSO_DEPLOYMENT_CHECKLIST.md`.
 
-**Hospital network only (migration 0049).** Staff sign-in and every staff route are refused (403 `outside_hospital_network`) unless
+**GEPER support contact and emails (migration 0049).** `CLINICAL_SUPPORT_EMAIL` (default `support@geper.in`; no telephone) is the address
+the Administrator's support screen shows. A value that is not one plain email address stops the API at start-up and fails /readyz as
+`support_email_invalid`. That address is also emailed when a hospital raises, replies on, closes or reopens a ticket, and the
+Administrator who raised a ticket is emailed when GEPER replies or sets it to waiting on the hospital, resolved or closed. The emails
+carry the reference, subject, hospital, status and a link, never the ticket's text or attachment. They use the sign-in codes' SMTP
+account (`CLINICAL_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`) and come from `CLINICAL_SUPPORT_MAIL_FROM` (default: the support address), which must reach the API for the hospital's acts and the platform
+service for GEPER's; unset, nothing is sent and nothing fails. The links come from `CLINICAL_SUPPORT_CONSOLE_URL` and
+`CLINICAL_STAFF_CONSOLE_URL` (optional, https:// only). Tickets and routes: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.
+`CLINICAL_SUPPORT_ACCESS_HOURS` (whole hours, 1 to 24; default 4) is how long the Administrator's grant of support access lasts when they
+choose no length; the database refuses any grant longer than 24 hours. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused
+(`support_tickets_off`). A hospital on its own servers normally uses `offline` or `link` instead (next section). The emails need no such switch: with no SMTP
+settings, or no route to the mail server, sending is skipped or fails in the background and the request still succeeds. An invalid value
+of either setting stops the API at start-up and fails /readyz as `support_settings_invalid`.
+
+**Tickets from a hospital's own servers (`CLINICAL_SUPPORT_TICKETS=offline` or `link`; clinical/support_exchange.py).** GEPER's support
+console cannot read a database it is not connected to, so the ticket travels as a SIGNED FILE:
+
+1. The Administrator raises the ticket on the hospital's own console as usual, then uses *Export for GEPER*
+   (`GET /admin/support/tickets/{id}/export`) and emails the downloaded file to support@geper.in. The file holds the ticket and the
+   hospital's replies, never the attachment (email that separately if GEPER asks for it) and never anything else from the database.
+2. GEPER support imports it (`POST /platform/support/import`). The signature is checked first; the ticket is created under the
+   hospital's own id (the hospital must be registered on GEPER's servers with the same id), or the hospital's newer replies are added.
+3. GEPER answers in the console as for any ticket, then downloads the reply file (`GET /platform/support/tickets/{id}/reply-file`) and
+   emails it to the hospital. The Administrator imports it (`POST /admin/support/import-reply`).
+
+`link` mode does steps 1 and 3 over ONE approved outbound https connection, to `CLINICAL_SUPPORT_LINK_URL` only: *Sync with GEPER*
+(`POST /admin/support/sync`) sends every ticket that is not closed and fetches GEPER's latest reply files. On GEPER's platform service
+the hospital must be listed in `CLINICAL_SUPPORT_LINK_ORGS`; a delivered file waits in the console's inbox (`/platform/support/inbox`,
+directory `CLINICAL_SUPPORT_LINK_INBOX`, default `/var/lib/clinical/support-link`, which GEPER's deployment mounts as a writable volume)
+until an operator imports it, because every write on GEPER's side is an operator's act. A refused file is set aside, never imported.
+
+KEYS. GEPER's servers hold ONE master key in the secret store, mounted as `CLINICAL_SUPPORT_EXCHANGE_MASTER_KEY_FILE` on the platform
+service only (at least 32 random characters, for example `head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'`). Each hospital's key
+is derived from it and that hospital's id: `python -m clinical.support_exchange hospital-key <org id>` on GEPER's side prints it, and the
+installer writes it into the hospital's `CLINICAL_SUPPORT_EXCHANGE_KEY_FILE` (mode 0600). A key leaked at one hospital signs only for
+that hospital; changing the master key changes every hospital's key, so each installation then needs its new key. A file that was edited,
+signed for another hospital, or sent the wrong way is refused (`support_file_signature_invalid`, `support_file_wrong_direction`).
+
+**The SMTP password (the support emails and the sign-in codes).** Mail is off unless `CLINICAL_SMTP_HOST`, `CLINICAL_SMTP_USER` and a
+password are all set. The password is a secret: it is never in the repository, in `.env.clinical` or in the Compose file. Mount it as a file
+from GEPER's cloud secret store (India region) and set `CLINICAL_SMTP_PASSWORD_FILE` to its path; a developer's laptop may use
+`CLINICAL_SMTP_PASSWORD` in a git-ignored `.env`. Setting both is refused. A file containing just `off` also means no mail. Use an app
+password that can only send as support@geper.in, or the SMTP key of a sending service such as Zoho ZeptoMail, never a person's mailbox
+password, and change it every few months (delete the old key at the provider after the new one works). A hospital on its own servers
+holds no mail login at all. For delivery, publish for geper.in an SPF record that names the sending service, the DKIM key the service
+gives you, and a DMARC record (start with `p=none` and a report address, move to `p=quarantine` once the reports are clean).
+**Hospital network only (migration 0051).** Staff sign-in and every staff route are refused (403 `outside_hospital_network`) unless
 the caller's address, resolved as above, is inside the organisation's own allow-list, which the Administrator keeps. On a fresh
 install the list is empty and nobody can sign in (`hospital_network_not_configured`) until `CLINICAL_STAFF_SETUP_NETWORKS` names the
 installer's network; it is validated like `CLINICAL_TRUSTED_PROXIES` (`staff_setup_networks_invalid` on /readyz) and applies only
-while the organisation's own list is empty. The setup step, routes and codes are in `docs/STAFF_CONSOLE.md` ("Hospital network only").
-
-**GEPER support contact (migration 0050).** `CLINICAL_SUPPORT_EMAIL` (default `support@geper.in`; no telephone) is the address the
-Administrator's support screen shows. A value that is not one plain email address stops the API at start-up and fails /readyz as
-`support_email_invalid`. Tickets and routes: `docs/STAFF_CONSOLE.md` ("GEPER support").
+while the organisation's own list is empty. The setup step, routes and codes are in `docs/HOSPITAL_NETWORK.md`.
 
 *Verified* through a real disposable nginx 1.27 in front of the real stack (a
 throwaway Compose project on a network with a fixed subnet; the proxy had a fixed

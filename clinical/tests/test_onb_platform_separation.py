@@ -216,14 +216,25 @@ class TestTheCensusOfBothApps:
             ("/platform/organisations/{org_id}/reactivation", ("POST",)),
             ("/platform/organisations/{org_id}/reactivation-requests", ("POST",)),
             ("/platform/organisations/{org_id}/suspension", ("POST",)),
-            # migration 0050: GEPER support tickets
+            # migration 0049: GEPER support tickets
             ("/platform/support/assignees", ("GET",)),
             ("/platform/support/tickets", ("GET",)),
             ("/platform/support/tickets/{ticket_id}", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/access/errors", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/access/settings", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/access/users", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/assignment", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/attachment", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/replies", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/status", ("POST",)),
+            ("/platform/support/import", ("POST",)),
+            ("/platform/support/inbox", ("GET",)),
+            ("/platform/support/inbox/import", ("POST",)),
+            ("/platform/support/tickets/{ticket_id}/reply-file", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/help-note-draft", ("GET",)),
+            # offline hospitals' approved outbound link (signature-checked, no session)
+            ("/support-link/v1/deliver", ("POST",)),
+            ("/support-link/v1/replies", ("POST",)),
         ]
     )
 

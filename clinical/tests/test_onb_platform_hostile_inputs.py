@@ -106,7 +106,7 @@ class TestEveryRouteAnswersHostileInputWithoutAServerError:
                     if body_schema is not None:
                         kwargs["json"] = sample(spec, body_schema, hostile)
                     # (httpx itself refuses a URL longer than 64 kB: a query value is the hostile string cut to what a client can send, several parameters together)
-                    # 0050's ticket queue has six query parameters: share the same overall budget among them
+                    # 0049's ticket queue has six query parameters: share the same overall budget among them
                     names = [p["name"] for p in operation.get("parameters", []) if p["in"] == "query"]
                     cut = min(12_000, 48_000 // max(1, len(names)))
                     params = {name: hostile[:cut] for name in names}

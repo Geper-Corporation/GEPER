@@ -509,7 +509,7 @@ def _refuse_uniformly(call):
     try:
         return call()
     except StaffNetworkRefusedError:
-        # HOSPITAL NETWORK ONLY (migration 0049): raised only AFTER the credentials were proven (the organisation's own network list said
+        # HOSPITAL NETWORK ONLY (migration 0051): raised only AFTER the credentials were proven (the organisation's own network list said
         # no), so it tells nothing to anyone without them; the application's handler answers it 403 `{"detail", "code"}`. No session exists.
         raise
     except SecondFactorEnrolmentRequiredError:
@@ -532,7 +532,7 @@ def _refuse_uniformly(call):
         raise _anonymous_refusal()
 
 
-# ─── HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py) ─────────────────────────────────────────────────────
+# ─── HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py) ─────────────────────────────────────────────────────
 #
 # THE PRE-CHECK, BEFORE ANY CREDENTIAL. Every staff sign-in route (login, the two first-enrolment routes, the four token routes) declares
 # `_require_known_staff_network` right AFTER its throttle: an address that is inside no organisation's network list and not in the setup

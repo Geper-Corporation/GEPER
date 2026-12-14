@@ -13,7 +13,7 @@ from local_clinvar_tool import (
     search_local_clinvar_variant
 )
 from variant_validator import validate_variant
-from soma import SomaError, knowledge
+from soma import SomaError, knowledge, support
 from soma.backend import GeperClient, is_loopback
 from soma.llm import OllamaChat
 from soma.local_only import OUTSIDE_TOOLS, REPOSITORY_OFF, local_only
@@ -641,6 +641,37 @@ TOOL_REGISTRY.add(
     label="Searching the hospital knowledge base",
 )
 
+# First-line help for hospital Administrators (soma/support.py). The help notes
+# are on this server, so both tools work in hospital mode. The draft tool only
+# makes a draft: the Administrator raises the ticket with their own button.
+TOOL_REGISTRY.add(
+    "search_geper_help",
+    "Search GEPER's approved help notes (sign-in, staff accounts, the network block, analyses, reports, updates, "
+    "support access, support tickets, the knowledge base, Soma itself). "
+    "Returns numbered passages [H1], [H2] ... to cite.",
+    {"type": "object", "properties": {
+        "query": {"type": "string", "description": "The problem in a few words."},
+    }, "required": ["query"]},
+    lambda arguments: support.search_geper_help(arguments["query"]),
+    label="Looking in GEPER's help notes",
+)
+TOOL_REGISTRY.add(
+    "draft_support_ticket",
+    "Draft a GEPER support ticket for the Administrator to check. It does NOT send anything: the Administrator "
+    "presses Raise ticket. Use it only after they say the help did not solve the problem. Never include patient "
+    "names, MRNs, dates of birth or report contents.",
+    {"type": "object", "properties": {
+        "subject": {"type": "string", "description": "A short subject, up to 200 characters."},
+        "category": {"type": "string", "enum": list(support.CATEGORIES)},
+        "priority": {"type": "string", "enum": list(support.PRIORITIES),
+                     "description": "normal unless the Administrator says it stops patient care or many staff."},
+        "problem": {"type": "string", "description": "What is wrong, where and since when, in plain words."},
+        "tried": {"type": "string", "description": "What was tried, including the help-note steps, and what happened."},
+    }, "required": ["subject", "category", "problem"]},
+    support.draft_support_ticket,
+    label="Drafting a support ticket",
+)
+
 
 # ==========================================
 # SOMA-1 SYSTEM PROMPT
@@ -793,6 +824,26 @@ HOSPITAL KNOWLEDGE BASE RULES:
 49. Answer in the language of the question. When the question is in Hindi,
     answer in Hindi, keep tube names, units and identifiers such as MRN as
     written in the passage, and cite the same [K] numbers.
+
+GEPER SUPPORT RULES (hospital Administrators):
+
+50. When someone describes a problem with GEPER or Soma (signing in,
+    reports, samples, the knowledge base, Soma itself), first search
+    search_geper_help and walk them through the steps it gives, citing
+    [H1], [H2] ... as numbered. Answer ONLY from what the notes say; never
+    guess how GEPER works. If the tool says a passage is a draft, say so.
+51. Ask whether that solved it. Only when they say it did not, or the notes
+    have nothing that fits, offer a support ticket. Call
+    draft_support_ticket when they agree.
+52. draft_support_ticket only makes a draft. Never say a ticket was raised
+    or sent. Tell them to check the draft and press Raise ticket, or to tell
+    you what to change. Only an Administrator can raise one; if the tool says
+    so, tell the person to ask their hospital's Administrator.
+53. Never put patient names, MRNs, dates of birth or report contents in a
+    draft. Describe the problem without them. If the person gives them, say
+    you left them out.
+54. GEPER support's contact is support@geper.in. There is no support
+    telephone number.
 
 """
 
@@ -1362,6 +1413,7 @@ def _model_reply(question, history, on_event=None, cancel=None, memory_block="",
     with knowledge.turn() as knowledge_results:
         answer = LLM.answer(messages, active_tools(), on_event=on_event, cancel=cancel,
                             no_tools_note=NO_TOOLS_NOTE, used_tools=used_tools)
+    answer = support.validate_help_citations(answer, support.turn_help())
     return knowledge.validate_citations(answer, knowledge_results)
 
 

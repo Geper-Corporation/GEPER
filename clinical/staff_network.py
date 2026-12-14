@@ -4,7 +4,7 @@ clinical/staff_network.py
 HOSPITAL NETWORK ONLY: the staff side of the tenant API answers only callers whose address is on their organisation's own network.
 
 THE RULE, in one place (every caller below asks `decide`):
-  * an organisation's Administrator keeps the list of networks its staff may work from (`staff_network_ranges`, migration 0049,
+  * an organisation's Administrator keeps the list of networks its staff may work from (`staff_network_ranges`, migration 0051,
     `/admin/network-ranges`). When the list is NOT empty it is the whole answer: an address inside one of its ranges is allowed,
     every other address is refused with 403 `outside_hospital_network`;
   * when the list is EMPTY (a fresh organisation) the deployment's SETUP NETWORKS (`CLINICAL_STAFF_SETUP_NETWORKS`) stand in for it,
@@ -126,7 +126,7 @@ def require_valid_configuration(environ: Optional[Mapping[str, str]] = None) -> 
     found = configuration_problems(environ)
     if found:
         raise StaffNetworkConfigError(
-            "Refusing to start: the hospital-network setup configuration is invalid (docs/STAFF_CONSOLE.md). "
+            "Refusing to start: the hospital-network setup configuration is invalid (docs/HOSPITAL_NETWORK.md). "
             + "; ".join(found)
             + ". Fix the value, or unset it once every organisation has its own network ranges."
         )

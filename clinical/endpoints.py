@@ -499,7 +499,7 @@ def _get_session_password_change_allowed(
 
 def _refuse_outside_staff_network(request: Request, session: Session, dao: DataAccess) -> None:
     """
-    HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py). A VALID staff session used from an address outside its organisation's
+    HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py). A VALID staff session used from an address outside its organisation's
     own network list (or, while that list is empty, outside the setup networks) is refused with 403 `{"detail": ..., "code":
     "outside_hospital_network" | "hospital_network_not_configured"}` and the route body never runs. Here, in the one dependency every
     staff session passes through, so it covers every staff route (`/auth/me`, `/auth/me/roles`, logout and change-own-password included)

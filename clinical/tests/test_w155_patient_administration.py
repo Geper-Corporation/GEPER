@@ -1214,7 +1214,7 @@ class TestNoPublicPatientSelfRegistration:
         public = {
             "/", "/auth/login", "/portal/login", "/healthz", "/readyz",
             "/auth/enrol-second-factor/begin", "/auth/enrol-second-factor/complete",
-            # migration 0049: the sign-in page asks whether this address may sign in at all; one boolean, no data
+            # migration 0051: the sign-in page asks whether this address may sign in at all; one boolean, no data
             "/auth/staff-network",
         }
         unguarded = []

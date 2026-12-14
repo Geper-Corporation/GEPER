@@ -1,7 +1,7 @@
 """
 clinical/staff_network_endpoints.py
 ───────────────────────────────────
-HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py): the Administrator's list of the networks the organisation's staff may
+HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py): the Administrator's list of the networks the organisation's staff may
 work from. Three routes, each a TRANSLATION: HTTP in, one DataAccess method, HTTP out. No SQL and no second permission system here.
 
   GET  /admin/network-ranges                      Administrator: the active ranges, whether the setup networks stand in for an empty

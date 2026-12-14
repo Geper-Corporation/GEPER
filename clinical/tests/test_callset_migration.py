@@ -139,7 +139,7 @@ DIRECTORY_FUNCTIONS = (
 )
 
 
-# MIGRATION 0050 (GEPER support tickets): six operator functions and two internal helpers
+# MIGRATION 0049 (GEPER support tickets): six operator functions and two internal helpers
 SUPPORT_FUNCTIONS = (
     "platform_support_list",
     "platform_support_get",
@@ -149,6 +149,11 @@ SUPPORT_FUNCTIONS = (
     "platform_support_set_status",
     "_support_ticket_view",
     "_support_lock",
+    "platform_support_access_settings",
+    "platform_support_access_users",
+    "platform_support_access_errors",
+    "_support_access_grant",
+    "platform_support_import",
 )
 
 
@@ -198,7 +203,7 @@ class TestOwnershipAndPrivileges:
                 # clinical/tests/test_onb_db_privileges.py, and a function nobody classified fails there.
                 assert [r[0] for r in cur.fetchall()] == sorted([
                     *DIRECTORY_FUNCTIONS,  # 0044 (hospital directory); EXECUTE pinned in test_verify_data11_privileges_and_bypass.py
-                    *SUPPORT_FUNCTIONS,  # 0050 (GEPER support tickets); EXECUTE pinned in test_onb_db_privileges.py
+                    *SUPPORT_FUNCTIONS,  # 0049 (GEPER support tickets); EXECUTE pinned in test_onb_db_privileges.py
                     "_invitation_expire_stale",  # 0024 (hospital onboarding, WP1): an internal helper no role executes
                     "_operator_bind",  # 0024 (hospital onboarding, WP1): an internal helper no role executes
                     "_organisation_apply_patch",  # 0024 (hospital onboarding, WP1): an internal helper no role executes

@@ -426,12 +426,11 @@ This is the one remaining act on the platform with a NULL actor. Record who ran 
 
 ---
 
-## 13. Support tickets (migration 0050)
+## 13. Support tickets (migration 0049)
 
-A hospital Administrator raises a ticket from the staff console (`docs/STAFF_CONSOLE.md`, "GEPER support"). Any **active**
+A hospital Administrator raises a ticket through the hospital API (`/admin/support/*`; settings in `docs/CLINICAL_DEPLOYMENT.md`). Any **active**
 operator, `operator` or `operator_admin`, can work any hospital's tickets here. No step-up code is needed. The routes need the
-platform session (`POST /platform/auth/login`, section 6). Like the rest of the platform plane, they are not limited to the
-hospital's network. The platform role has no table privilege on the support tables. It reaches them only through the
+platform session (`POST /platform/auth/login`, section 6). The platform role has no table privilege on the support tables. It reaches them only through the
 `platform_support_*` database functions, and those return support tickets and nothing else.
 
 | Method and path | Body | Answer |
@@ -459,3 +458,48 @@ hospital's network. The platform role has no table privilege on the support tabl
   audited because it shows subjects only. No subject, description, reply or file name is written to the audit log.
 * Ask hospitals not to send patient data. If a ticket holds some, do not copy it anywhere else. Reply asking them to remove it from
   future messages, and record it under your incident process.
+
+### 13.0 Support access: what the hospital lets you see, and for how long
+
+GEPER support has NO standing access to any hospital. When a ticket needs it, the hospital's Administrator presses "Allow support
+access" on that one ticket (`POST /admin/support/tickets/{ticket_id}/access`, with `{"hours": 1 to 24}` or nothing for
+`CLINICAL_SUPPORT_ACCESS_HOURS`, default 4). While that grant is live you may READ three things of that hospital only:
+
+| Request | Answer |
+|---|---|
+| `GET /platform/support/tickets/{ticket_id}/access/settings` | the hospital's profile: name, code, status, time zone, address, general email, deployment label and notes |
+| `GET /platform/support/tickets/{ticket_id}/access/users` | each staff account: email, name, roles, disabled, locked, failed sign-ins, MFA enrolled, password reset due; never a password hash, authenticator secret or backup code |
+| `GET /platform/support/tickets/{ticket_id}/access/errors?days=1-30&limit=1-500` | its failed and refused actions (default the last 7 days, 100 rows): when, which action, which kind of record, the outcome and the role; never the record's id, the details or the address |
+
+* Patient records, reports, samples, orders and results are never reachable this way. The functions behind these three reads cannot
+  name those tables, and the platform role holds no privilege on them; tests pin both.
+* Nothing here changes the hospital. To change a setting or an account, tell the Administrator what to do in a reply.
+* Without a live grant each read is `403 support_access_not_granted`. The grant ends at its expiry, when the Administrator presses "End
+  access" (`POST /admin/support/tickets/{ticket_id}/access/revoke`), or when the ticket is closed by either side. The ticket shows the
+  live grant as `support_access` (who granted it, when, until when).
+* A grant is only possible while the ticket is `open`, `in_progress` or `waiting_on_hospital`, one at a time.
+* Audit: each read writes `support_access_settings_read`, `support_access_users_read` or `support_access_errors_read` to THAT
+  hospital's trail with the ticket, the grant and you as the actor. The hospital's own `support_access_granted` and
+  `support_access_revoked` rows record who allowed and ended it.
+* The onboarding powers operators already had (registering hospitals, suspending, MFA recovery of operators) are unchanged by this;
+  support access adds read-only views and nothing else.
+
+### 13.1 The first support staff, the sender address and the console's address
+
+GEPER support staff are platform operators: whoever works tickets signs in here like any operator, and there is no separate support
+account type. For the first phase GEPER support is one person, Kislay (`dev@geper.in`). That account is the FIRST bootstrap operator
+(section 4), created by the person themself, so no password ever exists anywhere but in their head:
+
+    docker compose -f docker-compose.clinical.yml --env-file .env.clinical --profile platform --profile ops run --rm clinical-platform-bootstrap \
+        --email dev@geper.in --display-name "Kislay" --operating-context "First GEPER support operator, <where you run this from>" --yes
+
+Then activate it with the printed code (`POST /platform/auth/activate/begin` and `/complete`) and choose the password and
+authenticator. Nothing in the code or the migrations creates this account: an account written into the repository would be one
+whose first password someone else knew. The bootstrap stays open for ONE more operator, the second custodian; until a second
+`operator_admin` exists, nobody can approve a new operator (a proposal and its approval need two different people, sections 4 and 5), so add the second custodian
+before the team grows.
+
+* The support emails come from `CLINICAL_SUPPORT_MAIL_FROM`, by default the support address `support@geper.in`, never from the
+  hospital Administrator's account. The SMTP account (`CLINICAL_SMTP_USER`) must be allowed to send as that address.
+* Put GEPER's support console on its own host name, for example `https://support.geper.in`, and set `CLINICAL_SUPPORT_CONSOLE_URL`
+  to it so the emails link there. It is GEPER's app, separate from the hospital's staff console (`CLINICAL_STAFF_CONSOLE_URL`).

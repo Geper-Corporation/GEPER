@@ -49,8 +49,8 @@ ENDPOINT_MODULES = [
     "onboarding_endpoints",  # HOSPITAL ONBOARDING (migration 0024, WP4): the Administrator's invitation routes, plain functions like the rest
     "portal_endpoints",
     "review_endpoints",
-    "staff_network_endpoints",  # migration 0049 (hospital network only): the Administrator's list of staff networks
-    "support_endpoints",  # migration 0050: the Administrator's GEPER support tickets
+    "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
+    "staff_network_endpoints",  # migration 0051 (hospital network only): the Administrator's list of staff networks
     "workflow_endpoints",
 ]
 # The coroutine endpoints that are allowed to remain: they read nothing and write nothing.
@@ -130,10 +130,11 @@ class TestStructure:
         # 149: 148 + 1 for the patient MRN (`set_patient_mrn` on `clinic_endpoints.py`).
         # 150: 149 + 1 for correcting a patient's details (`update_patient_details` on `clinic_endpoints.py`).
         # 153: 150 + the corrected-report route (`create_amendment`) + the two notice routes on `clinic_endpoints.py` (D8).
-        # 157: 153 + 4 for the hospital network (migration 0049): `staff_network_status` on `auth_endpoints.py` and the three handlers of
-        # `staff_network_endpoints.py` (list, add, remove).
-        # 165: 157 + the eight handlers of `support_endpoints.py` (migration 0050: contact, list, create, read, attachment, reply, close, reopen).
-        assert count == 165, f"the census of route handlers changed: {count} (was 165)"
+        # 161: 153 + the eight handlers of `support_endpoints.py` (migration 0049: contact, list, create, read, attachment, reply, close, reopen).
+        # 163: 161 + granting and ending GEPER support's read access on a ticket (migration 0049).
+        # 166: 163 + the three offline ticket file handlers (export, import a reply file, sync over the approved link).
+        # 170: 166 + 4 for the hospital network (migration 0051): `staff_network_status` and the three `staff_network_endpoints.py` handlers.
+        assert count == 170, f"the census of route handlers changed: {count} (was 170)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

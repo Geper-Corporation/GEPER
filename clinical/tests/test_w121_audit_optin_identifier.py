@@ -426,13 +426,13 @@ NO_RESOURCE_ID = {
     "list_staff_directory",
     # D8 (corrected reports): the ordering doctor's list of corrected-report notices is a page of rows, a result set, not an identifier.
     "list_corrected_report_notices",
-    # Migration 0049 (hospital network only): the Administrator's view of the organisation's staff networks is a page of rows and two
-    # booleans, a result set, not an identifier (the two changes name their range: from the result, and from the `range_id` parameter).
-    "list_staff_network_ranges",
-    # Migration 0050 (GEPER support): the contact is a fixed address and vocabulary, and the ticket list is a page of rows; neither names one
+    # Migration 0049 (GEPER support): the contact is a fixed address and vocabulary, and the ticket list is a page of rows; neither names one
     # resource (the reads and changes of one ticket name it from the `ticket_id` parameter, and raising one from the result).
     "get_support_contact",
     "list_support_tickets",
+    # Migration 0051 (hospital network only): the Administrator's view of the organisation's staff networks is a page of rows and two
+    # booleans, a result set, not an identifier (the two changes name their range: from the result, and from the `range_id` parameter).
+    "list_staff_network_ranges",
 }
 
 

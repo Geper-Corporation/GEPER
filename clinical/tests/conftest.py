@@ -499,7 +499,7 @@ def _password_policy_is_off_unless_asked(request, _password_policy_pin_for_modul
 
 @pytest.fixture(scope="session", autouse=True)
 def _staff_network_gate_pin_for_module_scoped_fixtures():
-    """Migration 0049 (see `_staff_network_gate_is_off_unless_asked`): the SESSION-wide half of the pin, for module-scoped fixtures that sign
+    """Migration 0051 (see `_staff_network_gate_is_off_unless_asked`): the SESSION-wide half of the pin, for module-scoped fixtures that sign
     staff in over HTTP before any function-scoped fixture runs. ITS OWN MonkeyPatch, undone at the end of the session."""
     import clinical.staff_network as staff_network_module
 
@@ -514,7 +514,7 @@ def _staff_network_gate_pin_for_module_scoped_fixtures():
 @pytest.fixture(autouse=True)
 def _staff_network_gate_is_off_unless_asked(request, _staff_network_gate_pin_for_module_scoped_fixtures):
     """
-    HOSPITAL NETWORK ONLY (migration 0049). Production code refuses every staff request, sign-in and session from outside the
+    HOSPITAL NETWORK ONLY (migration 0051). Production code refuses every staff request, sign-in and session from outside the
     organisation's own network list (`clinical.staff_network.STAFF_NETWORK_GATE_ENFORCED`, True, readable by no environment variable).
     The suite's TestClient connects from the peer name "testclient", which is not an IP address and so is inside no network; thousands
     of older tests are about something else. For them, and only for them, the gate is switched OFF here, per test.

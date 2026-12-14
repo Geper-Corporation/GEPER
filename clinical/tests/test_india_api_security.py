@@ -52,7 +52,7 @@ PUBLIC = {
     ("POST", "/auth/enrol-second-factor/begin"): "enrolment token",
     ("POST", "/auth/enrol-second-factor/complete"): "enrolment token",
     ("POST", "/auth/password-reset/complete"): "reset token",
-    # migration 0049: before sign-in, may this address try at all? One boolean, no organisation, range or address
+    # migration 0051: before sign-in, may this address try at all? One boolean, no organisation, range or address
     ("GET", "/auth/staff-network"): "hospital network pre-check for the sign-in page",
 }
 SUBSTITUTE = {"name": "1", "kind": "results-json", "analysis_type": "pathways"}

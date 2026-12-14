@@ -378,7 +378,7 @@ class TestTheContractIsDocumentable:
         spec = app.openapi()
         paths = spec["paths"]
         operations = [(verb, path) for path, verbs in paths.items() if path.startswith("/platform/") for verb in verbs]
-        assert len(operations) == 38, len(operations)  # 26 + the five hospital directory listing routes (0044) + the seven GEPER support routes (0050)
+        assert len(operations) == 46, len(operations)  # + five offline ticket file and help-note routes; 26 + the five hospital directory listing routes (0044) + the ten GEPER support routes (0049)
         for path, verbs in paths.items():
             for verb, op in verbs.items():
                 assert op.get("summary"), (verb, path)

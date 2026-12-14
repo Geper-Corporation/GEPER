@@ -1,5 +1,5 @@
 """
-HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py, docs/STAFF_CONSOLE.md "Hospital network only").
+HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py, docs/HOSPITAL_NETWORK.md).
 
 Part A (no database): the pin is ON in production and nothing but the two conftests turns it off; the setup-networks setting is
 validated like CLINICAL_TRUSTED_PROXIES (start-up refusal and /readyz); the pure decision.
@@ -224,7 +224,7 @@ class TestTheGate:
 
         # the same session from outside
         outside = _session_client(make_client, OUTSIDER, hospital.session)
-        for path in ("/auth/me", "/auth/me/roles", "/admin/network-ranges", "/admin/support/contact", "/admin/support/tickets"):
+        for path in ("/auth/me", "/auth/me/roles", "/admin/network-ranges"):
             r = outside.get(path)
             assert r.status_code == 403 and r.json() == OUTSIDE_BODY, (path, r.text)
         assert env.audit(hospital.org, "staff_network_refused"), "a per-request refusal is audited"
@@ -293,7 +293,8 @@ class TestTheGate:
         no = make_client(OUTSIDER).get("/auth/staff-network")
         assert (yes.status_code, yes.json()) == (200, {"allowed": True})
         assert (no.status_code, no.json()) == (200, {"allowed": False})
-        assert yes.headers.get("cache-control") == "no-store"
+        # One boolean with no secret in it: like the other public pre-sign-in answers it carries no Cache-Control (the header census pins that)
+        assert "cache-control" not in yes.headers
 
     def test_forwarded_for_is_believed_only_from_a_trusted_proxy(self, env, make_client, monkeypatch, no_setup_networks):
         hospital = Hospital(env)

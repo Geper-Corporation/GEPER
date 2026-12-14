@@ -1165,9 +1165,21 @@ class SecondFactorEnrolmentRequiredError(AuthenticationError):
         super().__init__("A second factor must be enrolled before access is granted.")
 
 
+class SupportTicketError(ValueError):
+    """Migration 0049: a hospital's support-ticket request was refused. `code` is one of `support_tickets`'s closed set (an invalid field or
+    attachment, or a ticket whose status refuses the act); the text is fixed and echoes nothing the caller sent."""
+
+    def __init__(self, code: str) -> None:
+        from clinical import support_tickets
+
+        assert code in support_tickets.MESSAGES, code
+        super().__init__(support_tickets.MESSAGES[code])
+        self.code = code
+
+
 class StaffNetworkRefusedError(AuthenticationError):
     """
-    HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py): the credentials were RIGHT, but the caller's address is not on the
+    HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py): the credentials were RIGHT, but the caller's address is not on the
     organisation's own network (`code` = `outside_hospital_network`), or the organisation has no network yet and the deployment names no
     setup network (`code` = `hospital_network_not_configured`). Raised only AFTER the credentials were proven and BEFORE a session is
     minted, so no session exists. An AuthenticationError, so the transaction commits the `login_failed` row written before it; the HTTP
@@ -1183,7 +1195,7 @@ class StaffNetworkRefusedError(AuthenticationError):
 
 
 class StaffNetworkRangeError(ValueError):
-    """Migration 0049: an Administrator's change to the network list was refused. `code` is one of `staff_network`'s closed set
+    """Migration 0051: an Administrator's change to the network list was refused. `code` is one of `staff_network`'s closed set
     (`invalid_network_range`, `invalid_network_label`, `network_range_exists`, `network_range_lockout`); the text is fixed and echoes nothing."""
 
     def __init__(self, code: str) -> None:
@@ -1196,18 +1208,6 @@ class StaffNetworkRangeError(ValueError):
             staff_network.LOCKOUT,
         ), code
         super().__init__(staff_network.MESSAGES[code])
-        self.code = code
-
-
-class SupportTicketError(ValueError):
-    """Migration 0050: a hospital's support-ticket request was refused. `code` is one of `support_tickets`'s closed set (an invalid field or
-    attachment, or a ticket whose status refuses the act); the text is fixed and echoes nothing the caller sent."""
-
-    def __init__(self, code: str) -> None:
-        from clinical import support_tickets
-
-        assert code in support_tickets.MESSAGES, code
-        super().__init__(support_tickets.MESSAGES[code])
         self.code = code
 
 
@@ -1435,7 +1435,7 @@ STEP_UP_PURPOSES = (
 )
 #: ONB-53 (founder decision, option C) appends `retention_policy_change`: a PUT of the organisation's retention policy (target = `vcf:<adult days>:<minor days or
 #: "default">`, so the ticket is bound to the exact values it confirms and cannot be reused for another value).
-#: Migration 0049 (hospital network only) appends `network_range_change`: adding a range to, or removing one from, the organisation's list of
+#: Migration 0051 (hospital network only) appends `network_range_change`: adding a range to, or removing one from, the organisation's list of
 #: networks its staff may work from (target = `add:<normalised cidr>` or `remove:<range id>`), so a ticket confirms that one change only.
 #: WP9: the audit actions of the step-up. `admin_step_up_verified` is written by the act, in the act's own transaction, AFTER it succeeded (so it exists
 #: iff the act committed); `admin_step_up_refused` records a refusal (a code that was not accepted, or a ticket that was missing / wrong / expired /
@@ -1508,7 +1508,7 @@ ADMIN_ACTIVITY_ACTIONS = (
     "organisation_registered",
     "initial_administrator_invited",
     "retention_policy_set",
-    # migration 0049 (hospital network only): a range added to, or removed from, the organisation's list of staff networks
+    # migration 0051 (hospital network only): a range added to, or removed from, the organisation's list of staff networks
     "staff_network_range_added",
     "staff_network_range_removed",
     # WP9: the step-up evidence of the acts above (who confirmed with a fresh second factor, for which act and target, or which step-up was refused and why).
@@ -2623,12 +2623,12 @@ ORG_SCOPED_TABLES = (
     "patient_report_summaries",  # migration 0040 (option B1)
     "record_provenance",  # migration 0045: read through data_provenance.HISTORY_SQL, which binds org_id; written only by an operator on the administrative DSN
     "directory_listings",  # migration 0044: no application role touches it; only the platform_directory_* and directory_* functions
-    "staff_network_ranges",  # migration 0049 (hospital network only): every statement against it binds `org_id = %s`
-    # Migration 0050 (GEPER support tickets): every statement in this file against them binds `org_id = %s`; the platform plane reaches them only
+    # Migration 0049 (GEPER support tickets): every statement in this file against them binds `org_id = %s`; the platform plane reaches them only
     # through the platform_support_* definer functions.
     "support_tickets",
     "support_ticket_messages",
     "support_ticket_attachments",
+    "support_access_grants",
 )
 
 
@@ -4069,7 +4069,7 @@ class DataAccess:
                 self.log_failed_login(email, org_id, ip_address, reason="invalid_totp")
                 raise AuthenticationError()
 
-        # HOSPITAL NETWORK ONLY (migration 0049): the credentials are proven and the organisation is known, so its own network list decides
+        # HOSPITAL NETWORK ONLY (migration 0051): the credentials are proven and the organisation is known, so its own network list decides
         # now, BEFORE a session exists (a no-op unless a staff sign-in handler armed it; see `_refuse_outside_staff_network`).
         self._refuse_outside_staff_network(email, org_id, ip_address)
 
@@ -6300,7 +6300,7 @@ class DataAccess:
             if new_password == password:
                 raise refuse("new_password_unchanged")
         backup_hashes = [self._hasher.hash(c) for c in plain_codes]
-        # migration 0049: everything is proven and nothing is written yet; outside the organisation's network the factor is NOT enrolled
+        # migration 0051: everything is proven and nothing is written yet; outside the organisation's network the factor is NOT enrolled
         self._refuse_outside_staff_network(email, org_id, ip_address)
 
         won = self._execute_rowcount(
@@ -7452,7 +7452,7 @@ class DataAccess:
         name = _clean_identity_value(full_name, "full_name", allow_none=True)
         password_hash = self._hash_new_password(password, email=row[3], org_name=row[2])  # AUTH-14: the policy, then bcrypt
         backup_hashes = [self._hasher.hash(c) for c in plain_codes]
-        # migration 0049: the token, ticket and first code are proven and nothing is written yet; outside the organisation's network the
+        # migration 0051: the token, ticket and first code are proven and nothing is written yet; outside the organisation's network the
         # invitation is NOT consumed and no account exists (the person activates again from the hospital network)
         self._refuse_outside_staff_network(row[3], row[1], self._clean_ip(ip_address))
         rows = self._call_definer(
@@ -7593,7 +7593,7 @@ class DataAccess:
                 self._register_failed_attempt(user_id, found_org, failed_attempts, now)
                 self.log_failed_login(logged, found_org, ip_address, reason="invalid_totp")
                 raise AuthenticationError()
-        self._refuse_outside_staff_network(logged, found_org, ip_address)  # migration 0049: proven, organisation known, no session yet
+        self._refuse_outside_staff_network(logged, found_org, ip_address)  # migration 0051: proven, organisation known, no session yet
         self._execute(
             "UPDATE users SET failed_login_attempts = 0, locked_until = NULL, updated_at = %s WHERE user_id = %s AND org_id = %s",
             (now, user_id, found_org),
@@ -14830,7 +14830,611 @@ class DataAccess:
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
         return self._retention_policy_view(session, artefact_class)
 
-    # ── HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py) ─────────────────────────────────────────────────────────────────
+    # ── GEPER support tickets (migration 0049; clinical/support_tickets.py) ─────────────────────────────────────────────────────────
+    #
+    # A hospital's Administrator raises tickets with GEPER and follows them here; GEPER's operators work them on the platform plane
+    # (`platform_support_*`). Every method is Administrator only and reads or writes the session's own organisation (row-level security
+    # as well as the WHERE clause). Audit rows carry ids, the category, the priority and statuses only: never a subject, description,
+    # reply or file name.
+
+    def _support_author_name(self, session: Session) -> Optional[str]:
+        row = self._query_one(
+            "SELECT COALESCE(NULLIF(btrim(full_name), ''), email) FROM users WHERE org_id = %s AND user_id = %s",
+            (session.org_id, session.user_id),
+        )
+        if row is None or not row[0]:
+            return None
+        return str(row[0])[:200]
+
+    @staticmethod
+    def _support_target(ticket_id: Any) -> uuid.UUID:
+        try:
+            return uuid.UUID(str(ticket_id))
+        except ValueError:
+            raise NotFoundError() from None
+
+    def _support_lock(self, session: Session, ticket_id: uuid.UUID) -> tuple:
+        row = self._query_one(
+            "SELECT status, status_changed_at, assigned_operator_id FROM support_tickets WHERE org_id = %s AND ticket_id = %s FOR UPDATE",
+            (session.org_id, ticket_id),
+        )
+        if row is None:
+            raise NotFoundError()
+        return row
+
+    def _support_status_change(self, session: Session, ticket_id: uuid.UUID, from_status: str, to_status: str, now: Any) -> None:
+        self._execute(
+            "INSERT INTO support_ticket_messages (org_id, ticket_id, kind, from_status, to_status, author_kind, author_user_id, author_name, "
+            "created_at) VALUES (%s, %s, 'status_change', %s, %s, 'hospital', %s, %s, %s)",
+            (session.org_id, ticket_id, from_status, to_status, session.user_id, self._support_author_name(session), now),
+        )
+        self._execute(
+            "UPDATE support_tickets SET status = %s, status_changed_at = %s, updated_at = %s WHERE org_id = %s AND ticket_id = %s",
+            (to_status, now, now, session.org_id, ticket_id),
+        )
+
+    def _support_view(self, session: Session, ticket_id: uuid.UUID) -> dict[str, Any]:
+        """One ticket as the hospital sees it (a READ: an unknown ticket is `NotFoundError`)."""
+        view = self._support_view_or_none(session, ticket_id)
+        if view is None:
+            raise NotFoundError()
+        return view
+
+    def _support_view_after_write(self, session: Session, ticket_id: uuid.UUID) -> dict[str, Any]:
+        """
+        The ticket this transaction has just written, as the hospital sees it. It cannot be missing, so absence is a defect (RuntimeError,
+        which rolls the transaction back), never a refusal that `transactional` would commit after the write.
+        """
+        view = self._support_view_or_none(session, ticket_id)
+        if view is None:
+            raise RuntimeError("support ticket written in this transaction is not readable")
+        # For the email that follows the commit (clinical/support_mail.py), never for the answer: the hospital's name, and the address of the
+        # Administrator who raised the ticket while that account is enabled. The endpoint removes `notify_email` before it answers.
+        org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+        raiser = self._query_one(
+            "SELECT email FROM users WHERE org_id = %s AND user_id = %s AND NOT disabled", (session.org_id, view["created_by"])
+        )
+        view["organisation_name"] = org[0] if org else None
+        view["notify_email"] = raiser[0] if raiser else None
+        return view
+
+    def _support_view_or_none(self, session: Session, ticket_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        """One ticket as the hospital sees it. A GEPER author is shown as `GEPER support` and the operator's display name, never by id."""
+        from clinical import support_tickets as st
+
+        row = self._query_one(
+            "SELECT ticket_id, subject, category, priority, description, status, created_by, created_by_name, created_at, updated_at, "
+            "status_changed_at, assigned_name FROM support_tickets WHERE org_id = %s AND ticket_id = %s",
+            (session.org_id, ticket_id),
+        )
+        if row is None:
+            return None
+        attachment = self._query_one(
+            "SELECT file_name, content_type, size_bytes, uploaded_at FROM support_ticket_attachments WHERE org_id = %s AND ticket_id = %s",
+            (session.org_id, ticket_id),
+        )
+        messages = self._query(
+            "SELECT message_id, kind, body, from_status, to_status, author_kind, author_name, created_at FROM support_ticket_messages "
+            "WHERE org_id = %s AND ticket_id = %s ORDER BY created_at, (kind = 'status_change'), message_id",
+            (session.org_id, ticket_id),
+        )
+
+        def label(kind: str, name: Optional[str]) -> str:
+            if kind == "geper":
+                return f"{st.GEPER_LABEL} ({name})" if name else st.GEPER_LABEL
+            return name or "Hospital"
+
+        status_ = row[5]
+        changed = row[10]
+        grant = self._support_live_grant(session, ticket_id)
+        reopen_until = changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS) if status_ in ("resolved", "closed") else None
+        return {
+            "ticket_id": row[0],
+            "reference": st.reference(row[0]),
+            "subject": row[1],
+            "category": row[2],
+            "priority": row[3],
+            "description": row[4],
+            "status": status_,
+            "created_by": row[6],
+            "created_by_name": row[7],
+            "created_at": row[8],
+            "updated_at": row[9],
+            "status_changed_at": changed,
+            "assigned_to": label("geper", row[11]) if row[11] else None,
+            "attachment": (
+                {"file_name": attachment[0], "content_type": attachment[1], "size_bytes": attachment[2], "uploaded_at": attachment[3]}
+                if attachment
+                else None
+            ),
+            "messages": [
+                {
+                    "message_id": m[0],
+                    "kind": m[1],
+                    "body": m[2],
+                    "from_status": m[3],
+                    "to_status": m[4],
+                    "author_kind": m[5],
+                    "author": label(m[5], m[6]),
+                    "created_at": m[7],
+                }
+                for m in messages
+            ],
+            "can_reply": status_ in st.HOSPITAL_REPLY_STATUSES,
+            "can_close": status_ != "closed",
+            "can_reopen": reopen_until is not None and self._clock.now() <= reopen_until,
+            "reopen_until": reopen_until,
+            # GEPER support's read access to this hospital's settings, users and error log on this ticket (never patient data), or None
+            "support_access": (
+                {"grant_id": grant[0], "granted_by_name": grant[1], "granted_at": grant[2], "expires_at": grant[3]} if grant else None
+            ),
+            "can_grant_access": grant is None and status_ in st.ACCESS_STATUSES and st.tickets_mode() == "on",
+        }
+
+    def _support_live_grant(self, session: Session, ticket_id: uuid.UUID) -> Optional[tuple]:
+        """The live grant of support access on one ticket (not ended, not expired): (grant_id, granted_by_name, granted_at, expires_at)."""
+        return self._query_one(
+            "SELECT grant_id, granted_by_name, granted_at, expires_at FROM support_access_grants WHERE org_id = %s AND ticket_id = %s "
+            "AND ended_at IS NULL AND expires_at > %s ORDER BY granted_at DESC LIMIT 1",
+            (session.org_id, ticket_id, self._clock.now()),
+        )
+
+    def _support_end_access(self, session: Session, ticket_id: uuid.UUID, reason: str, now: Any) -> Optional[uuid.UUID]:
+        """End the live grant on one ticket, if any, as the hospital; the ended grant's id."""
+        row = self._query_one(
+            "UPDATE support_access_grants SET ended_at = %s, ended_by_kind = 'hospital', ended_by_user = %s, end_reason = %s "
+            "WHERE org_id = %s AND ticket_id = %s AND ended_at IS NULL AND expires_at > %s RETURNING grant_id",
+            (now, session.user_id, reason, session.org_id, ticket_id, now),
+        )
+        return row[0] if row else None
+
+    @auditable(action="support_contact_read", resource_type="support_ticket", requires_session=True)
+    @transactional
+    def get_support_contact(self, session: Session) -> dict[str, Any]:
+        """The GEPER support contact (`CLINICAL_SUPPORT_EMAIL`, no telephone), what a ticket takes, and the patient-data warning.
+        Administrator only."""
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        return st.contact()
+
+    @auditable(action="support_tickets_list", resource_type="support_ticket", requires_session=True)
+    @transactional
+    def list_support_tickets(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
+        """The organisation's own tickets, most recently changed first, optionally of one status. Administrator only."""
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        if status is not None and status not in st.STATUSES:
+            raise SupportTicketError(st.INVALID_STATUS)
+        limit = max(1, min(int(limit), st.LIST_LIMIT_MAX))
+        offset = max(0, min(int(offset), 1_000_000))
+        rows = self._query(
+            "SELECT t.ticket_id, t.subject, t.category, t.priority, t.status, t.created_by_name, t.created_at, t.updated_at, t.assigned_name, "
+            "EXISTS (SELECT 1 FROM support_ticket_attachments a WHERE a.org_id = t.org_id AND a.ticket_id = t.ticket_id), "
+            "(SELECT count(*) FROM support_ticket_messages m WHERE m.org_id = t.org_id AND m.ticket_id = t.ticket_id AND m.kind = 'reply') "
+            "FROM support_tickets t WHERE t.org_id = %s AND (%s::text IS NULL OR t.status = %s::text) "
+            "ORDER BY t.updated_at DESC, t.ticket_id LIMIT %s OFFSET %s",
+            (session.org_id, status, status, limit, offset),
+        )
+        return [
+            {
+                "ticket_id": r[0],
+                "reference": st.reference(r[0]),
+                "subject": r[1],
+                "category": r[2],
+                "priority": r[3],
+                "status": r[4],
+                "created_by_name": r[5],
+                "created_at": r[6],
+                "updated_at": r[7],
+                "assigned_to": f"{st.GEPER_LABEL} ({r[8]})" if r[8] else None,
+                "has_attachment": bool(r[9]),
+                "reply_count": int(r[10]),
+            }
+            for r in rows
+        ]
+
+    @auditable(
+        action="support_ticket_created",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_from_result=lambda result: result["ticket_id"] if result else None,
+        details_builder=lambda params, result: (
+            {"category": result["category"], "priority": result["priority"], "has_attachment": result["attachment"] is not None}
+            if result
+            else {}
+        ),
+    )
+    @transactional
+    def create_support_ticket(
+        self,
+        session: Session,
+        subject: Any,
+        category: Any,
+        priority: Any,
+        description: Any,
+        attachment: Optional[Mapping[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """
+        Raise a ticket with GEPER (status `open`). Administrator only. `attachment`, when given, is `{file_name, content_type,
+        content_base64}`: one PNG, JPEG or plain-text file of at most 2 MB whose bytes match its type. Refusals (`SupportTicketError`):
+        an invalid subject, category, priority or description, `invalid_attachment`, `attachment_too_large`, `attachment_type_refused`.
+        Returns the ticket as `get_support_ticket` shows it.
+        """
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        if not st.tickets_enabled():
+            raise SupportTicketError(st.TICKETS_OFF)  # an offline installation: no one at GEPER would see the ticket
+        clean_subject = st.clean_text(subject, st.SUBJECT_MAX)
+        if clean_subject is None:
+            raise SupportTicketError(st.INVALID_SUBJECT)
+        if category not in st.CATEGORIES:
+            raise SupportTicketError(st.INVALID_CATEGORY)
+        if priority not in st.PRIORITIES:
+            raise SupportTicketError(st.INVALID_PRIORITY)
+        clean_description = st.clean_text(description, st.TEXT_MAX)
+        if clean_description is None:
+            raise SupportTicketError(st.INVALID_DESCRIPTION)
+        file = None
+        if attachment is not None:
+            file_name = st.clean_text(attachment.get("file_name"), st.FILE_NAME_MAX)
+            content_type = attachment.get("content_type")
+            encoded = attachment.get("content_base64")
+            if file_name is None or not isinstance(content_type, str) or not isinstance(encoded, str) or not encoded:
+                raise SupportTicketError(st.INVALID_ATTACHMENT)
+            # the decoded size is about 3/4 of the encoded length: refuse an over-size file before decoding it
+            if len(encoded) > (st.ATTACHMENT_MAX_BYTES * 4) // 3 + 8:
+                raise SupportTicketError(st.ATTACHMENT_TOO_LARGE)
+            try:
+                content = base64.b64decode(encoded, validate=True)
+            except ValueError:
+                raise SupportTicketError(st.INVALID_ATTACHMENT) from None
+            problem = st.attachment_problem(content_type, content)
+            if problem is not None:
+                raise SupportTicketError(problem)
+            file = (file_name, content_type, content)
+        now = self._clock.now()
+        ticket_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO support_tickets (org_id, ticket_id, subject, category, priority, description, status, created_by, created_by_name, "
+            "created_at, updated_at, status_changed_at) VALUES (%s, %s, %s, %s, %s, %s, 'open', %s, %s, %s, %s, %s)",
+            (
+                session.org_id,
+                ticket_id,
+                clean_subject,
+                category,
+                priority,
+                clean_description,
+                session.user_id,
+                self._support_author_name(session),
+                now,
+                now,
+                now,
+            ),
+        )
+        if file is not None:
+            self._execute(
+                "INSERT INTO support_ticket_attachments (org_id, ticket_id, file_name, content_type, size_bytes, content, uploaded_by, "
+                "uploaded_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                (session.org_id, ticket_id, file[0], file[1], len(file[2]), file[2], session.user_id, now),
+            )
+        return self._support_view_after_write(session, ticket_id)
+
+    @auditable(
+        action="support_ticket_read",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def get_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """One of the organisation's tickets with its whole thread. Administrator only; unknown, malformed and another organisation's
+        ticket are the same `NotFoundError`."""
+        self._require_role(session, "Administrator")
+        return self._support_view(session, self._support_target(ticket_id))
+
+    @auditable(
+        action="support_attachment_read",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"content_type": result["content_type"], "size_bytes": result["size_bytes"]} if result else {},
+    )
+    @transactional
+    def get_support_attachment(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """The ticket's attachment (`file_name`, `content_type`, `size_bytes`, `content` bytes). Administrator only; a ticket with no
+        attachment is `NotFoundError` like an unknown one."""
+        self._require_role(session, "Administrator")
+        row = self._query_one(
+            "SELECT file_name, content_type, size_bytes, content FROM support_ticket_attachments WHERE org_id = %s AND ticket_id = %s",
+            (session.org_id, self._support_target(ticket_id)),
+        )
+        if row is None:
+            raise NotFoundError()
+        return {"file_name": row[0], "content_type": row[1], "size_bytes": row[2], "content": bytes(row[3])}
+
+    @auditable(
+        action="support_ticket_replied",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"status": result["status"]} if result else {},
+    )
+    @transactional
+    def reply_support_ticket(self, session: Session, ticket_id: Any, body: Any) -> dict[str, Any]:
+        """
+        The hospital's reply. Administrator only, while the ticket is `open`, `in_progress` or `waiting_on_hospital` (else
+        `support_ticket_not_open`: reopen it first). A reply while GEPER is waiting on the hospital hands the ticket back: `in_progress`
+        when an operator is assigned, else `open` (written to the thread as a status change). Returns the ticket.
+        """
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        target = self._support_target(ticket_id)
+        current, _changed, assignee = self._support_lock(session, target)
+        text = st.clean_text(body, st.TEXT_MAX)
+        if text is None:
+            raise SupportTicketError(st.INVALID_REPLY)
+        if current not in st.HOSPITAL_REPLY_STATUSES:
+            raise SupportTicketError(st.NOT_OPEN)
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO support_ticket_messages (org_id, ticket_id, kind, body, author_kind, author_user_id, author_name, created_at) "
+            "VALUES (%s, %s, 'reply', %s, 'hospital', %s, %s, %s)",
+            (session.org_id, target, text, session.user_id, self._support_author_name(session), now),
+        )
+        if current == "waiting_on_hospital":
+            self._support_status_change(session, target, current, "in_progress" if assignee else "open", now)
+        else:
+            self._execute(
+                "UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s", (now, session.org_id, target)
+            )
+        return self._support_view_after_write(session, target)
+
+    @auditable(
+        action="support_ticket_closed",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"to": result["status"]} if result else {},
+    )
+    @transactional
+    def close_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """The hospital closes its ticket (from any status but `closed`: `support_ticket_already_closed`). Administrator only."""
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        target = self._support_target(ticket_id)
+        current, _changed, _assignee = self._support_lock(session, target)
+        if current == "closed":
+            raise SupportTicketError(st.ALREADY_CLOSED)
+        now = self._clock.now()
+        self._support_end_access(session, target, "ticket_closed", now)  # closing the ticket ends GEPER's access on it
+        self._support_status_change(session, target, current, "closed", now)
+        return self._support_view_after_write(session, target)
+
+    @auditable(
+        action="support_access_granted",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: (
+            {"grant_id": str(result["support_access"]["grant_id"]), "hours": result.get("granted_hours")}
+            if result and result.get("support_access")
+            else {}
+        ),
+    )
+    @transactional
+    def grant_support_access(self, session: Session, ticket_id: Any, hours: Any = None) -> dict[str, Any]:
+        """
+        The hospital lets GEPER support READ its settings, staff accounts and error log while it works this ticket, for `hours` (default
+        `CLINICAL_SUPPORT_ACCESS_HOURS`, 1 to 24). Never patient records, reports or samples (the platform functions cannot reach them).
+        Only on a ticket GEPER is still working (`support_access_ticket_not_open`), one grant at a time (`support_access_already_granted`).
+        Administrator only.
+        """
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        if not st.tickets_enabled():
+            raise SupportTicketError(st.TICKETS_OFF)
+        if st.tickets_mode() != "on":
+            # on the hospital's own servers GEPER cannot read this database at all, so a grant would promise access that does not exist
+            raise SupportTicketError(st.ACCESS_NOT_SHARED)
+        if hours is None:
+            length = st.access_hours()
+        elif isinstance(hours, int) and not isinstance(hours, bool) and 1 <= hours <= st.MAX_ACCESS_HOURS:
+            length = hours
+        else:
+            raise SupportTicketError(st.INVALID_ACCESS_HOURS)
+        target = self._support_target(ticket_id)
+        current, _changed, _assignee = self._support_lock(session, target)
+        if current not in st.ACCESS_STATUSES:
+            raise SupportTicketError(st.ACCESS_TICKET_NOT_OPEN)
+        if self._support_live_grant(session, target) is not None:
+            raise SupportTicketError(st.ACCESS_ALREADY_GRANTED)
+        now = self._clock.now()
+        self._execute(
+            "INSERT INTO support_access_grants (org_id, ticket_id, granted_by, granted_by_name, granted_at, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            (session.org_id, target, session.user_id, self._support_author_name(session), now, now + _datetime.timedelta(hours=length)),
+        )
+        view = self._support_view_after_write(session, target)
+        view["granted_hours"] = length
+        return view
+
+    @auditable(
+        action="support_access_revoked",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"grant_id": str(result["ended_grant_id"])} if result and result.get("ended_grant_id") else {},
+    )
+    @transactional
+    def revoke_support_access(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """The hospital ends GEPER support's access on this ticket now (`support_access_not_active` when there is none). Administrator only."""
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        target = self._support_target(ticket_id)
+        self._support_lock(session, target)
+        ended = self._support_end_access(session, target, "revoked", self._clock.now())
+        if ended is None:
+            raise SupportTicketError(st.ACCESS_NOT_ACTIVE)
+        view = self._support_view_after_write(session, target)
+        view["ended_grant_id"] = ended
+        return view
+
+    @auditable(
+        action="support_ticket_reopened",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"to": result["status"]} if result else {},
+    )
+    @transactional
+    def reopen_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """
+        The hospital reopens a `resolved` or `closed` ticket (else `support_ticket_not_reopenable`) within `REOPEN_WINDOW_DAYS` of that
+        status change (else `support_reopen_window_passed`: raise a new ticket). The ticket goes back to `open`. Administrator only.
+        """
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        target = self._support_target(ticket_id)
+        current, changed, _assignee = self._support_lock(session, target)
+        if current not in ("resolved", "closed"):
+            raise SupportTicketError(st.NOT_REOPENABLE)
+        now = self._clock.now()
+        if now > changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS):
+            raise SupportTicketError(st.REOPEN_WINDOW_PASSED)
+        self._support_status_change(session, target, current, "open", now)
+        return self._support_view_after_write(session, target)
+
+    # ── tickets on an installation without a live link to GEPER (CLINICAL_SUPPORT_TICKETS=offline or link; clinical/support_exchange.py) ──
+
+    def _support_exchange_key(self) -> bytes:
+        from clinical import support_exchange as sx
+        from clinical import support_tickets as st
+
+        if not st.exchanges_files():
+            raise SupportTicketError(st.NOT_FILE_MODE)
+        key = sx.hospital_key()
+        if key is None:
+            raise SupportTicketError(st.NOT_SET_UP)
+        return key
+
+    def _support_export(self, session: Session, ticket_id: uuid.UUID, key: bytes) -> dict[str, Any]:
+        from clinical import support_exchange as sx
+
+        view = self._support_view(session, ticket_id)
+        org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+        return sx.ticket_file(session.org_id, org[0] if org else None, view, key)
+
+    @auditable(
+        action="support_ticket_exported",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def export_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """
+        The ticket as a signed file for GEPER support (the hospital's own messages; never the attachment, which the Administrator emails
+        separately if GEPER needs it). Administrator only, on an installation in `offline` or `link` mode with its key set up.
+        """
+        self._require_role(session, "Administrator")
+        key = self._support_exchange_key()
+        return self._support_export(session, self._support_target(ticket_id), key)
+
+    @auditable(action="support_tickets_exported", resource_type="support_ticket", requires_session=True,
+               details_builder=lambda params, result: {"tickets": len(result)} if result is not None else {})
+    @transactional
+    def export_open_support_tickets(self, session: Session) -> List[dict[str, Any]]:
+        """Every ticket GEPER is still working, as signed files, for the approved link (`link` mode). Administrator only."""
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        key = self._support_exchange_key()
+        rows = self._query(
+            "SELECT ticket_id FROM support_tickets WHERE org_id = %s AND status <> 'closed' ORDER BY updated_at DESC LIMIT %s",
+            (session.org_id, st.LIST_LIMIT_MAX),
+        )
+        return [self._support_export(session, r[0], key) for r in rows]
+
+    @auditable(
+        action="support_reply_imported",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_from_result=lambda result: result["ticket_id"] if result else None,
+        details_builder=lambda params, result: (
+            {"messages_added": result.get("import_messages_added"), "status": result["status"]} if result else {}
+        ),
+    )
+    @transactional
+    def import_support_reply(self, session: Session, file: Any) -> dict[str, Any]:
+        """
+        GEPER's signed reply file: adds GEPER's replies this installation does not have yet, and takes GEPER's status when GEPER changed it
+        later than the hospital did. Refused, with nothing written, when the file is not a reply file, is changed, was signed for another
+        hospital, or names a ticket this hospital does not have. Administrator only, `offline` or `link` mode. Returns the ticket.
+        """
+        from clinical import support_exchange as sx
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        key = self._support_exchange_key()
+        try:
+            data = sx.parse(file)
+            sx.verify(data, key, sx.TO_HOSPITAL)
+            if data["org_id"] != str(session.org_id):
+                raise sx.SupportExchangeError(sx.WRONG_HOSPITAL)
+            try:
+                target = uuid.UUID(str((data.get("ticket") or {}).get("ticket_id")))
+            except ValueError:
+                raise sx.SupportExchangeError(sx.INVALID_FILE) from None
+            status_, changed_text = sx.checked_status(data)
+            messages = sx.checked_messages(data)
+        except sx.SupportExchangeError as exc:
+            raise SupportTicketError(exc.code) from None
+        try:
+            current, changed, _assignee = self._support_lock(session, target)
+        except NotFoundError:
+            raise SupportTicketError(st.WRONG_HOSPITAL) from None
+        added = 0
+        for m in messages:
+            row = self._query_one(
+                "INSERT INTO support_ticket_messages (org_id, message_id, ticket_id, kind, body, from_status, to_status, author_kind, "
+                "author_name, created_at, imported) VALUES (%s, %s, %s, %s, %s, %s, %s, 'geper', %s, %s, true) "
+                "ON CONFLICT (message_id) DO NOTHING RETURNING message_id",
+                (session.org_id, m["message_id"], target, m["kind"], m["body"], m["from_status"], m["to_status"], m["author_name"],
+                 m["created_at"]),
+            )
+            added += 1 if row else 0
+        now = self._clock.now()
+        file_changed = _datetime.datetime.fromisoformat(changed_text)
+        if status_ != current and file_changed > changed:
+            if status_ in ("resolved", "closed") or current in ("resolved", "closed"):
+                self._support_end_access(session, target, "ticket_closed", now)
+            self._execute(
+                "UPDATE support_tickets SET status = %s, status_changed_at = %s, updated_at = %s WHERE org_id = %s AND ticket_id = %s",
+                (status_, file_changed, now, session.org_id, target),
+            )
+        elif added:
+            self._execute("UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s", (now, session.org_id, target))
+        view = self._support_view_after_write(session, target)
+        view["import_messages_added"] = added
+        return view
+
+    # ── HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py) ─────────────────────────────────────────────────────────────────
 
     @auditable(
         action="staff_network_prechecked",
@@ -15047,387 +15651,6 @@ class DataAccess:
         )
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
         return self._network_list_view(session, current_address)
-
-    # ── GEPER support tickets (migration 0050; clinical/support_tickets.py) ─────────────────────────────────────────────────────────
-    #
-    # A hospital's Administrator raises tickets with GEPER and follows them here; GEPER's operators work them on the platform plane
-    # (`platform_support_*`). Every method is Administrator only and reads or writes the session's own organisation (row-level security
-    # as well as the WHERE clause). Audit rows carry ids, the category, the priority and statuses only: never a subject, description,
-    # reply or file name.
-
-    def _support_author_name(self, session: Session) -> Optional[str]:
-        row = self._query_one(
-            "SELECT COALESCE(NULLIF(btrim(full_name), ''), email) FROM users WHERE org_id = %s AND user_id = %s",
-            (session.org_id, session.user_id),
-        )
-        if row is None or not row[0]:
-            return None
-        return str(row[0])[:200]
-
-    @staticmethod
-    def _support_target(ticket_id: Any) -> uuid.UUID:
-        try:
-            return uuid.UUID(str(ticket_id))
-        except ValueError:
-            raise NotFoundError() from None
-
-    def _support_lock(self, session: Session, ticket_id: uuid.UUID) -> tuple:
-        row = self._query_one(
-            "SELECT status, status_changed_at, assigned_operator_id FROM support_tickets WHERE org_id = %s AND ticket_id = %s FOR UPDATE",
-            (session.org_id, ticket_id),
-        )
-        if row is None:
-            raise NotFoundError()
-        return row
-
-    def _support_status_change(self, session: Session, ticket_id: uuid.UUID, from_status: str, to_status: str, now: Any) -> None:
-        self._execute(
-            "INSERT INTO support_ticket_messages (org_id, ticket_id, kind, from_status, to_status, author_kind, author_user_id, author_name, "
-            "created_at) VALUES (%s, %s, 'status_change', %s, %s, 'hospital', %s, %s, %s)",
-            (session.org_id, ticket_id, from_status, to_status, session.user_id, self._support_author_name(session), now),
-        )
-        self._execute(
-            "UPDATE support_tickets SET status = %s, status_changed_at = %s, updated_at = %s WHERE org_id = %s AND ticket_id = %s",
-            (to_status, now, now, session.org_id, ticket_id),
-        )
-
-    def _support_view(self, session: Session, ticket_id: uuid.UUID) -> dict[str, Any]:
-        """One ticket as the hospital sees it (a READ: an unknown ticket is `NotFoundError`)."""
-        view = self._support_view_or_none(session, ticket_id)
-        if view is None:
-            raise NotFoundError()
-        return view
-
-    def _support_view_after_write(self, session: Session, ticket_id: uuid.UUID) -> dict[str, Any]:
-        """
-        The ticket this transaction has just written, as the hospital sees it. It cannot be missing, so absence is a defect (RuntimeError,
-        which rolls the transaction back), never a refusal that `transactional` would commit after the write.
-        """
-        view = self._support_view_or_none(session, ticket_id)
-        if view is None:
-            raise RuntimeError("support ticket written in this transaction is not readable")
-        return view
-
-    def _support_view_or_none(self, session: Session, ticket_id: uuid.UUID) -> Optional[dict[str, Any]]:
-        """One ticket as the hospital sees it. A GEPER author is shown as `GEPER support` and the operator's display name, never by id."""
-        from clinical import support_tickets as st
-
-        row = self._query_one(
-            "SELECT ticket_id, subject, category, priority, description, status, created_by, created_by_name, created_at, updated_at, "
-            "status_changed_at, assigned_name FROM support_tickets WHERE org_id = %s AND ticket_id = %s",
-            (session.org_id, ticket_id),
-        )
-        if row is None:
-            return None
-        attachment = self._query_one(
-            "SELECT file_name, content_type, size_bytes, uploaded_at FROM support_ticket_attachments WHERE org_id = %s AND ticket_id = %s",
-            (session.org_id, ticket_id),
-        )
-        messages = self._query(
-            "SELECT message_id, kind, body, from_status, to_status, author_kind, author_name, created_at FROM support_ticket_messages "
-            "WHERE org_id = %s AND ticket_id = %s ORDER BY created_at, message_id",
-            (session.org_id, ticket_id),
-        )
-
-        def label(kind: str, name: Optional[str]) -> str:
-            if kind == "geper":
-                return f"{st.GEPER_LABEL} ({name})" if name else st.GEPER_LABEL
-            return name or "Hospital"
-
-        status_ = row[5]
-        changed = row[10]
-        reopen_until = changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS) if status_ in ("resolved", "closed") else None
-        return {
-            "ticket_id": row[0],
-            "reference": st.reference(row[0]),
-            "subject": row[1],
-            "category": row[2],
-            "priority": row[3],
-            "description": row[4],
-            "status": status_,
-            "created_by": row[6],
-            "created_by_name": row[7],
-            "created_at": row[8],
-            "updated_at": row[9],
-            "status_changed_at": changed,
-            "assigned_to": label("geper", row[11]) if row[11] else None,
-            "attachment": (
-                {"file_name": attachment[0], "content_type": attachment[1], "size_bytes": attachment[2], "uploaded_at": attachment[3]}
-                if attachment
-                else None
-            ),
-            "messages": [
-                {
-                    "message_id": m[0],
-                    "kind": m[1],
-                    "body": m[2],
-                    "from_status": m[3],
-                    "to_status": m[4],
-                    "author_kind": m[5],
-                    "author": label(m[5], m[6]),
-                    "created_at": m[7],
-                }
-                for m in messages
-            ],
-            "can_reply": status_ in st.HOSPITAL_REPLY_STATUSES,
-            "can_close": status_ != "closed",
-            "can_reopen": reopen_until is not None and self._clock.now() <= reopen_until,
-            "reopen_until": reopen_until,
-        }
-
-    @auditable(action="support_contact_read", resource_type="support_ticket", requires_session=True)
-    @transactional
-    def get_support_contact(self, session: Session) -> dict[str, Any]:
-        """The GEPER support contact (`CLINICAL_SUPPORT_EMAIL`, no telephone), what a ticket takes, and the patient-data warning.
-        Administrator only."""
-        from clinical import support_tickets as st
-
-        self._require_role(session, "Administrator")
-        return st.contact()
-
-    @auditable(action="support_tickets_list", resource_type="support_ticket", requires_session=True)
-    @transactional
-    def list_support_tickets(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
-        """The organisation's own tickets, most recently changed first, optionally of one status. Administrator only."""
-        from clinical import support_tickets as st
-
-        self._require_role(session, "Administrator")
-        if status is not None and status not in st.STATUSES:
-            raise SupportTicketError(st.INVALID_STATUS)
-        limit = max(1, min(int(limit), st.LIST_LIMIT_MAX))
-        offset = max(0, min(int(offset), 1_000_000))
-        rows = self._query(
-            "SELECT t.ticket_id, t.subject, t.category, t.priority, t.status, t.created_by_name, t.created_at, t.updated_at, t.assigned_name, "
-            "EXISTS (SELECT 1 FROM support_ticket_attachments a WHERE a.org_id = t.org_id AND a.ticket_id = t.ticket_id), "
-            "(SELECT count(*) FROM support_ticket_messages m WHERE m.org_id = t.org_id AND m.ticket_id = t.ticket_id AND m.kind = 'reply') "
-            "FROM support_tickets t WHERE t.org_id = %s AND (%s::text IS NULL OR t.status = %s::text) "
-            "ORDER BY t.updated_at DESC, t.ticket_id LIMIT %s OFFSET %s",
-            (session.org_id, status, status, limit, offset),
-        )
-        return [
-            {
-                "ticket_id": r[0],
-                "reference": st.reference(r[0]),
-                "subject": r[1],
-                "category": r[2],
-                "priority": r[3],
-                "status": r[4],
-                "created_by_name": r[5],
-                "created_at": r[6],
-                "updated_at": r[7],
-                "assigned_to": f"{st.GEPER_LABEL} ({r[8]})" if r[8] else None,
-                "has_attachment": bool(r[9]),
-                "reply_count": int(r[10]),
-            }
-            for r in rows
-        ]
-
-    @auditable(
-        action="support_ticket_created",
-        resource_type="support_ticket",
-        requires_session=True,
-        resource_id_from_result=lambda result: result["ticket_id"] if result else None,
-        details_builder=lambda params, result: (
-            {"category": result["category"], "priority": result["priority"], "has_attachment": result["attachment"] is not None}
-            if result
-            else {}
-        ),
-    )
-    @transactional
-    def create_support_ticket(
-        self,
-        session: Session,
-        subject: Any,
-        category: Any,
-        priority: Any,
-        description: Any,
-        attachment: Optional[Mapping[str, Any]] = None,
-    ) -> dict[str, Any]:
-        """
-        Raise a ticket with GEPER (status `open`). Administrator only. `attachment`, when given, is `{file_name, content_type,
-        content_base64}`: one PNG, JPEG or plain-text file of at most 2 MB whose bytes match its type. Refusals (`SupportTicketError`):
-        an invalid subject, category, priority or description, `invalid_attachment`, `attachment_too_large`, `attachment_type_refused`.
-        Returns the ticket as `get_support_ticket` shows it.
-        """
-        from clinical import support_tickets as st
-
-        self._require_role(session, "Administrator")
-        clean_subject = st.clean_text(subject, st.SUBJECT_MAX)
-        if clean_subject is None:
-            raise SupportTicketError(st.INVALID_SUBJECT)
-        if category not in st.CATEGORIES:
-            raise SupportTicketError(st.INVALID_CATEGORY)
-        if priority not in st.PRIORITIES:
-            raise SupportTicketError(st.INVALID_PRIORITY)
-        clean_description = st.clean_text(description, st.TEXT_MAX)
-        if clean_description is None:
-            raise SupportTicketError(st.INVALID_DESCRIPTION)
-        file = None
-        if attachment is not None:
-            file_name = st.clean_text(attachment.get("file_name"), st.FILE_NAME_MAX)
-            content_type = attachment.get("content_type")
-            encoded = attachment.get("content_base64")
-            if file_name is None or not isinstance(content_type, str) or not isinstance(encoded, str) or not encoded:
-                raise SupportTicketError(st.INVALID_ATTACHMENT)
-            # the decoded size is about 3/4 of the encoded length: refuse an over-size file before decoding it
-            if len(encoded) > (st.ATTACHMENT_MAX_BYTES * 4) // 3 + 8:
-                raise SupportTicketError(st.ATTACHMENT_TOO_LARGE)
-            try:
-                content = base64.b64decode(encoded, validate=True)
-            except ValueError:
-                raise SupportTicketError(st.INVALID_ATTACHMENT) from None
-            problem = st.attachment_problem(content_type, content)
-            if problem is not None:
-                raise SupportTicketError(problem)
-            file = (file_name, content_type, content)
-        now = self._clock.now()
-        ticket_id = uuid.uuid4()
-        self._execute(
-            "INSERT INTO support_tickets (org_id, ticket_id, subject, category, priority, description, status, created_by, created_by_name, "
-            "created_at, updated_at, status_changed_at) VALUES (%s, %s, %s, %s, %s, %s, 'open', %s, %s, %s, %s, %s)",
-            (
-                session.org_id,
-                ticket_id,
-                clean_subject,
-                category,
-                priority,
-                clean_description,
-                session.user_id,
-                self._support_author_name(session),
-                now,
-                now,
-                now,
-            ),
-        )
-        if file is not None:
-            self._execute(
-                "INSERT INTO support_ticket_attachments (org_id, ticket_id, file_name, content_type, size_bytes, content, uploaded_by, "
-                "uploaded_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                (session.org_id, ticket_id, file[0], file[1], len(file[2]), file[2], session.user_id, now),
-            )
-        return self._support_view_after_write(session, ticket_id)
-
-    @auditable(
-        action="support_ticket_read",
-        resource_type="support_ticket",
-        requires_session=True,
-        resource_id_param="ticket_id",
-        denied_on=(NotFoundError,),
-    )
-    @transactional
-    def get_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
-        """One of the organisation's tickets with its whole thread. Administrator only; unknown, malformed and another organisation's
-        ticket are the same `NotFoundError`."""
-        self._require_role(session, "Administrator")
-        return self._support_view(session, self._support_target(ticket_id))
-
-    @auditable(
-        action="support_attachment_read",
-        resource_type="support_ticket",
-        requires_session=True,
-        resource_id_param="ticket_id",
-        denied_on=(NotFoundError,),
-        details_builder=lambda params, result: {"content_type": result["content_type"], "size_bytes": result["size_bytes"]} if result else {},
-    )
-    @transactional
-    def get_support_attachment(self, session: Session, ticket_id: Any) -> dict[str, Any]:
-        """The ticket's attachment (`file_name`, `content_type`, `size_bytes`, `content` bytes). Administrator only; a ticket with no
-        attachment is `NotFoundError` like an unknown one."""
-        self._require_role(session, "Administrator")
-        row = self._query_one(
-            "SELECT file_name, content_type, size_bytes, content FROM support_ticket_attachments WHERE org_id = %s AND ticket_id = %s",
-            (session.org_id, self._support_target(ticket_id)),
-        )
-        if row is None:
-            raise NotFoundError()
-        return {"file_name": row[0], "content_type": row[1], "size_bytes": row[2], "content": bytes(row[3])}
-
-    @auditable(
-        action="support_ticket_replied",
-        resource_type="support_ticket",
-        requires_session=True,
-        resource_id_param="ticket_id",
-        denied_on=(NotFoundError,),
-        details_builder=lambda params, result: {"status": result["status"]} if result else {},
-    )
-    @transactional
-    def reply_support_ticket(self, session: Session, ticket_id: Any, body: Any) -> dict[str, Any]:
-        """
-        The hospital's reply. Administrator only, while the ticket is `open`, `in_progress` or `waiting_on_hospital` (else
-        `support_ticket_not_open`: reopen it first). A reply while GEPER is waiting on the hospital hands the ticket back: `in_progress`
-        when an operator is assigned, else `open` (written to the thread as a status change). Returns the ticket.
-        """
-        from clinical import support_tickets as st
-
-        self._require_role(session, "Administrator")
-        target = self._support_target(ticket_id)
-        current, _changed, assignee = self._support_lock(session, target)
-        text = st.clean_text(body, st.TEXT_MAX)
-        if text is None:
-            raise SupportTicketError(st.INVALID_REPLY)
-        if current not in st.HOSPITAL_REPLY_STATUSES:
-            raise SupportTicketError(st.NOT_OPEN)
-        now = self._clock.now()
-        self._execute(
-            "INSERT INTO support_ticket_messages (org_id, ticket_id, kind, body, author_kind, author_user_id, author_name, created_at) "
-            "VALUES (%s, %s, 'reply', %s, 'hospital', %s, %s, %s)",
-            (session.org_id, target, text, session.user_id, self._support_author_name(session), now),
-        )
-        if current == "waiting_on_hospital":
-            self._support_status_change(session, target, current, "in_progress" if assignee else "open", now)
-        else:
-            self._execute(
-                "UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s", (now, session.org_id, target)
-            )
-        return self._support_view_after_write(session, target)
-
-    @auditable(
-        action="support_ticket_closed",
-        resource_type="support_ticket",
-        requires_session=True,
-        resource_id_param="ticket_id",
-        denied_on=(NotFoundError,),
-        details_builder=lambda params, result: {"to": result["status"]} if result else {},
-    )
-    @transactional
-    def close_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
-        """The hospital closes its ticket (from any status but `closed`: `support_ticket_already_closed`). Administrator only."""
-        from clinical import support_tickets as st
-
-        self._require_role(session, "Administrator")
-        target = self._support_target(ticket_id)
-        current, _changed, _assignee = self._support_lock(session, target)
-        if current == "closed":
-            raise SupportTicketError(st.ALREADY_CLOSED)
-        self._support_status_change(session, target, current, "closed", self._clock.now())
-        return self._support_view_after_write(session, target)
-
-    @auditable(
-        action="support_ticket_reopened",
-        resource_type="support_ticket",
-        requires_session=True,
-        resource_id_param="ticket_id",
-        denied_on=(NotFoundError,),
-        details_builder=lambda params, result: {"to": result["status"]} if result else {},
-    )
-    @transactional
-    def reopen_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
-        """
-        The hospital reopens a `resolved` or `closed` ticket (else `support_ticket_not_reopenable`) within `REOPEN_WINDOW_DAYS` of that
-        status change (else `support_reopen_window_passed`: raise a new ticket). The ticket goes back to `open`. Administrator only.
-        """
-        from clinical import support_tickets as st
-
-        self._require_role(session, "Administrator")
-        target = self._support_target(ticket_id)
-        current, changed, _assignee = self._support_lock(session, target)
-        if current not in ("resolved", "closed"):
-            raise SupportTicketError(st.NOT_REOPENABLE)
-        now = self._clock.now()
-        if now > changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS):
-            raise SupportTicketError(st.REOPEN_WINDOW_PASSED)
-        self._support_status_change(session, target, current, "open", now)
-        return self._support_view_after_write(session, target)
 
     # Read methods (org-isolated, non-auditable)
 

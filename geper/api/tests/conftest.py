@@ -100,7 +100,7 @@ def _password_policy_is_off_for_the_in_process_service():
 
 @pytest.fixture(scope="session", autouse=True)
 def _staff_network_gate_is_off_for_the_in_process_service():
-    """Migration 0049 (hospital network only): production code refuses every staff request from outside the organisation's own network
+    """Migration 0051 (hospital network only): production code refuses every staff request from outside the organisation's own network
     list (`clinical.staff_network.STAFF_NETWORK_GATE_ENFORCED`, True). These in-process tests reach the clinical app through a TestClient
     whose peer is the name "testclient" (no address) and are about the sign-off tool, so the gate is pinned OFF here, exactly as in
     clinical/tests/conftest.py (which proves it is ON by default and exercises it). Its own MonkeyPatch, undone at the end of the session."""

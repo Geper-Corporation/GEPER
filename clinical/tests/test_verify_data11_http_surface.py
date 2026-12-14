@@ -486,13 +486,16 @@ class TestResponseHeaders:
         # ONB-53 (option C): the retention PUT carries a fresh authenticator code and is registered with `NoEchoRoute`, whose 422 sets `Cache-Control: no-store` (the same
         # header, only on that route's malformed-body answer; this census sends it a body of the wrong shape). Declared by name and status, never by wildcard.
         allowed += [w for w in with_headers if w == ("PUT", "/admin/organisation/retention-policy", 422, ["cache-control"])]
-        # Hospital network only (0049) and GEPER support tickets (0050): these routes are `NoEchoRoute`s (a network change carries an authenticator
-        # code; a ticket's text must never come back in an error), so their malformed-body 422 sets `Cache-Control: no-store`, as the retention PUT does.
+        # GEPER support tickets (0049): these routes are `NoEchoRoute`s (a ticket's text must never come back in an error), so their malformed-body
+        # 422 sets `Cache-Control: no-store`, as the retention PUT does.
+        # Hospital network only (0051): a network change carries an authenticator code, so its routes are `NoEchoRoute`s too.
         no_echo_422 = {
             ("POST", "/admin/network-ranges"),
             ("POST", "/admin/network-ranges/{range_id}/remove"),
             ("POST", "/admin/support/tickets"),
             ("POST", "/admin/support/tickets/{ticket_id}/replies"),
+            ("POST", "/admin/support/tickets/{ticket_id}/access"),
+            ("POST", "/admin/support/import-reply"),
         }
         allowed += [w for w in with_headers if (w[0], w[1]) in no_echo_422 and w[2] == 422 and w[3] == ["cache-control"]]
         # Patient portal port: every `/portal/` answer is private to one patient, so `PrivateRoute` sets `Cache-Control: no-store` on it, refusals included.

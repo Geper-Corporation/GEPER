@@ -1070,9 +1070,10 @@ class TestEveryOrganisationScopedTable:
         # guardian_authorisation_events), request periods (1: data_principal_request_period_versions) and the breach ledger (6: breach_incidents, breach_evidence,
         # breach_reports, breach_report_events, breach_affected_persons, breach_notice_deliveries)
         # MIGRATION 0040 (option B1): 59 -> 60; the new one is `patient_report_summaries`
-        # MIGRATION 0049 (hospital network only): 66 -> 67; the new one is `staff_network_ranges`
-        # MIGRATION 0050 (GEPER support): 67 -> 70; the new ones are `support_tickets`, `support_ticket_messages` and `support_ticket_attachments`
-        assert len(tables) == 70 and {"support_tickets", "support_ticket_messages", "support_ticket_attachments"} <= set(tables) and "staff_network_ranges" in tables and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
+        # MIGRATION 0051 (hospital network only): 70 -> 71 with `staff_network_ranges`
+        # MIGRATION 0049 (GEPER support): 66 -> 69; the new ones are `support_tickets`, `support_ticket_messages` and `support_ticket_attachments`
+        # and 69 -> 70 with `support_access_grants` (the hospital's grant of read access to GEPER support)
+        assert len(tables) == 71 and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
             for t in tables
@@ -1118,9 +1119,9 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0046: `analysis_requests` is read by both roles: one more
         # MIGRATION 0048: `patient_detail_changes` is read by both roles: one more
         # MIGRATION 0047: `knowledge_documents` and `knowledge_chunks` are read by both roles: two more
-        # MIGRATION 0049: `staff_network_ranges` is read by both roles: one more
-        # MIGRATION 0050: the three support tables are read by both roles: three more
-        assert readable == (66 if role == "web" else 65)  # MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        # MIGRATION 0051: `staff_network_ranges` is read by both roles: one more
+        # MIGRATION 0049: the four support tables are read by both roles: four more
+        assert readable == (67 if role == "web" else 66)  # MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1667,7 +1668,7 @@ class TestTheWiringIsPinned:
         assert (
             # 9 with the patient portal port: plus the Google / Microsoft sign-in callback (it opens the patient session on the authenticator connection).
             # 4 with AUTH-15: the two login routes and the two first-enrolment routes (all four are unauthenticated credential routes); 8 with HOSPITAL ONBOARDING (0024, WP4): plus the four token routes (`/auth/activate/*`, `/auth/password-reset/complete`)
-            # 10 with the hospital network (migration 0049): the sign-in pre-check `_staff_network_verdict`, before any credential, on the same connection
+            # 10 with the hospital network (migration 0051): the sign-in pre-check `_staff_network_verdict`, before any credential, on the same connection
             auth_source.count("Depends(_get_auth_data_access)") == 10 and "Depends(_get_data_access)" not in auth_source
         )
         for name in (
@@ -1894,16 +1895,21 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 continue  # MIGRATION 0046 (staff UI route 4): a NEW table: both roles read and insert, and update the status columns only
             if relname == "patient_detail_changes" and attname is None and privilege in ("SELECT", "INSERT"):
                 continue  # MIGRATION 0048: a NEW insert-only table: both roles read and insert, never UPDATE or DELETE
-            if relname == "staff_network_ranges" and (
-                (attname is None and privilege in ("SELECT", "INSERT"))
-                or (privilege == "UPDATE" and attname in ("removed_by", "removed_at"))
-            ):
-                continue  # MIGRATION 0049: a NEW table: both roles read and insert; a range is retired by its two removal columns, never deleted
             if relname in ("support_tickets", "support_ticket_messages", "support_ticket_attachments") and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (relname == "support_tickets" and privilege == "UPDATE" and attname in ("status", "updated_at", "status_changed_at"))
             ):
-                continue  # MIGRATION 0050: three NEW tables: both roles read and insert; only a ticket's status columns change, nothing is deleted
+                continue  # MIGRATION 0049: three NEW tables: both roles read and insert; only a ticket's status columns change, nothing is deleted
+            if relname == "support_access_grants" and (
+                (attname is None and privilege in ("SELECT", "INSERT"))
+                or (privilege == "UPDATE" and attname in ("ended_at", "ended_by_kind", "ended_by_user", "end_reason"))
+            ):
+                continue  # MIGRATION 0049: a NEW table: both roles read and insert a grant and may only END one, never lengthen or delete it
+            if relname == "staff_network_ranges" and (
+                (attname is None and privilege in ("SELECT", "INSERT"))
+                or (privilege == "UPDATE" and attname in ("removed_by", "removed_at"))
+            ):
+                continue  # MIGRATION 0051: a NEW table: both roles read and insert; a range is retired by its two removal columns, never deleted
             if relname in KNOWLEDGE_TABLES and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (relname == "knowledge_documents" and privilege == "UPDATE" and attname in KNOWLEDGE_DOCUMENT_STATUS_COLUMNS)

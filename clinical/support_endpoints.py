@@ -1,7 +1,7 @@
 """
 clinical/support_endpoints.py
 ─────────────────────────────
-GEPER SUPPORT (migration 0050, clinical/support_tickets.py): a hospital's Administrator tells GEPER something is wrong and follows the
+GEPER SUPPORT (migration 0049, clinical/support_tickets.py): a hospital's Administrator tells GEPER something is wrong and follows the
 answer. Each route is a TRANSLATION: HTTP in, one DataAccess method, HTTP out. No SQL and no second permission system here.
 
   GET  /admin/support/contact                         the GEPER support address (CLINICAL_SUPPORT_EMAIL; no telephone), what a ticket
@@ -13,9 +13,11 @@ answer. Each route is a TRANSLATION: HTTP in, one DataAccess method, HTTP out. N
   POST /admin/support/tickets/{ticket_id}/replies     reply {body}
   POST /admin/support/tickets/{ticket_id}/close       close the ticket
   POST /admin/support/tickets/{ticket_id}/reopen      reopen a resolved or closed ticket within the window
+  GET  /admin/support/tickets/{ticket_id}/export      the ticket as a signed file for GEPER (offline or link mode; clinical/support_exchange.py)
+  POST /admin/support/import-reply                    import GEPER's signed reply file {file}
+  POST /admin/support/sync                            link mode: send the open tickets over the approved link and import GEPER's replies
 
-Administrator only (403 `Not permitted.` otherwise). The routes are staff routes, so the hospital-network gate of 0049 applies to them as
-to every other. An unknown, malformed or another organisation's ticket is one answer (404 `Not found.`). Refusals of the request or of
+Administrator only (403 `Not permitted.` otherwise). The routes are ordinary staff routes. An unknown, malformed or another organisation's ticket is one answer (404 `Not found.`). Refusals of the request or of
 the ticket's state are coded, `{"detail": <fixed text>, "code": <code>}`: 400 for an invalid field or attachment, 409 for a ticket whose
 status refuses the act. A malformed body is answered without echoing it (NoEchoRoute): a ticket's text never comes back in an error.
 GEPER works the tickets on the platform plane (`/platform/support/*`, clinical/platform_endpoints.py).
@@ -32,7 +34,7 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
-from clinical import support_tickets
+from clinical import support_mail, support_tickets
 from clinical.admin_endpoints import _forbidden, _not_found, _target
 from clinical.data_access import AuthorizationError, DataAccess, NotFoundError, Session, SupportTicketError
 from clinical.endpoints import ErrorResponse, _get_data_access, _get_session
@@ -65,6 +67,20 @@ class TicketCreate(BaseModel):
     attachment: Optional[AttachmentIn] = None
 
 
+class ReplyFileIn(BaseModel):
+    """GEPER's reply file: the JSON object itself, or its text (or base64 of it) as `file`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    file: Any = None
+
+
+class SyncResult(BaseModel):
+    sent: int
+    replies_imported: int
+    replies_refused: int
+
+
 class TicketReply(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -78,6 +94,10 @@ class SupportContact(BaseModel):
     max_attachment_bytes: int
     attachment_types: List[str]
     patient_data_warning: str
+    tickets_enabled: bool  # False on an installation with no link to GEPER (CLINICAL_SUPPORT_TICKETS=off): email the address instead
+    tickets_mode: str  # on | offline | link | off (offline and link: the ticket goes to GEPER as a signed file)
+    support_access_default_hours: int
+    support_access_max_hours: int
 
 
 class AttachmentView(BaseModel):
@@ -96,6 +116,23 @@ class MessageView(BaseModel):
     author_kind: str  # hospital | geper
     author: str  # the hospital user's name, or "GEPER support (<operator name>)"
     created_at: str
+
+
+class SupportAccessView(BaseModel):
+    """GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data."""
+
+    grant_id: str
+    granted_by_name: Optional[str]
+    granted_at: str
+    expires_at: str
+
+
+class SupportAccessGrant(BaseModel):
+    """`extra="forbid"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hours: Any = None
 
 
 class TicketView(BaseModel):
@@ -118,6 +155,8 @@ class TicketView(BaseModel):
     can_close: bool
     can_reopen: bool
     reopen_until: Optional[str]
+    support_access: Optional[SupportAccessView]
+    can_grant_access: bool
     patient_data_warning: str
 
 
@@ -152,8 +191,12 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _ticket(view: Dict[str, Any]) -> Dict[str, Any]:
-    return TicketView(**_plain(view), patient_data_warning=support_tickets.PATIENT_DATA_WARNING).model_dump()
+def _ticket(view: Dict[str, Any], notice: Optional[str] = None) -> Dict[str, Any]:
+    """The answer. After a change (`notice` names the event) the emails go out first (clinical/support_mail.py: the change has committed,
+    the send runs in the background and never fails the request); `notify_email` is only ever used for that and is never answered."""
+    if notice is not None:
+        support_mail.notify(notice, view)
+    return TicketView(**_plain(support_mail.strip_notice_fields(view)), patient_data_warning=support_tickets.PATIENT_DATA_WARNING).model_dump()
 
 
 def _coded(exc: SupportTicketError) -> JSONResponse:
@@ -173,13 +216,13 @@ _REFUSALS = {
     401: {"model": ErrorResponse, "description": "Not authenticated"},
     403: {
         "model": ErrorResponse,
-        "description": "Not permitted (not an Administrator), or outside the hospital network (coded)",
+        "description": "Not permitted (not an Administrator)",
     },
 }
 _BY_ID = {**_REFUSALS, 404: {"model": ErrorResponse, "description": "No such ticket in this organisation"}}
 _CODED = {
     400: {"model": CodedErrorResponse, "description": "An invalid field or attachment"},
-    409: {"model": CodedErrorResponse, "description": "The ticket's status refuses the act"},
+    409: {"model": CodedErrorResponse, "description": "The ticket's status refuses the act, or tickets are turned off here"},
 }
 
 
@@ -237,7 +280,7 @@ def create_support_ticket(
         raise _forbidden()
     except SupportTicketError as exc:
         return _coded(exc)
-    return _ticket(view)
+    return _ticket(view, support_mail.CREATED)
 
 
 @router.get(
@@ -296,7 +339,7 @@ def reply_support_ticket(
     dao: DataAccess = Depends(_get_data_access),
 ):
     try:
-        return _ticket(dao.reply_support_ticket(session, _target(ticket_id), body.body))
+        return _ticket(dao.reply_support_ticket(session, _target(ticket_id), body.body), support_mail.HOSPITAL_REPLIED)
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:
@@ -315,7 +358,7 @@ def close_support_ticket(
     ticket_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
 ):
     try:
-        return _ticket(dao.close_support_ticket(session, _target(ticket_id)))
+        return _ticket(dao.close_support_ticket(session, _target(ticket_id)), support_mail.HOSPITAL_CLOSED)
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:
@@ -334,10 +377,141 @@ def reopen_support_ticket(
     ticket_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
 ):
     try:
-        return _ticket(dao.reopen_support_ticket(session, _target(ticket_id)))
+        return _ticket(dao.reopen_support_ticket(session, _target(ticket_id)), support_mail.HOSPITAL_REOPENED)
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:
         raise _not_found()
     except SupportTicketError as exc:
         return _coded(exc)
+
+
+@router.post(
+    "/tickets/{ticket_id}/access",
+    response_model=TicketView,
+    summary="Let GEPER support read this hospital's settings, users and error log for a few hours (Administrator)",
+    responses={**_BY_ID, **_CODED},
+)
+def grant_support_access(
+    ticket_id: str,
+    body: Optional[SupportAccessGrant] = None,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    """`DataAccess.grant_support_access`. Never patient records, reports or samples; it ends by itself, on revoke, or when the ticket
+    closes, and every read GEPER makes under it is in this hospital's audit trail."""
+    hours = body.hours if body is not None else None
+    try:
+        return _ticket(dao.grant_support_access(session, _target(ticket_id), hours))
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except SupportTicketError as exc:
+        return _coded(exc)
+
+
+@router.post(
+    "/tickets/{ticket_id}/access/revoke",
+    response_model=TicketView,
+    summary="End GEPER support's access on this ticket now (Administrator)",
+    responses={**_BY_ID, 409: _CODED[409]},
+)
+def revoke_support_access(
+    ticket_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    try:
+        return _ticket(dao.revoke_support_access(session, _target(ticket_id)))
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except SupportTicketError as exc:
+        return _coded(exc)
+
+
+# ── tickets that travel as signed files (CLINICAL_SUPPORT_TICKETS=offline or link) ──────────────────────────────────────────────────────
+
+
+@router.get(
+    "/tickets/{ticket_id}/export",
+    summary="The ticket as a signed file to email to GEPER support (Administrator; offline or link mode)",
+    responses={**_BY_ID, 409: _CODED[409], 200: {"content": {"application/json": {}}}},
+    response_class=Response,
+)
+def export_support_ticket(
+    ticket_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    from clinical import support_exchange
+
+    try:
+        payload = dao.export_support_ticket(session, _target(ticket_id))
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except SupportTicketError as exc:
+        return _coded(exc)
+    return Response(
+        content=support_exchange.encode(payload),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="{support_exchange.file_name(payload)}"',
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post(
+    "/import-reply",
+    response_model=TicketView,
+    summary="Import GEPER support's signed reply file (Administrator; offline or link mode)",
+    responses={**_REFUSALS, **_CODED},
+)
+def import_support_reply(body: ReplyFileIn, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    try:
+        return _ticket(dao.import_support_reply(session, body.file))
+    except AuthorizationError:
+        raise _forbidden()
+    except SupportTicketError as exc:
+        return _coded(exc)
+
+
+@router.post(
+    "/sync",
+    response_model=SyncResult,
+    summary="Send the open tickets to GEPER over the approved link and import its replies (Administrator; link mode)",
+    responses={**_REFUSALS, 409: _CODED[409]},
+)
+def sync_support_link(session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
+    """The network calls run OUTSIDE any transaction: export (one audited read), send, fetch, then one audited import per reply file."""
+    from clinical import support_exchange
+
+    try:
+        files = dao.export_open_support_tickets(session)  # the Administrator check comes first, then the mode
+        if support_tickets.tickets_mode() != "link" or support_exchange.link_url() is None:
+            raise SupportTicketError(support_tickets.NOT_LINKED)
+        base = support_exchange.link_url()
+        key = support_exchange.hospital_key()
+        if key is None:
+            raise SupportTicketError(support_tickets.NOT_SET_UP)
+        try:
+            for payload in files:
+                support_exchange.post_json(f"{base}/v1/deliver", payload)
+            answer = support_exchange.post_json(f"{base}/v1/replies", support_exchange.reply_request(session.org_id, key))
+        except support_exchange.SupportExchangeError as exc:
+            raise SupportTicketError(exc.code) from None
+        replies = answer.get("replies") if isinstance(answer, dict) else None
+        imported = refused = 0
+        for reply in replies if isinstance(replies, list) else []:
+            try:
+                dao.import_support_reply(session, reply)
+                imported += 1
+            except SupportTicketError:
+                refused += 1
+    except AuthorizationError:
+        raise _forbidden()
+    except SupportTicketError as exc:
+        return _coded(exc)
+    return SyncResult(sent=len(files), replies_imported=imported, replies_refused=refused).model_dump()

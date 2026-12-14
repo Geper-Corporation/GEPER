@@ -88,9 +88,9 @@ from clinical.portal_endpoints import router as portal_router
 from clinical.review_endpoints import router as review_router
 from clinical.workflow_endpoints import router as workflow_router
 from clinical.knowledge_endpoints import router as knowledge_router
+from clinical.support_endpoints import router as support_router
 from clinical.data_access import StaffNetworkRefusedError
 from clinical.staff_network_endpoints import router as staff_network_router
-from clinical.support_endpoints import router as support_router
 
 _DSN_ENV = "CLINICAL_DSN"
 
@@ -181,12 +181,12 @@ _DOCS_ENABLED = os.environ.get(_DOCS_ENV, "").strip().lower() in {"1", "true", "
 # reason. The request-time parser silently drops what it cannot read, which would leave the service running with no trusted
 # proxy and nothing saying so (clinical/trusted_proxies.py). `/readyz` repeats the check.
 trusted_proxies.require_valid_configuration()
-# HOSPITAL NETWORK ONLY (migration 0049): the setup networks (`CLINICAL_STAFF_SETUP_NETWORKS`) are held to the same rule as the trusted proxies: a
-# malformed entry, a wildcard, a /0 or the unspecified address REFUSES TO START the service, with the reason. `/readyz` repeats the check.
-staff_network.require_valid_configuration()
-# Migration 0050: the GEPER support contact (`CLINICAL_SUPPORT_EMAIL`, default support@geper.in) must be one email address, or the service REFUSES TO
+# Migration 0049: the GEPER support contact (`CLINICAL_SUPPORT_EMAIL`, default support@geper.in) must be one email address, or the service REFUSES TO
 # START, with the setting's name. `/readyz` repeats the check.
 support_tickets.require_valid_configuration()
+# HOSPITAL NETWORK ONLY (migration 0051): the setup networks (`CLINICAL_STAFF_SETUP_NETWORKS`) are held to the same rule as the trusted proxies: a
+# malformed entry, a wildcard, a /0 or the unspecified address REFUSES TO START the service, with the reason. `/readyz` repeats the check.
+staff_network.require_valid_configuration()
 
 # QA audit BE-005: a remote database DSN without sslmode=verify-full refuses to start (clinical/db_transport.py); `/readyz` repeats the check.
 from clinical import db_transport as _db_transport  # noqa: E402
@@ -312,13 +312,12 @@ app.include_router(workflow_router)
 # clinical/knowledge_endpoints.py. Procedure documents only, never patient data.
 app.include_router(knowledge_router)
 
-# Migration 0049: HOSPITAL NETWORK ONLY. The Administrator's list of the networks the organisation's staff may work from (`/admin/network-ranges`);
-# see clinical/staff_network_endpoints.py. The gate itself is a dependency (the staff session dependency and the sign-in pre-check), not middleware.
-app.include_router(staff_network_router)
-
-# Migration 0050: GEPER SUPPORT. A hospital's Administrator raises and follows support tickets with GEPER (`/admin/support/*`); see
+# Migration 0049: GEPER SUPPORT. A hospital's Administrator raises and follows support tickets with GEPER (`/admin/support/*`); see
 # clinical/support_endpoints.py. GEPER works them on the platform plane (clinical/platform_app.py), never here.
 app.include_router(support_router)
+# Migration 0051: HOSPITAL NETWORK ONLY. The Administrator's list of the networks the organisation's staff may work from (`/admin/network-ranges`);
+# see clinical/staff_network_endpoints.py. The gate itself is a dependency (the staff session dependency and the sign-in pre-check), not middleware.
+app.include_router(staff_network_router)
 
 # w162. THE ORDERING CLINICIAN'S SURFACE -- patient registration and consent,
 # the two acts that precede an order, and the THIRD prefix this service
@@ -412,7 +411,7 @@ async def _unique_conflict(request, exc) -> JSONResponse:  # noqa: ARG001
 # `test_onb_http_structural.py`). It is a malformed REQUEST, not a server fault: 422, one fixed body, nothing of the input. It is not middleware (an exception
 # handler, like the one above). Only a request that CARRIES a body is answered this way: a `RecursionError` anywhere else is a defect and stays the 500 (and is
 # re-raised, so the server log keeps the traceback).
-# HOSPITAL NETWORK ONLY (migration 0049, clinical/staff_network.py). A staff request, sign-in or session from outside the organisation's network: 403 with
+# HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py). A staff request, sign-in or session from outside the organisation's network: 403 with
 # the fixed message and a stable code (`outside_hospital_network`, `hospital_network_not_configured`), in the shape of the coded errors
 # (`review_endpoints.CodedErrorResponse`). Raised by the staff session dependency, the sign-in pre-check and the data layer's mint-time check; nothing
 # else is in the body (no address, range or organisation). An exception handler, like the two above: not middleware.
@@ -495,14 +494,15 @@ def readyz() -> JSONResponse:
     proxy_problems = trusted_proxies.configuration_problems()
     if proxy_problems:
         return _not_ready("trusted_proxies_invalid", "; ".join(proxy_problems))
-    # Migration 0049: the hospital-network setup networks are held to the same rule (they also refuse to start the service).
+    # Migration 0049: the GEPER support contact address (it also refuses to start the service).
+    support_problems = support_tickets.configuration_problems()
+    if support_problems:
+        name = "support_email_invalid" if support_problems[0].startswith(support_tickets.SUPPORT_EMAIL_ENV) else "support_settings_invalid"
+        return _not_ready(name, "; ".join(support_problems))
+    # Migration 0051: the hospital-network setup networks are held to the same rule (they also refuse to start the service).
     network_problems = staff_network.configuration_problems()
     if network_problems:
         return _not_ready("staff_setup_networks_invalid", "; ".join(network_problems))
-    # Migration 0050: the GEPER support contact address (it also refuses to start the service).
-    support_problems = support_tickets.configuration_problems()
-    if support_problems:
-        return _not_ready("support_email_invalid", "; ".join(support_problems))
 
     # VF-11: an ambient S3 endpoint override (AWS_ENDPOINT_URL...) or the test-only override in a production configuration, or a
     # half-configured final-artefact store, is NOT READY. Pure configuration check: it does not touch the network.

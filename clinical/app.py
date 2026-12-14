@@ -321,7 +321,7 @@ app.include_router(support_router)
 # Migration 0051: HOSPITAL NETWORK ONLY. The Administrator's list of the networks the organisation's staff may work from (`/admin/network-ranges`);
 # see clinical/staff_network_endpoints.py. The gate itself is a dependency (the staff session dependency and the sign-in pre-check), not middleware.
 app.include_router(staff_network_router)
-# HOSPITAL COMPUTERS ONLY (migration 0055): the Administrator's computer list; see clinical/staff_computer_endpoints.py. The gate itself sits next to the
+# HOSPITAL COMPUTERS ONLY (migration 0056): the Administrator's computer list; see clinical/staff_computer_endpoints.py. The gate itself sits next to the
 # network gate (the staff session dependency and the sign-in check), not in middleware.
 app.include_router(staff_computer_router)
 # Migration 0052: ASK AN ADMINISTRATOR. Any member of staff reaches their own hospital's Administrators (`/help/administrators`,
@@ -431,7 +431,7 @@ async def _outside_hospital_network(request, exc) -> JSONResponse:  # noqa: ARG0
     return JSONResponse(status_code=403, content=staff_network.refusal_body(exc.code), headers={"Cache-Control": "no-store"})
 
 
-# HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py): a staff sign-in or session from a browser that is not one of the
+# HOSPITAL COMPUTERS ONLY (migration 0056, clinical/staff_computers.py): a staff sign-in or session from a browser that is not one of the
 # organisation's registered computers (`computer_not_registered`), or a non-Administrator while the organisation has none (`computers_not_set_up`).
 # A subclass of the network refusal (so every path that lets that one through lets this one through); its own handler for its own message.
 @app.exception_handler(StaffComputerRefusedError)

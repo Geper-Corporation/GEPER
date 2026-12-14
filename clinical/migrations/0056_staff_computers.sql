@@ -1,4 +1,4 @@
--- clinical/migrations/0055_staff_computers.sql
+-- clinical/migrations/0056_staff_computers.sql
 --
 -- HOSPITAL COMPUTERS ONLY. One table, `staff_computers`: the computers an organisation's staff may use the staff side from, kept by that
 -- organisation's Administrator (`/admin/computers`). On top of the hospital network (migration 0051), staff sign-in and every staff request
@@ -15,7 +15,7 @@
 -- registration itself (key, spent code, time, address): a code is typed before anyone is signed in. It cannot read names' authors, add a
 -- computer or withdraw one. The request and worker roles read and insert, and update only the withdrawal columns.
 --
--- ROLLBACK: clinical/migrations_rollback/0055_staff_computers.rollback.sql (refuses while any computer is recorded).
+-- ROLLBACK: clinical/migrations_rollback/0056_staff_computers.rollback.sql (refuses while any computer is recorded).
 --
 -- MIGRATION-ASSERT: to_regclass('staff_computers') IS NOT NULL
 -- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM unnest(ARRAY['clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth']) AS r(name), unnest(ARRAY['DELETE', 'TRUNCATE']) AS p(priv) WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) AND has_table_privilege(r.name, 'public.staff_computers', p.priv))

@@ -1825,8 +1825,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 201: + the four hospital-network routes (migration 0051).
         # 197: + the three offline ticket file routes (export, import-reply, sync).
         # 212 with migration 0052: six /help routes and five /admin/staff-requests routes.
-        # 215 with migration 0054: start and list a sample's pipeline runs, and its FASTQ sets, on `workflow_endpoints.py` (already in the set).
-        # 221 with migration 0055: two sign-in-page routes on `auth_endpoints.py` and four Administrator routes on `staff_computer_endpoints.py`.
+        # 215 with migration 0055: start and list a sample's pipeline runs, and its FASTQ sets, on `workflow_endpoints.py` (already in the set).
+        # 221 with migration 0056: two sign-in-page routes on `auth_endpoints.py` and four Administrator routes on `staff_computer_endpoints.py`.
         assert len(served_routes(app)) == 221, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites

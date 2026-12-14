@@ -155,7 +155,7 @@ class PlatformStack:
             operator_id, code = access.bootstrap_create_operator(email, display_name, "test: a scratch database")
         return operator_id, code.token
 
-    def activate(self, operator_id: uuid.UUID, email: str, code: str, role: str = "operator_admin") -> Operator:
+    def activate(self, operator_id: uuid.UUID, email: str, code: str, role: str = "support_admin") -> Operator:
         """The REAL activation flow over HTTP: begin (activation code + chosen password), then complete with the first authenticator code."""
         import pyotp
 
@@ -192,7 +192,7 @@ class PlatformStack:
         return self.activate(operator_id, email, code)
 
     def operator(
-        self, proposer: Operator, approver: Operator, name: str = "operator", role: str = "operator"
+        self, proposer: Operator, approver: Operator, name: str = "operator", role: str = "support_agent"
     ) -> Operator:
         """propose (by one admin) -> approve (by a DIFFERENT admin) -> issue the activation code -> activate, all through the HTTP API."""
         email = f"{name}-{uuid.uuid4().hex[:8]}@platform.test"

@@ -46,7 +46,7 @@ def hours(n: float) -> dt.datetime:
 def new_operator(
     conn,
     email: Optional[str] = None,
-    role: str = "operator_admin",
+    role: str = "support_admin",
     status: str = "active",
     *,
     bootstrap: bool = False,
@@ -168,9 +168,9 @@ class Ops:
 
 def make_ops(conn) -> Ops:
     ops = Ops()
-    ops.a1 = new_operator(conn, role="operator_admin", bootstrap=True)
-    ops.a2 = new_operator(conn, role="operator_admin", bootstrap=True)
-    ops.op = new_operator(conn, role="operator", created_by=ops.a1, approved_by=ops.a2)
+    ops.a1 = new_operator(conn, role="support_admin", bootstrap=True)
+    ops.a2 = new_operator(conn, role="support_admin", bootstrap=True)
+    ops.op = new_operator(conn, role="support_agent", created_by=ops.a1, approved_by=ops.a2)
     ops.t1, ops.t2, ops.tp = (new_platform_session(conn, o) for o in (ops.a1, ops.a2, ops.op))
     return ops
 

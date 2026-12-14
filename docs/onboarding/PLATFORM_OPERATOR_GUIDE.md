@@ -32,16 +32,30 @@ Placeholders used below: `$PLATFORM_URL` is the https address of the platform se
 | Session | Cookie `__Host-platform_session`: absolute lifetime 8 hours, idle limit 15 minutes, enforced by the database. | `clinical/platform_access.py:86-87`; `clinical/platform_endpoints.py:61` |
 | Audit | Every state change writes an audit row inside the database function that makes it (actor role `PlatformOperator`; the bootstrap writes `PlatformBootstrap`). No audit row holds a password, hash, token, code or secret: the database refuses such a key. | design 7.1; `clinical/tests/test_onb_db_audit.py`, `test_onb_platform_organisations.py` |
 
-### 1.1 Operator and operator_admin
+### 1.1 The four support team roles (migration 0054)
 
-| Act | `operator` | `operator_admin` |
-|---|---|---|
-| Log in, `me`, logout, change own password | yes | yes |
-| Register, list, read, edit hospitals | yes | yes |
-| Suspend a hospital; request reactivation; reactivate (a different operator than the requester) | yes (fresh code) | yes (fresh code) |
-| Invite / list / revoke / resend a hospital's initial-administrator invitation | yes (invite and resend need a fresh code) | yes |
-| Read the operator audit trail | yes | yes |
-| List operators; propose, approve, issue activation code for, disable or re-enable an operator; MFA recovery | **no** (403 `forbidden`) | yes (each with a fresh code; approval and recovery approval by a **different** operator_admin) |
+GEPER's own staff hold one of four roles. Before migration 0054 there were two: every `support_admin` became a **support admin** and every
+`operator` a **support agent**, so nobody lost an act they could take before. The database holds each role (`_platform_role_allows` and the gate
+`_platform_operator_may` in `clinical/migrations/0054_support_team_roles.sql`); the application keeps the same table
+(`clinical/platform_access.py` `ROLE_PERMISSIONS`) to refuse early and to tell the console what a person may do (`GET /platform/auth/me` answers
+`role` and `permissions`). A refused act is a 403 `role_not_permitted`.
+
+| Act | Support admin | Support lead | Support agent | Support viewer |
+|---|---|---|---|---|
+| Log in, `me`, logout, change own password | yes | yes | yes | yes |
+| Read the ticket queue, a ticket, its attachment, the link inbox | yes | yes | yes | yes |
+| Read, list hospitals and their invitations; read the operator audit trail | yes | yes | yes | yes |
+| Reply to a ticket; move it between open, in progress, waiting on the hospital and resolved; import a ticket file; reply file; help-note draft | yes | yes | yes | no |
+| Pick up a ticket nobody holds; hand back their own | yes | yes | yes | no |
+| Read a hospital's settings, staff and error log through its live support-access grant | yes | yes | yes | no |
+| Register, edit, publish the listing of, invite the first Administrator of, suspend and reactivate a hospital (fresh code where marked in section 7) | yes | yes | yes | no |
+| Assign any ticket to anyone (an agent, lead or admin; never a viewer) | yes | yes | no | no |
+| Close a ticket, or reopen a closed one | yes | yes | no | no |
+| Take a safe fix the hospital allowed: unlock, reset sign-in, change an allowed setting (section 13.0a; fresh code) | yes | yes | no | no |
+| List team members; propose, approve, issue an activation code for, disable or re-enable one; MFA recovery | yes (each with a fresh code; approval and recovery approval by a **different** support admin) | no | no | no |
+
+A support admin may propose a member in any of the four roles. The first two support admins come from the two-custodian bootstrap (section 4).
+Hospital setup stays with agents because plain operators did it before 0054; moving it to leads and admins only is one line in each table.
 
 "Fresh code" is a **step-up**: the request body carries `totp_code`, a current authenticator code that has not been used before. The login itself uses up one
 code. After a login or any step-up, **wait for the authenticator to show the next code before the next step-up** (a code is single use per 30-second step).
@@ -69,7 +83,7 @@ on any `bind_tenant*`, `mint_session`, `tenant_*`, `auth_*` or `worker_*` functi
 | Log in to a hospital, impersonate a hospital user, or obtain a hospital session | no `mint_session`/`bind_tenant*`; a platform cookie presented to the tenant API, or the reverse, is the one generic 401 (`test_onb_platform_separation.py`) |
 | Give themselves or anyone an `Administrator` assignment, or choose a hospital user's password | the system never assigns a hospital role to an operator; activation creates the account from the invitation row with the password the invitee chooses |
 | Reactivate a hospital alone | needs a request by one operator and the act by a **different** operator within 72 hours (D4) |
-| Approve their own proposal, or disable themselves | database rule `two_person_rule`; self-disable is refused so one active `operator_admin` always remains |
+| Approve their own proposal, or disable themselves | database rule `two_person_rule`; self-disable is refused so one active `support_admin` always remains |
 | Set an `org_code`, `status` or `org_id` by editing | not accepted by `PATCH` (422) |
 | Name the acting operator in a request | every body forbids unknown fields; the actor is whoever the database bound to the session cookie |
 
@@ -97,7 +111,7 @@ tokens), but not of hospital clinical data. See the limitations document.
 ## 4. Two-custodian bootstrap (decision D3)
 
 At install there is no operator, no password and no shared secret. **Each of two custodians, separately,** runs the bootstrap job once. Each run creates one
-`operator_admin` in the state `pending_activation` and prints that operator's one-time **activation code once, to standard error**. The code is stored only as a
+`support_admin` in the state `pending_activation` and prints that operator's one-time **activation code once, to standard error**. The code is stored only as a
 bcrypt hash and lives 24 hours.
 
 ### 4.1 Prepare (once per deployment)
@@ -122,7 +136,7 @@ docker compose -f docker-compose.clinical.yml --env-file .env.clinical --profile
 
 | Fact | Detail |
 |---|---|
-| Flags | `--email`, `--display-name`, `--operating-context` (all required; 1 to about 400 characters), `--yes` (without it the command prints what it would do and changes nothing, exit 2). `--role` exists but accepts only `operator_admin`. |
+| Flags | `--email`, `--display-name`, `--operating-context` (all required; 1 to about 400 characters), `--yes` (without it the command prints what it would do and changes nothing, exit 2). `--role` exists but accepts only `support_admin`. |
 | Output | standard output: the new operator id. Standard error: `ACTIVATION CODE for <email> (shown ONCE, valid until <time>)` and the code. |
 | Exit codes | 0 created; 1 database or connection error; 2 refused before any change (missing flag, `CLINICAL_PLATFORM_DSN`, or `--yes`); 3 **the bootstrap is closed** (two bootstrap operators already exist); 4 invalid input or the e-mail is already an operator. |
 | Audit | one `platform_operator_bootstrapped` row, actor `PlatformBootstrap`, no user id; details include your typed operating context plus the OS user and host the process saw. Inside a container the OS user is generic: **the typed context is the real record, put your name and reason in it.** |
@@ -156,15 +170,15 @@ JSON
 `204`, and the session cookie is set: the custodian is logged in. A wrong code, wrong ticket or wrong first code is the single generic `401`. Five wrong
 activation attempts lock the account for 30 minutes.
 
-**If the code expires before activation.** An `operator_admin` who is already active can issue a new one: `POST /platform/operators/{operator_id}/activation-code`
+**If the code expires before activation.** An `support_admin` who is already active can issue a new one: `POST /platform/operators/{operator_id}/activation-code`
 (section 5, step 3). **Both custodians should still not let their codes lapse before either has activated.** If both expire (or one is lost) with nobody active, there is
-no operator_admin to issue a code, the bootstrap is closed and the e-mail address is already used: the only path is the audited break-glass recovery of section 4.4
+no support admin to issue a code, the bootstrap is closed and the e-mail address is already used: the only path is the audited break-glass recovery of section 4.4
 (finding F-6, resolved by that process).
 
 ### 4.4 Recovering a lapsed bootstrap code (break-glass; finding F-6, WP10)
 
-**When.** A bootstrap custodian has NEVER activated (never set a password or an authenticator) and their code is lost or expired, **and no `operator_admin` can sign in**.
-If any `operator_admin` is active, do **not** use this: that operator issues the code with the normal route (`POST /platform/operators/{operator_id}/activation-code`,
+**When.** A bootstrap custodian has NEVER activated (never set a password or an authenticator) and their code is lost or expired, **and no `support_admin` can sign in**.
+If any `support_admin` is active, do **not** use this: that operator issues the code with the normal route (`POST /platform/operators/{operator_id}/activation-code`,
 section 5, step 3); the command refuses and says so.
 
 **The process has three steps, in this order, and the command line records the first two.**
@@ -177,7 +191,7 @@ section 5, step 3); the command refuses and says so.
 2. **Independent GEPER Security verification.** Exactly ONE person of GEPER Security, **independent** of the recovery, verifies that the authorisation is genuine (by
    calling back the hospital representative on a number taken from the hospital's own records, never from the request) and that the custodian to be recovered is the person
    the hospital means. *Independent* means: **not the person who runs the command, not the custodian being recovered, not any platform operator** (an `operator`
-   or `operator_admin` account holder) whose own access this recovery restores, and not the hospital representative. The verifier writes a short record (date, what was
+   or `support_admin` account holder) whose own access this recovery restores, and not the hospital representative. The verifier writes a short record (date, what was
    checked, the call-back number's source, the outcome); its location or number is the `--geper-security-verification-reference`.
 3. **Audited recovery.** The person with the owner credential (database administrator or the GEPER engineer on call) runs the command **on a host that holds
    `CLINICAL_BOOTSTRAP_DSN`**, with both names and both references, and hands the printed code to the custodian only.
@@ -193,7 +207,7 @@ python -m clinical.platform_bootstrap reissue-code --email custodian1@example.or
 | Fact | Detail |
 |---|---|
 | Who may run it | **Only** a connection made with the administrative / owner DSN (`CLINICAL_BOOTSTRAP_DSN`). It refuses (exit 2, nothing changed) as `clinical_platform` or any application role, and as a role that cannot call the internal audit helper or does not see every row (not the owner, no BYPASSRLS, not a superuser). It is **not** run by the `clinical-platform-bootstrap` job, which holds only the platform DSN; there is no HTTP route for it. In Compose it is its own one-shot job, `clinical-platform-recovery` (below). |
-| Refuses (exit 3, audited) | operator unknown; operator **disabled**; operator **not bootstrap-origin**; operator **already activated** (a password, an authenticator or any session exists); **any active `operator_admin` exists** (use the normal route); **3 re-issues already made for this operator** (escalate to the database administrator and the founder: a repair of the database, not a fourth run). |
+| Refuses (exit 3, audited) | operator unknown; operator **disabled**; operator **not bootstrap-origin**; operator **already activated** (a password, an authenticator or any session exists); **any active `support_admin` exists** (use the normal route); **3 re-issues already made for this operator** (escalate to the database administrator and the founder: a repair of the database, not a fourth run). |
 | Refuses (exit 4, audited) | a missing role (no hospital authoriser, no GEPER Security verifier), a missing reference, the **same name in both slots** (case and spacing ignored) or the same reference in both, a name over 120 or a reference over 200 characters, an operating context that is empty, over 500 characters or not printable, a malformed `--email`. Neither role is accepted in the other's slot. |
 | Without `--yes` / no DSN | prints what it would do; exit 2; nothing changed, nothing audited. |
 | What it does | in ONE transaction: locks `platform_operators`, re-checks every rule, replaces the code (a new `secrets.token_urlsafe(32)`: 256 bits, 43 characters; stored only as a bcrypt hash; valid 24 hours, never more than 72), and writes the audit row. **The old code stops working at once.** It creates no operator, sets no password, activates nobody, and the bootstrap function stays closed. Standard output: the operator id. **Standard error: the new code, once.** The custodian then activates with section 4.3. A lock-out of the custodian's account (5 wrong attempts) is not cleared; it ends by itself after 30 minutes. |
@@ -222,25 +236,25 @@ trust of this plane (like the provisioning CLI, D8): this command is audited, **
 
 ---
 
-## 5. Right after the bootstrap: add a third operator_admin (finding F-2)
+## 5. Right after the bootstrap: add a third support admin (finding F-2)
 
-With **only two** `operator_admin`s, if one loses their authenticator the other can *request* recovery but nobody can *approve* it (the approver must differ from the
+With **only two** `support_admin`s, if one loses their authenticator the other can *request* recovery but nobody can *approve* it (the approver must differ from the
 requester and from the operator), and proposing a further admin needs two. **Do this while both custodians are active.**
 
 1. Custodian 1 proposes (the body carries a fresh code):
 
 ```sh
 curl -sS -b "$JAR" -X POST "$PLATFORM_URL/platform/operators" -H 'Content-Type: application/json' -d @- <<'JSON'
-{"email": "operator3@example.org", "display_name": "Operator Three", "role": "operator_admin", "totp_code": "<totp>"}
+{"email": "operator3@example.org", "display_name": "Operator Three", "role": "support_admin", "totp_code": "<totp>"}
 JSON
 ```
 
    `201 {"operator_id": "...", "status": "pending_activation"}`. **No activation code exists yet.**
-2. Custodian 2 approves (must be a different `operator_admin`): `POST /platform/operators/{operator_id}/approval` with `{"totp_code": "<totp>"}`, `204`.
+2. Custodian 2 approves (must be a different `support_admin`): `POST /platform/operators/{operator_id}/approval` with `{"totp_code": "<totp>"}`, `204`.
 3. An admin **other than the proposer** issues the activation code (returned once, 24 hours): `POST /platform/operators/{operator_id}/activation-code` with
    `{"totp_code": "<totp>"}`, `201 {"operator_id", "expires_at", "activation_code"}`. Hand it to **the new person themselves**: whoever issues the code holds it
    until then. Since ONB-55 the application refuses the proposer (`403 {"detail": "two_person_rule"}`, after the fresh authenticator code, nothing changed); the
-   approver or any other `operator_admin` issues it. This is an APPLICATION rule: migration 0024's database function does not check it (the migration is frozen), and
+   approver or any other `support_admin` issues it. This is an APPLICATION rule: migration 0024's database function does not check it (the migration is frozen), and
    the refusal itself is not an audit row; the `platform_operator_approved` row names `proposed_by` and the `platform_operator_activation_reissued` row names the issuer,
    so a proposer who nevertheless obtained a code by another route is visible after the fact. The bootstrap CLI prints this next step beside the first code (ONB-42).
 4. The new operator activates exactly as in section 4.3, with their own e-mail.
@@ -270,13 +284,13 @@ JSON
 * `GET /platform/auth/me` returns `{operator_id, email, display_name, role}`. `POST /platform/auth/logout` ends exactly this session (`204`, cookie cleared).
 * Change your own password: `POST /platform/auth/password` with `{"current_password", "new_password"}`, `200 {"sessions_terminated": n}`: your **other** sessions end. A wrong
   current password counts toward the lock-out.
-* Backup codes are accepted at login only (not at a step-up). A used code is gone; ask an `operator_admin` to start MFA recovery before you run out.
+* Backup codes are accepted at login only (not at a step-up). A used code is gone; ask an `support_admin` to start MFA recovery before you run out.
 
 ---
 
 ## 7. Registering a hospital and inviting its first administrator
 
-### 7.1 Register (any operator, no step-up)
+### 7.1 Register (a support admin, lead or agent; no step-up)
 
 ```sh
 curl -sS -b "$JAR" -X POST "$PLATFORM_URL/platform/organisations" -H 'Content-Type: application/json' -d @- <<'JSON'
@@ -342,13 +356,13 @@ profile. Do not open the activation page yourself; do not keep the token; hand i
 
 ## 8. MFA recovery of an operator (D-09 two custodians; decision D3)
 
-For an operator who lost their authenticator **and** backup codes. Two distinct `operator_admin`s, neither of them the operator concerned, each verify the person's identity
+For an operator who lost their authenticator **and** backup codes. Two distinct `support_admin`s, neither of them the operator concerned, each verify the person's identity
 independently and record how. The person must be `active`, and cannot start their own recovery.
 
-1. Custodian 1 (`operator_admin`): `POST /platform/operators/{operator_id}/mfa-recovery/request` with `{"method", "reference", "verified_by", "totp_code"}`;
+1. Custodian 1 (`support_admin`): `POST /platform/operators/{operator_id}/mfa-recovery/request` with `{"method", "reference", "verified_by", "totp_code"}`;
    `method` is `in_person_id_check`, `video_id_check` or `hospital_hr_confirmation`; `reference` (at most 200 characters) is a ticket or case id, **not** a secret or a document;
    `verified_by` (at most 120 characters) is who verified. `204`. The request stays open for **24 hours**.
-2. Custodian 2, a **different** `operator_admin`, **independently verifies the identity** and calls `POST .../mfa-recovery/approval` with the same four fields. `201 {"operator_id", "expires_at", "activation_code"}`:
+2. Custodian 2, a **different** `support_admin`, **independently verifies the identity** and calls `POST .../mfa-recovery/approval` with the same four fields. `201 {"operator_id", "expires_at", "activation_code"}`:
    the code is shown once to custodian 2. The operator's authenticator, backup codes and **all their sessions are gone**.
 3. Custodian 2 hands the code to the person, out of band. The person logs in with the password (they get `403 second_factor_enrolment_required`), then calls `activate/begin` and `activate/complete` as in section 4.3 with the
    same e-mail, the new code and a (possibly new) password, and enrols a new authenticator.
@@ -360,18 +374,18 @@ With only two admins this procedure cannot complete for one of them (section 5).
 
 ## 9. Operator offboarding and disabling
 
-An `operator_admin` (never the person themselves) calls `POST /platform/operators/{operator_id}/disabled` with `{"disabled": true, "reason": "<1 to 500 characters>", "totp_code": "<totp>"}`.
+An `support_admin` (never the person themselves) calls `POST /platform/operators/{operator_id}/disabled` with `{"disabled": true, "reason": "<1 to 500 characters>", "totp_code": "<totp>"}`.
 `200 {"sessions_terminated": n}`: the operator's sessions end at once; login now returns the generic 401 (the cause is audited as `operator_disabled`). `{"disabled": false}` re-enables (back to `active`, or
 `pending_activation` if they never activated). There is no delete route: the rows and the audit trail stay.
 
 Also, outside the software: remove their network path (VPN or bastion), and have them removed from the custodian list and from any key-share custody role. If a credential may be compromised, **disable first, investigate after**.
-Keep at least **three** active `operator_admin`s so that approvals and recoveries stay possible when one leaves. Disabling one of the two bootstrap custodians does **not** reopen the bootstrap.
+Keep at least **three** active `support_admin`s so that approvals and recoveries stay possible when one leaves. Disabling one of the two bootstrap custodians does **not** reopen the bootstrap.
 
 ---
 
 ## 10. Reading the audit trail
 
-`GET /platform/audit?action=&org_id=&before_log_id=&limit=` (any operator; `limit` 1 to 500, default 100; newest first). Each item: `log_id`, `org_id`, `user_id` (the operator id; null for bootstrap and
+`GET /platform/audit?action=&org_id=&before_log_id=&limit=` (every role, the viewer included; `limit` 1 to 500, default 100; newest first). Each item: `log_id`, `org_id`, `user_id` (the operator id; null for bootstrap and
 for failed logins), `timestamp`, `actor_role`, `action`, `resource_type`, `resource_id`, `outcome`, `details`, `ip_address`, `operator_email`. The next page: pass the returned `next_before_log_id` as `before_log_id`.
 
 ```sh
@@ -428,15 +442,15 @@ This is the one remaining act on the platform with a NULL actor. Record who ran 
 
 ## 13. Support tickets (migration 0049)
 
-A hospital Administrator raises a ticket through the hospital API (`/admin/support/*`; settings in `docs/CLINICAL_DEPLOYMENT.md`). Any **active**
-operator, `operator` or `operator_admin`, can work any hospital's tickets here. No step-up code is needed. The routes need the
+A hospital Administrator raises a ticket through the hospital API (`/admin/support/*`; settings in `docs/CLINICAL_DEPLOYMENT.md`). Every role reads
+any hospital's tickets here; who may reply, change a status, assign, close or reopen is the table in section 1.1 (migration 0054). No step-up code is needed. The routes need the
 platform session (`POST /platform/auth/login`, section 6). The platform role has no table privilege on the support tables. It reaches them only through the
 `platform_support_*` database functions, and those return support tickets and nothing else.
 
 | Method and path | Body | Answer |
 |---|---|---|
 | `GET /platform/support/tickets?status=&org_id=&assigned_to=&unassigned=&limit=&offset=` | | `200 {tickets: [summary]}`, every hospital, newest change first (`limit` 1 to 200, default 50) |
-| `GET /platform/support/assignees` | | `200 {assignees: [{operator_id, display_name}]}`, the active operators |
+| `GET /platform/support/assignees` | | `200 {assignees: [{operator_id, display_name, role}]}`, the active team members who work tickets (never a viewer) |
 | `GET /platform/support/tickets/{ticket_id}` | | `200` the ticket and its whole thread |
 | `GET /platform/support/tickets/{ticket_id}/attachment` | | `200` the file, as a download |
 | `POST /platform/support/tickets/{ticket_id}/assignment` | `{"assignee_id": "<operator id>" or null}` | `200` the ticket |
@@ -521,8 +535,8 @@ and only while that grant is live, you may make three fixes on THAT hospital. Ea
 
 ### 13.1 The first support staff, the sender address and the console's address
 
-GEPER support staff are platform operators: whoever works tickets signs in here like any operator, and there is no separate support
-account type. For the first phase GEPER support is one person, Kislay (`dev@geper.in`). That account is the FIRST bootstrap operator
+GEPER support staff are platform operators: whoever works tickets signs in here like any operator, in one of the four roles of section
+1.1, and there is no separate support account type. For the first phase GEPER support is one person, Kislay (`dev@geper.in`). That account is the FIRST bootstrap operator
 (section 4), created by the person themself, so no password ever exists anywhere but in their head:
 
     docker compose -f docker-compose.clinical.yml --env-file .env.clinical --profile platform --profile ops run --rm clinical-platform-bootstrap \
@@ -531,10 +545,22 @@ account type. For the first phase GEPER support is one person, Kislay (`dev@gepe
 Then activate it with the printed code (`POST /platform/auth/activate/begin` and `/complete`) and choose the password and
 authenticator. Nothing in the code or the migrations creates this account: an account written into the repository would be one
 whose first password someone else knew. The bootstrap stays open for ONE more operator, the second custodian; until a second
-`operator_admin` exists, nobody can approve a new operator (a proposal and its approval need two different people, sections 4 and 5), so add the second custodian
+`support_admin` exists, nobody can approve a new operator (a proposal and its approval need two different people, sections 4 and 5), so add the second custodian
 before the team grows.
 
 * The support emails come from `CLINICAL_SUPPORT_MAIL_FROM`, by default the support address `support@geper.in`, never from the
   hospital Administrator's account. The SMTP account (`CLINICAL_SMTP_USER`) must be allowed to send as that address.
 * Put GEPER's support console on its own host name, for example `https://support.geper.in`, and set `CLINICAL_SUPPORT_CONSOLE_URL`
   to it so the emails link there. It is GEPER's app, separate from the hospital's staff console (`CLINICAL_STAFF_CONSOLE_URL`).
+
+### 13.2 Soma in the support console
+
+On a ticket, Soma can help the person working it. It never sends anything: every reply still goes out only when an operator presses Send reply.
+
+- **Summary** (`POST /platform/support/tickets/{id}/soma/summary`): a few sentences on what the hospital needs, what has been said and what the ticket waits on.
+- **Similar solved tickets** (`GET /platform/support/tickets/{id}/soma/similar`): up to three resolved or closed tickets whose subject shares words with this one. Only their reference, subject and status are shown; open one to see how it was answered.
+- **Draft reply** (`POST /platform/support/tickets/{id}/soma/reply-draft`): a draft built ONLY from help notes in `soma-chatbot/knowledge/geper-help/` (mounted read-only into the platform service at `SUPPORT_HELP_NOTES_DIR`) marked `status: approved`, naming the notes it used. With no approved note that fits, Soma says so and drafts nothing. Draft notes are never used, because a reply goes to a hospital.
+
+Ticket text has anything that looks like patient data (names after a title, MRNs, dates, long numbers) and email addresses taken out before Soma's model sees it, and hospital and staff names are never sent to the model. Opening a ticket for Soma writes the usual audit row.
+
+The model is GEPER's own Soma model (Gemma on Ollama). Set `SUPPORT_SOMA_OLLAMA_URL` on the platform service to its address, on the same machine (`http://127.0.0.1:11434`) or over https, and `SUPPORT_SOMA_MODEL` if it is not `soma-1:latest`. With no address, Soma still works without the model: the summary is put together from the ticket's own words and the draft quotes the best approved help note.

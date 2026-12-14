@@ -125,6 +125,8 @@ INTERNAL_FUNCTIONS = {  # nobody holds EXECUTE: helpers, the maintenance purge, 
     "_support_lock(uuid)",  # 0049
     "_support_access_grant(uuid)",  # 0049
     "_support_action_grant(uuid)",  # 0053
+    "_platform_role_allows(text,text)",  # 0054: the support team permission table
+    "_platform_operator_may(text)",  # 0054: the role gate
 }
 NEW_FUNCTIONS = PLATFORM_FUNCTIONS | TENANT_FUNCTIONS | AUTH_FUNCTIONS | INTERNAL_FUNCTIONS
 
@@ -381,8 +383,8 @@ class TestTheNegativePrivilegesAsARealLogin:
             "UPDATE public.staff_invitations SET status = 'accepted'",
             "INSERT INTO public.audit_log (\"timestamp\", action) VALUES (now(), 'forged')",
             "DELETE FROM public.audit_log",
-            "INSERT INTO public.platform_operators (email, display_name, role) VALUES ('a@b.cc', 'x', 'operator_admin')",
-            "UPDATE public.platform_operators SET role = 'operator_admin'",
+            "INSERT INTO public.platform_operators (email, display_name, role) VALUES ('a@b.cc', 'x', 'support_admin')",
+            "UPDATE public.platform_operators SET role = 'support_admin'",
             "UPDATE public.platform_operators SET status = 'active'",
             "UPDATE public.platform_operators SET password_hash = 'x'",
             "DELETE FROM public.platform_operators",
@@ -440,7 +442,7 @@ class TestTheNegativePrivilegesAsARealLogin:
         finally:
             c.close()
         # `outcome` rolls back after every statement, so each bound statement carries its own bind (`platform_bind_session`, the database's binder)
-        operator = new_operator(conn, role="operator_admin", bootstrap=True)
+        operator = new_operator(conn, role="support_admin", bootstrap=True)
         bind = ("SELECT * FROM public.platform_bind_session(%s)", (sha(new_platform_session(conn, operator)),))
         c = login_as(PLATFORM)
         try:
@@ -554,7 +556,7 @@ class TestTheNewFunctionsHaveExactlyTheDesignedExecuteGrants:
             len(PLATFORM_FUNCTIONS) == 50  # +3 safe fixes (0053); +1 platform_support_import (offline ticket files); +9 GEPER support (0049: six for tickets, three support-access reads); +5 directory listing (0044); +1 for 0037 (platform_set_organisation_timezone); 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
             and len(TENANT_FUNCTIONS) == 5
             and len(AUTH_FUNCTIONS) == 3
-            and len(INTERNAL_FUNCTIONS) == 21  # +1 the fix gate (0053); +3 GEPER support helpers (0049)
+            and len(INTERNAL_FUNCTIONS) == 23  # +2 the support team permission table and its gate (0054); +1 the fix gate (0053); +3 GEPER support helpers (0049)
         )
 
     def test_each_new_function_is_executable_by_exactly_its_designed_role_and_public_holds_none(self, world):

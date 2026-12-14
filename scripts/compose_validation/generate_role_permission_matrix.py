@@ -268,7 +268,7 @@ def platform_rows() -> List[Dict[str, Any]]:
             body = inspect.getsource(route.endpoint)
         except OSError:
             body = ""
-        admin = "operator_admin" in body or "require_admin" in body or "_admin(" in body
+        admin = "support admin" in body or "operator_admin" in body or "require_admin" in body or "_admin(" in body
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             rows.append(
                 {
@@ -334,7 +334,7 @@ def render_markdown(tenant: List[Dict[str, Any]], platform: List[Dict[str, Any]]
     lines.append("### Platform service: every route and its operator class")
     lines.append("")
     lines.append(
-        "`Op` = any active operator session; `Op-admin` = role `operator_admin` (the application checks it for reads, the database for every mutator). `step-up` = the body carries a fresh authenticator code. "
+        "`Op` = any active operator session; `Op-admin` = role `support_admin` (before migration 0054 `operator_admin`; the application checks it for reads, the database for every mutator). `step-up` = the body carries a fresh authenticator code. "
         "Whether the two-person rule applies is the route's contract (`docs/review/ONBOARDING_DESIGN.md`, W2.2), listed in the last column when the handler source names it."
     )
     lines.append("")

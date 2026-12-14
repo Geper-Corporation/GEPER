@@ -819,7 +819,7 @@ def list_sample_analysis_requests(
     return [_analysis_request_view(r) for r in rows]
 
 
-# ─── pipeline runs: FASTQ to VCF (migration 0054) ────────────────────────────
+# ─── pipeline runs: FASTQ to VCF (migration 0055) ────────────────────────────
 #
 # Start analysis: a Lab technician or Interpreter asks for a QC-passed sample's sequencing files (recorded by the FASTQ scanner) to be run
 # through the FASTQ-to-VCF pipeline. Recording a run starts nothing: geper/api/pipeline_run_starter.py (a background worker) does, and

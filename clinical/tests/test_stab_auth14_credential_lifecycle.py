@@ -1119,8 +1119,8 @@ class TestStructure:
         # complete`, `/auth/password-reset/complete`) also run on the authenticator connection. Each carries NO session dependency, which is right: the
         # one-time token is the credential (extended, never loosened).
         # 10 with the hospital network (migration 0051): the sign-in pre-check `_staff_network_verdict` reads the network lists on the authenticator connection
-        # 12 with registered computers (migration 0055): the sign-in pre-check `/auth/computer` and the code redemption `/auth/computer/register`
-        assert auth_source.count("Depends(_get_auth_data_access)") == 12  # 10 before migration 0054; 9 before migration 0051; 8 before the patient portal port, which adds the outside sign-in callback
+        # 12 with registered computers (migration 0056): the sign-in pre-check `/auth/computer` and the code redemption `/auth/computer/register`
+        assert auth_source.count("Depends(_get_auth_data_access)") == 12  # 10 before migration 0056; 9 before migration 0051; 8 before the patient portal port, which adds the outside sign-in callback
 
     def test_no_route_handler_catches_everything_or_echoes_a_password(self):
         source = (ROOT / "clinical/credential_endpoints.py").read_text(encoding="utf-8")

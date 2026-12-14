@@ -1216,7 +1216,7 @@ class TestNoPublicPatientSelfRegistration:
             "/auth/enrol-second-factor/begin", "/auth/enrol-second-factor/complete",
             # migration 0051: the sign-in page asks whether this address may sign in at all; one boolean, no data
             "/auth/staff-network",
-            # migration 0055: is this a registered computer (one boolean), and redeem an Administrator's one-time registration code
+            # migration 0056: is this a registered computer (one boolean), and redeem an Administrator's one-time registration code
             "/auth/computer", "/auth/computer/register",
         }
         unguarded = []

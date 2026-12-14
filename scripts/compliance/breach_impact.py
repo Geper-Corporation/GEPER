@@ -71,7 +71,7 @@ _NO_PERSON = {
 # staff_request: a member of staff's question to their own Administrators (migration 0052) is about using the service, not a patient; the
 # sender is told not to put patient data in it, and its audit rows carry ids, the category and statuses only.
 # staff_network_range: a hospital's list of the networks its staff may sign in from (migration 0051) is configuration, not a person.
-# staff_computer: a hospital's list of the computers its staff may use (migration 0055) is configuration, not a person; it holds names and key hashes only.
+# staff_computer: a hospital's list of the computers its staff may use (migration 0056) is configuration, not a person; it holds names and key hashes only.
 # support_ticket: a hospital's support ticket with GEPER (migration 0049) is about the service, not a patient; the hospital is told not to put
 # patient data in it, and its audit rows carry ids, the category, the priority and statuses only.
 # knowledge_document: Soma's hospital knowledge base (migration 0047) holds procedure and reference text, never a patient's record

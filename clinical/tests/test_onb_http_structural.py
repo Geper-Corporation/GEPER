@@ -235,7 +235,9 @@ class TestTheRequestShape:
                         offenders.append((path, parameter["name"]))
         schemas = document["components"]["schemas"]
         for name, schema in schemas.items():
-            if name in {"StaffLoginRequest", "PatientLoginRequest", "EnrolBeginRequest", "EnrolCompleteRequest"}:
+            # PatientPasswordResetCompleteRequest: like PatientLoginRequest, the only organisation it names is the one the patient picks when one
+            # e-mail address has accounts at two hospitals (the 409 organisation_choice_required answer lists them)
+            if name in {"StaffLoginRequest", "PatientLoginRequest", "EnrolBeginRequest", "EnrolCompleteRequest", "PatientPasswordResetCompleteRequest"}:
                 continue
             if name.endswith("Request") or name.endswith("Patch"):
                 for prop in schema.get("properties", {}):

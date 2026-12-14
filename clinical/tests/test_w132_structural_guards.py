@@ -795,6 +795,10 @@ class TestTheRouteCensus:
             # lockout. Every one is behind a session dependency; none takes an organisation.
             ("/auth/password", ("POST",)),
             ("/portal/password", ("POST",)),
+            # "Forgot my password" (clinical/auth_endpoints.py): ask for an e-mailed code, then the code and a new password. No session; the
+            # answer to the first is the same whether or not the address has an account (test_portal_password_reset.py).
+            ("/portal/password-reset", ("POST",)),
+            ("/portal/password-reset/complete", ("POST",)),
             # the patient's own mobile number for text-message sign-in codes (clinical/credential_endpoints.py): status, ask-for-a-code, forget
             ("/portal/phone", ("DELETE",)),
             ("/portal/phone", ("GET",)),
@@ -944,8 +948,9 @@ class TestTheRouteCensus:
         # 218: 215 + 3 for pipeline runs (migration 0057: start and list a sample's runs, and its FASTQ sets).
         # 224: 218 + 6 for hospital computers (migration 0058).
         # 225: 224 + 1 for the patient's downloadable report (`GET /portal/me/reports/{report_id}/document`, the sealed summary as a PDF).
-        # 226: 225 + 1 for `POST /admin/patients/lookup` (an Administrator finds a patient by exact hospital number; patient id only).
-        assert len(census) == 226, census
+        # 227: + the patient's "forgot my password" (`POST /portal/password-reset` and its `/complete`).
+        # 228: 227 + 1 for `POST /admin/patients/lookup` (an Administrator finds a patient by exact hospital number; patient id only).
+        assert len(census) == 228, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

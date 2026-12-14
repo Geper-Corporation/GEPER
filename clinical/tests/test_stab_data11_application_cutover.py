@@ -1671,7 +1671,8 @@ class TestTheWiringIsPinned:
             # 4 with AUTH-15: the two login routes and the two first-enrolment routes (all four are unauthenticated credential routes); 8 with HOSPITAL ONBOARDING (0024, WP4): plus the four token routes (`/auth/activate/*`, `/auth/password-reset/complete`)
             # 10 with the hospital network (migration 0051): the sign-in pre-check `_staff_network_verdict`, before any credential, on the same connection
             # 12 with hospital computers (migration 0058): `/auth/computer` and `/auth/computer/register`, before anyone is signed in
-            auth_source.count("Depends(_get_auth_data_access)") == 12 and "Depends(_get_data_access)" not in auth_source
+            # 14 with patient password reset: `/portal/password-reset` and `/portal/password-reset/complete`, before anyone is signed in
+            auth_source.count("Depends(_get_auth_data_access)") == 14 and "Depends(_get_data_access)" not in auth_source
         )
         for name in (
             "endpoints.py",

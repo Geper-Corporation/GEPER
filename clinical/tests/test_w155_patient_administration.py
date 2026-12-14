@@ -1291,6 +1291,9 @@ class TestNoPublicPatientSelfRegistration:
             "/portal/me/requests",
             "/portal/me/tests/{order_id}/cancellation-requests",
             "/portal/password",
+            # "forgot my password": a code to the account's own mailbox, then a new password (no identifier; test_portal_password_reset.py)
+            "/portal/password-reset",
+            "/portal/password-reset/complete",
             "/portal/phone",
             # ... only after a code to the account's CURRENT number or e-mail address came back (the owner's permission; no identifier)
             "/portal/phone/authorise",

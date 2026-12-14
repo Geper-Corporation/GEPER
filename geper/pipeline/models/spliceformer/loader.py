@@ -45,7 +45,10 @@ DEFAULT_SOURCE_TAG = "v1.0.0"
 # This also brings SpliceFormer into line with every other model here: ESM-2,
 # HyenaDNA, Enformer and Borzoi all pin 40-hex commit shas, and SpliceBERT
 # pins a fixed Zenodo record. This was the last mutable pin.
-DEFAULT_SOURCE_REF = "2c225dc23794007d7fc0db6b710b5addf2330303"
+# 2026-12-14: moved to the commit where the author added the MIT LICENSE (24c0d2f, "Create LICENSE", 2024-12-18). The pinned
+# commit above (2c225dc, tag v1.0.0) had no licence file. The ten checkpoints are byte-identical at both commits (same git blob ids,
+# same SHA-256 as checkpoint_manifest.json). Upstream main (875b6a0) later CHANGED the checkpoints and is not approved.
+DEFAULT_SOURCE_REF = "24c0d2fef64bbd5cee3bd09222c432c97a0c9827"
 
 # PIPE-12 follow-up: the ONLY refs a download may resolve through. `CONFIG.splicing.SPLICEFORMER_SOURCE_REF` (env
 # `GEPER_SPLICEFORMER_SOURCE_REF`) feeds `download_checkpoint`, and it used to default to the movable tag `v1.0.0`; it now

@@ -672,7 +672,12 @@ class TestTheAuditRowsAndTheActivityView:
 
     def test_the_vocabulary_names_every_gated_act(self):
         assert da.STEP_UP_PURPOSES[:4] == ("approver_grant", "administrator_revoke", "password_reset_invite", "contact_change")
-        assert da.STEP_UP_PURPOSES[4:] == ("administrator_grant", "privileged_invitation_resend", "retention_policy_change")  # ONB-53 appended the last
+        assert da.STEP_UP_PURPOSES[4:] == (
+            "administrator_grant",
+            "privileged_invitation_resend",
+            "retention_policy_change",  # ONB-53 appended
+            "network_range_change",  # migration 0051 (hospital network only) appended the last
+        )
         assert da.role_grant_step_up_purpose("Administrator") == "administrator_grant"
         assert da.role_grant_step_up_purpose("Approver") == da.role_grant_step_up_purpose("Orderer") == "approver_grant"
         assert da.invitation_step_up_purpose(["Interpreter", "Administrator"]) == "administrator_grant"

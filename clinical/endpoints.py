@@ -27,11 +27,12 @@ import threading
 import uuid
 from typing import Iterator, List, Optional
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from clinical import password_policy as _password_policy
+from clinical import staff_network as _staff_network
 from clinical.data_access import (
     GENERIC_AUTH_ERROR,
     AuthenticationError,
@@ -40,6 +41,7 @@ from clinical.data_access import (
     IncompleteClinicianIdentityError,
     NotFoundError,
     Session,
+    StaffNetworkRefusedError,
 )
 from clinical.route_classes import BoundedBodyRoute
 
@@ -462,6 +464,7 @@ PASSWORD_CHANGE_REQUIRED = "password_change_required"
 
 
 def _get_session_password_change_allowed(
+    request: Request,
     session_id=Depends(_presented_session_id),
     dao: DataAccess = Depends(_get_data_access),
 ) -> Session:
@@ -487,9 +490,34 @@ def _get_session_password_change_allowed(
     transaction: FastAPI caches a dependency's result per request, so this does not open a second.
     """
     try:
-        return dao.session_valid(session_id)
+        session = dao.session_valid(session_id)
     except AuthenticationError:
         raise _anonymous_refusal()
+    _refuse_outside_staff_network(request, session, dao)
+    return session
+
+
+def _refuse_outside_staff_network(request: Request, session: Session, dao: DataAccess) -> None:
+    """
+    HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py). A VALID staff session used from an address outside its organisation's
+    own network list (or, while that list is empty, outside the setup networks) is refused with 403 `{"detail": ..., "code":
+    "outside_hospital_network" | "hospital_network_not_configured"}` and the route body never runs. Here, in the one dependency every
+    staff session passes through, so it covers every staff route (`/auth/me`, `/auth/me/roles`, logout and change-own-password included)
+    and no patient-portal or platform route. Checked AFTER the session is valid, so an anonymous caller still gets the one 401.
+
+    The address is `auth_endpoints._client_ip`: the socket peer, or the forwarded client only when the peer is a configured trusted proxy.
+    Imported lazily: `auth_endpoints` imports this module. A no-op while the pin is off (`staff_network.STAFF_NETWORK_GATE_ENFORCED`).
+    """
+    if not _staff_network.gate_enforced():
+        return
+    from clinical.auth_endpoints import _client_ip
+
+    try:
+        code = dao.staff_network_refusal_for_session(session, _client_ip(request))
+    except AuthenticationError:
+        raise _anonymous_refusal()
+    if code is not None:
+        raise StaffNetworkRefusedError(code)
 
 
 def _get_session(

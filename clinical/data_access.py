@@ -1177,6 +1177,40 @@ class SupportTicketError(ValueError):
         self.code = code
 
 
+class StaffNetworkRefusedError(AuthenticationError):
+    """
+    HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py): the credentials were RIGHT, but the caller's address is not on the
+    organisation's own network (`code` = `outside_hospital_network`), or the organisation has no network yet and the deployment names no
+    setup network (`code` = `hospital_network_not_configured`). Raised only AFTER the credentials were proven and BEFORE a session is
+    minted, so no session exists. An AuthenticationError, so the transaction commits the `login_failed` row written before it; the HTTP
+    layer answers it with 403 `{"detail": <message>, "code": <code>}` (the application's exception handler), never the generic 401.
+    """
+
+    def __init__(self, code: str) -> None:
+        from clinical import staff_network
+
+        assert code in (staff_network.OUTSIDE, staff_network.NOT_CONFIGURED), code
+        super().__init__(staff_network.MESSAGES[code])
+        self.code = code
+
+
+class StaffNetworkRangeError(ValueError):
+    """Migration 0051: an Administrator's change to the network list was refused. `code` is one of `staff_network`'s closed set
+    (`invalid_network_range`, `invalid_network_label`, `network_range_exists`, `network_range_lockout`); the text is fixed and echoes nothing."""
+
+    def __init__(self, code: str) -> None:
+        from clinical import staff_network
+
+        assert code in (
+            staff_network.INVALID_RANGE,
+            staff_network.LABEL_INVALID,
+            staff_network.DUPLICATE_RANGE,
+            staff_network.LOCKOUT,
+        ), code
+        super().__init__(staff_network.MESSAGES[code])
+        self.code = code
+
+
 class MfaRecoveryError(AuthorizationError):
     """AUTH-15: a two-custodian recovery step was refused (same person twice, no pending request, expired request). Fixed texts."""
 
@@ -1206,7 +1240,7 @@ def _step_up_refusal(message: str, reason: str) -> StepUpVerificationError:
 def _step_up_audit_target(purpose: str, target: Any, org_id: Any) -> tuple[str, Optional[str]]:
     """WP9. (kind, id) of a step-up's target for its audit row. An address (an invitation not yet created) is NOT recorded: the kind says `invitee_address` and
     there is no id; the `staff_invited` row of the act that follows names the person as it always did."""
-    if purpose in ("contact_change", "retention_policy_change"):
+    if purpose in ("contact_change", "retention_policy_change", "network_range_change"):
         return "organisation", str(org_id)
     try:
         ident: Optional[str] = str(uuid.UUID(str(target)))
@@ -1397,9 +1431,12 @@ STEP_UP_PURPOSES = (
     "administrator_grant",
     "privileged_invitation_resend",
     "retention_policy_change",
+    "network_range_change",
 )
 #: ONB-53 (founder decision, option C) appends `retention_policy_change`: a PUT of the organisation's retention policy (target = `vcf:<adult days>:<minor days or
 #: "default">`, so the ticket is bound to the exact values it confirms and cannot be reused for another value).
+#: Migration 0051 (hospital network only) appends `network_range_change`: adding a range to, or removing one from, the organisation's list of
+#: networks its staff may work from (target = `add:<normalised cidr>` or `remove:<range id>`), so a ticket confirms that one change only.
 #: WP9: the audit actions of the step-up. `admin_step_up_verified` is written by the act, in the act's own transaction, AFTER it succeeded (so it exists
 #: iff the act committed); `admin_step_up_refused` records a refusal (a code that was not accepted, or a ticket that was missing / wrong / expired /
 #: spent). Details: the act, the target's kind and id, the outcome and (refusal) a fixed-vocabulary reason: NEVER a code, a ticket or any secret.
@@ -1471,6 +1508,9 @@ ADMIN_ACTIVITY_ACTIONS = (
     "organisation_registered",
     "initial_administrator_invited",
     "retention_policy_set",
+    # migration 0051 (hospital network only): a range added to, or removed from, the organisation's list of staff networks
+    "staff_network_range_added",
+    "staff_network_range_removed",
     # WP9: the step-up evidence of the acts above (who confirmed with a fresh second factor, for which act and target, or which step-up was refused and why).
     # D7 allows it: it is administration activity of the caller's own organisation and carries ids, an act name and a fixed reason word, never a code or a ticket.
     "admin_step_up_verified",
@@ -2589,6 +2629,9 @@ ORG_SCOPED_TABLES = (
     "support_ticket_messages",
     "support_ticket_attachments",
     "support_access_grants",
+    # Migration 0051 (hospital network only): every statement binds `org_id = %s` except the sign-in pre-check, which reads every
+    # organisation's list on the authenticator connection and groups by `org_id` (it returns two booleans, no organisation).
+    "staff_network_ranges",
 )
 
 
@@ -4028,6 +4071,10 @@ class DataAccess:
                 self._register_failed_attempt(user_id, org_id, failed_attempts, now)
                 self.log_failed_login(email, org_id, ip_address, reason="invalid_totp")
                 raise AuthenticationError()
+
+        # HOSPITAL NETWORK ONLY (migration 0051): the credentials are proven and the organisation is known, so its own network list decides
+        # now, BEFORE a session exists (a no-op unless a staff sign-in handler armed it; see `_refuse_outside_staff_network`).
+        self._refuse_outside_staff_network(email, org_id, ip_address)
 
         # Success. The counter resets only here, for this user_id -- one
         # account's successful login cannot clear another account's counter.
@@ -6256,6 +6303,8 @@ class DataAccess:
             if new_password == password:
                 raise refuse("new_password_unchanged")
         backup_hashes = [self._hasher.hash(c) for c in plain_codes]
+        # migration 0051: everything is proven and nothing is written yet; outside the organisation's network the factor is NOT enrolled
+        self._refuse_outside_staff_network(email, org_id, ip_address)
 
         won = self._execute_rowcount(
             "UPDATE users SET totp_secret = %s, totp_enrolled_at = %s, totp_last_used_step = %s, "
@@ -7406,6 +7455,9 @@ class DataAccess:
         name = _clean_identity_value(full_name, "full_name", allow_none=True)
         password_hash = self._hash_new_password(password, email=row[3], org_name=row[2])  # AUTH-14: the policy, then bcrypt
         backup_hashes = [self._hasher.hash(c) for c in plain_codes]
+        # migration 0051: the token, ticket and first code are proven and nothing is written yet; outside the organisation's network the
+        # invitation is NOT consumed and no account exists (the person activates again from the hospital network)
+        self._refuse_outside_staff_network(row[3], row[1], self._clean_ip(ip_address))
         rows = self._call_definer(
             "SELECT user_id, org_id FROM public.auth_invitation_activate(%s, %s, %s, %s, %s::text[], %s, %s::inet)",
             (digest, password_hash, self._cipher.encrypt(secret), step, backup_hashes, name, self._clean_ip(ip_address)),
@@ -7544,6 +7596,7 @@ class DataAccess:
                 self._register_failed_attempt(user_id, found_org, failed_attempts, now)
                 self.log_failed_login(logged, found_org, ip_address, reason="invalid_totp")
                 raise AuthenticationError()
+        self._refuse_outside_staff_network(logged, found_org, ip_address)  # migration 0051: proven, organisation known, no session yet
         self._execute(
             "UPDATE users SET failed_login_attempts = 0, locked_until = NULL, updated_at = %s WHERE user_id = %s AND org_id = %s",
             (now, user_id, found_org),
@@ -15383,6 +15436,224 @@ class DataAccess:
         view = self._support_view_after_write(session, target)
         view["import_messages_added"] = added
         return view
+
+    # ── HOSPITAL NETWORK ONLY (migration 0051, clinical/staff_network.py) ─────────────────────────────────────────────────────────────────
+
+    @auditable(
+        action="staff_network_prechecked",
+        resource_type="staff_network",
+        requires_session=False,
+        auditable=False,
+        reason="the sign-in pre-check runs before any credential on every staff sign-in request; it reads two booleans and changes nothing. A refused sign-in is visible in the access log, and a refused authenticated request writes `staff_network_refused`",
+    )
+    @transactional
+    def staff_network_precheck(self, address: Optional[str]) -> Optional[str]:
+        """
+        BEFORE ANY CREDENTIAL IS LOOKED AT: None when `address` is inside SOME organisation's active list or in the deployment's setup networks,
+        otherwise the refusal code (`staff_network.precheck`). Reads across organisations, which is why it runs on the AUTHENTICATOR connection
+        (`clinical_auth` holds SELECT on `org_id`, `cidr` and `removed_at` only); it returns no organisation, range or count.
+        """
+        from clinical import staff_network
+
+        clean = self._clean_ip(address)
+        # One row per organisation that has an active list, with whether the address is inside that organisation's list. The rows
+        # never leave this method: only the two booleans do.
+        rows = self._query(
+            "SELECT org_id, COALESCE(bool_or(%s::inet IS NOT NULL AND %s::inet <<= cidr), FALSE) FROM staff_network_ranges "
+            "WHERE removed_at IS NULL GROUP BY org_id",
+            (clean, clean),
+        )
+        known, any_configured = any(bool(r[1]) for r in rows), bool(rows)
+        return staff_network.precheck(clean, known, any_configured)
+
+    def _active_network_ranges(self, org_id: uuid.UUID) -> List[str]:
+        return [
+            r[0]
+            for r in self._query(
+                "SELECT cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL ORDER BY cidr", (org_id,)
+            )
+        ]
+
+    def _refuse_outside_staff_network(self, email: Any, org_id: uuid.UUID, ip_address: Optional[str]) -> None:
+        """
+        AFTER the credentials were proven, BEFORE a staff session is minted: when the request armed the check (`staff_network.login_gate`, the
+        staff sign-in handlers), the resolved organisation's own list decides (`staff_network.decide`). A refusal writes `login_failed` with the
+        code as its reason and raises `StaffNetworkRefusedError` (an AuthenticationError, so that row is committed and no session exists). The
+        address judged is the one the handler armed (the trusted-proxy-aware `_client_ip`), never one taken from the request body. Not armed
+        (the CLIs, the signing workflow, direct callers): nothing happens.
+        """
+        from clinical import staff_network
+
+        if not staff_network.armed():
+            return
+        code = staff_network.decide(staff_network.gated_address(), self._active_network_ranges(org_id))
+        if code is None:
+            return
+        self.log_failed_login(email if isinstance(email, str) else "", org_id, ip_address, reason=code)
+        raise StaffNetworkRefusedError(code)
+
+    @auditable(
+        action="staff_network_checked",
+        resource_type="session",
+        requires_session=True,
+        auditable=False,
+        reason="validation read on every staff request (the hospital-network gate); an allowed request writes nothing, a refused one writes `staff_network_refused` itself",
+    )
+    @transactional
+    def staff_network_refusal_for_session(self, session: Session, address: Optional[str]) -> Optional[str]:
+        """
+        The per-request half of the gate (`endpoints._get_session_password_change_allowed`): None when `address` may use the staff side of the
+        session's organisation, otherwise the refusal code; a refusal is recorded (`staff_network_refused`, outcome `denied`, the code, the
+        session's reference, the address in the row's address column). Read on the REQUEST connection, bound to the session's organisation, so
+        it can only ever see that organisation's own list.
+        """
+        from clinical import staff_network
+
+        clean = self._clean_ip(address)
+        code = staff_network.decide(clean, self._active_network_ranges(session.org_id))
+        if code is not None:
+            self._write_audit_entry(
+                "staff_network_refused",
+                "session",
+                resource_id=session_audit_ref(session.session_id) or "<none>",
+                outcome="denied",
+                org_id=session.org_id,
+                user_id=session.user_id,
+                actor_role=None,
+                details={"code": code},
+                ip_address=clean,
+            )
+        return code
+
+    def _network_range_rows(self, org_id: uuid.UUID) -> List[dict[str, Any]]:
+        rows = self._query(
+            "SELECT range_id, cidr::text, label, added_by, added_at FROM staff_network_ranges "
+            "WHERE org_id = %s AND removed_at IS NULL ORDER BY cidr",
+            (org_id,),
+        )
+        return [
+            {"range_id": r[0], "cidr": r[1], "label": r[2], "added_by": r[3], "added_at": r[4]}
+            for r in rows
+        ]
+
+    def _network_list_view(self, session: Session, current_address: Optional[str]) -> dict[str, Any]:
+        from clinical import staff_network
+
+        ranges = self._network_range_rows(session.org_id)
+        clean = self._clean_ip(current_address)
+        return {
+            "ranges": ranges,
+            "setup_networks_in_use": not ranges and bool(staff_network.setup_networks()),
+            "your_address_allowed": staff_network.decide(clean, [r["cidr"] for r in ranges]) is None,
+        }
+
+    @auditable(action="staff_network_ranges_list", resource_type="staff_network_range", requires_session=True)
+    @transactional
+    def list_staff_network_ranges(self, session: Session, current_address: Optional[str] = None) -> dict[str, Any]:
+        """
+        The Administrator's view of the organisation's ACTIVE network ranges (`range_id`, `cidr`, `label`, `added_by`, `added_at`), whether the
+        setup networks currently stand in for an empty list, and whether the caller's own current address is allowed. Administrator only; the
+        organisation is the session's. It does not disclose the setup networks themselves.
+        """
+        self._require_role(session, "Administrator")
+        return self._network_list_view(session, current_address)
+
+    @auditable(
+        action="staff_network_range_added",
+        resource_type="staff_network_range",
+        requires_session=True,
+        resource_id_from_result=lambda result: result["range_id"] if result else None,
+        details_builder=lambda params, result: {"cidr": result["cidr"]} if result else {},
+    )
+    @transactional
+    def add_staff_network_range(
+        self,
+        session: Session,
+        cidr: Any,
+        label: Any,
+        current_address: Optional[str] = None,
+        step_up_ticket: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """
+        Add one range to the organisation's list. Administrator only, with a fresh second-factor ticket (`network_range_change`, target
+        `add:<normalised cidr>`). Order: role, input (a refused input spends no ticket), anti-lockout, ticket, write. Refusals
+        (`StaffNetworkRangeError`): `invalid_network_range` (the CLINICAL_TRUSTED_PROXIES rule: malformed, a wildcard, a /0, the unspecified
+        address), `invalid_network_label`, `network_range_exists` (already active), `network_range_lockout` (the list after the change would not
+        contain the caller's own current address: for the FIRST range of a list that the setup networks stood in for, this is the moment the
+        setup networks stop counting). Returns the new range and the list as `list_staff_network_ranges` shows it.
+        """
+        from clinical import staff_network
+
+        self._require_role(session, "Administrator")
+        try:
+            normalised = staff_network.normalise_range(cidr)
+        except ValueError:
+            raise StaffNetworkRangeError(staff_network.INVALID_RANGE) from None
+        text = label.strip() if isinstance(label, str) else ""
+        if not text or len(text) > staff_network.LABEL_MAX or "\x00" in text:
+            raise StaffNetworkRangeError(staff_network.LABEL_INVALID)
+        active = [r[0] for r in self._query(
+            "SELECT cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL FOR UPDATE", (session.org_id,)
+        )]
+        if normalised in active:
+            raise StaffNetworkRangeError(staff_network.DUPLICATE_RANGE)
+        if staff_network.decide(self._clean_ip(current_address), active + [normalised]) is not None:
+            raise StaffNetworkRangeError(staff_network.LOCKOUT)
+        proof = self._require_step_up_ticket(session, step_up_ticket, "network_range_change", f"add:{normalised}")
+        now = self._clock.now()
+        range_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO staff_network_ranges (org_id, range_id, cidr, label, added_by, added_at) VALUES (%s, %s, %s::cidr, %s, %s, %s)",
+            (session.org_id, range_id, normalised, text, session.user_id, now),
+        )
+        self._record_step_up_verified(session, proof, "organisation", session.org_id)
+        view = self._network_list_view(session, current_address)
+        return {"range_id": range_id, "cidr": normalised, "label": text, **view}
+
+    @auditable(
+        action="staff_network_range_removed",
+        resource_type="staff_network_range",
+        requires_session=True,
+        resource_id_param="range_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def remove_staff_network_range(
+        self,
+        session: Session,
+        range_id: Any,
+        current_address: Optional[str] = None,
+        step_up_ticket: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """
+        Retire one ACTIVE range of the organisation (`removed_by` / `removed_at`; the row is kept). Administrator only, with a fresh
+        second-factor ticket (`network_range_change`, target `remove:<range id>`). A range that is unknown, already removed or another
+        organisation's is `NotFoundError` (one answer). ANTI-LOCKOUT: refused with `network_range_lockout` when the caller's own current
+        address would be outside the list that remains (removing the LAST range counts: the setup networks, or nobody, would then decide).
+        Returns the list as `list_staff_network_ranges` shows it.
+        """
+        from clinical import staff_network
+
+        self._require_role(session, "Administrator")
+        try:
+            target = uuid.UUID(str(range_id))
+        except ValueError:
+            raise NotFoundError() from None
+        rows = self._query(
+            "SELECT range_id, cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL FOR UPDATE", (session.org_id,)
+        )
+        if not any(r[0] == target for r in rows):
+            raise NotFoundError()
+        remaining = [r[1] for r in rows if r[0] != target]
+        if staff_network.decide(self._clean_ip(current_address), remaining) is not None:
+            raise StaffNetworkRangeError(staff_network.LOCKOUT)
+        proof = self._require_step_up_ticket(session, step_up_ticket, "network_range_change", f"remove:{target}")
+        self._execute(
+            "UPDATE staff_network_ranges SET removed_by = %s, removed_at = %s WHERE org_id = %s AND range_id = %s AND removed_at IS NULL",
+            (session.user_id, self._clock.now(), session.org_id, target),
+        )
+        self._record_step_up_verified(session, proof, "organisation", session.org_id)
+        return self._network_list_view(session, current_address)
 
     # Read methods (org-isolated, non-auditable)
 

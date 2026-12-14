@@ -459,6 +459,8 @@ class TestTheRouteCensus:
             ("/portal/me/test-details", ("GET",)),
             ("/portal/me/consents", ("GET",)),
             ("/auth/login", ("POST",)),
+            # Migration 0051 (hospital network only): may this address try a staff sign-in at all? `{"allowed": bool}` and nothing else.
+            ("/auth/staff-network", ("GET",)),
             ("/portal/login", ("POST",)),
             # "Continue with Google / Microsoft", patients only: which are offered, the way out, and the way back.
             ("/portal/oauth/providers", ("GET",)),
@@ -841,6 +843,10 @@ class TestTheRouteCensus:
             ("/admin/support/tickets/{ticket_id}/export", ("GET",)),
             ("/admin/support/import-reply", ("POST",)),
             ("/admin/support/sync", ("POST",)),
+            # Migration 0051 (hospital network only): the Administrator's list of staff networks; both changes behind a step-up ticket.
+            ("/admin/network-ranges", ("GET",)),
+            ("/admin/network-ranges", ("POST",)),
+            ("/admin/network-ranges/{range_id}/remove", ("POST",)),
         }
     )
 
@@ -900,7 +906,8 @@ class TestTheRouteCensus:
         # 184: 182 + 2 for the owner's permission before a change of the sign-in phone (`POST /portal/phone/authorise` and its `/confirm`).
         # 194: 184 + 10 for GEPER support (migration 0049: the `/admin/support` routes, two of them granting and ending support access).
         # 197: + the three offline ticket file routes (export, import-reply, sync).
-        assert len(census) == 197, census
+        # 201: + the four hospital-network routes (migration 0051: `GET /auth/staff-network`, the three `/admin/network-ranges`).
+        assert len(census) == 201, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

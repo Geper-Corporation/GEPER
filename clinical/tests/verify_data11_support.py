@@ -151,6 +151,12 @@ def _value(ty: str) -> Any:
         return "{" + str(uuid.uuid4()) + "}"  # MIGRATION 0036: patient_duplicate_decisions.matched_patient_ids (at least one matched patient)
     if ty == "text[]":
         return "{}"  # MIGRATION 0029: guardian_consent_policy_versions.accepted_methods (an empty list: fail closed)
+    if ty == "cidr":  # MIGRATION 0051: staff_network_ranges.cidr (a distinct /24 per row; a /0 is refused by the table's CHECK)
+        n = _Counter.next()
+        return f"10.{(n // 256) % 256}.{n % 256}.0/24"
+    if ty == "inet":
+        n = _Counter.next()
+        return f"10.{(n // 256) % 256}.{n % 256}.1"
     if ty.startswith("vector("):  # MIGRATION 0047: knowledge_chunks.embedding (pgvector); a unit vector of the declared dimension
         dim = int(ty[7:-1])
         return "[" + ",".join(["1"] + ["0"] * (dim - 1)) + "]"

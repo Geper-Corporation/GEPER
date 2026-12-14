@@ -1021,6 +1021,11 @@ password that can only send as support@geper.in, or the SMTP key of a sending se
 password, and change it every few months (delete the old key at the provider after the new one works). A hospital on its own servers
 holds no mail login at all. For delivery, publish for geper.in an SPF record that names the sending service, the DKIM key the service
 gives you, and a DMARC record (start with `p=none` and a report address, move to `p=quarantine` once the reports are clean).
+**Hospital network only (migration 0051).** Staff sign-in and every staff route are refused (403 `outside_hospital_network`) unless
+the caller's address, resolved as above, is inside the organisation's own allow-list, which the Administrator keeps. On a fresh
+install the list is empty and nobody can sign in (`hospital_network_not_configured`) until `CLINICAL_STAFF_SETUP_NETWORKS` names the
+installer's network; it is validated like `CLINICAL_TRUSTED_PROXIES` (`staff_setup_networks_invalid` on /readyz) and applies only
+while the organisation's own list is empty. The setup step, routes and codes are in `docs/HOSPITAL_NETWORK.md`.
 
 *Verified* through a real disposable nginx 1.27 in front of the real stack (a
 throwaway Compose project on a network with a fixed subnet; the proxy had a fixed

@@ -66,8 +66,9 @@ _STAFF = {"user", "role_assignment", "staff_invitation"}
 _NO_PERSON = {
     "organisation", "retention_policy", "test", "database", "caller_approval", "session", "totp", "role", "none", "submission",
     "fastq_set", "notification", "retraction_notification", "retraction", "legal_hold", "patient_session", "guardian_policy", "breach_incident", "breach_report",
-    "system_update", "knowledge_document", "support_ticket",
+    "system_update", "knowledge_document", "support_ticket", "staff_network_range",
 }  # fmt: skip
+# staff_network_range: a hospital's list of the networks its staff may sign in from (migration 0051) is configuration, not a person.
 # support_ticket: a hospital's support ticket with GEPER (migration 0049) is about the service, not a patient; the hospital is told not to put
 # patient data in it, and its audit rows carry ids, the category, the priority and statuses only.
 # knowledge_document: Soma's hospital knowledge base (migration 0047) holds procedure and reference text, never a patient's record

@@ -970,10 +970,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_0": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_0",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_0",
       "sha256": "ca3f4f4388838255a110b06491152db5bad2f7d6e14a601e99db41ee654455b1",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -983,18 +983,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_0",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_0",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1002,10 +1002,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_1": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_1",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_1",
       "sha256": "cbd5147101cc890f5fc5c56a34015161a03264977e4d504ef3aae8286dc436aa",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1015,18 +1015,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_1",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_1",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1034,10 +1034,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_2": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_2",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_2",
       "sha256": "0541a9cc3333920dce9ef8174575eca0876d1b295d8cd8d0a722a37a9731aacf",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1047,18 +1047,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_2",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_2",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1066,10 +1066,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_3": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_3",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_3",
       "sha256": "facbbc84e86e9e5354a63a08e1457282b06f47a2f6a2f8c44906784cd4b21936",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1079,18 +1079,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_3",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_3",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1098,10 +1098,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_4": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_4",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_4",
       "sha256": "f1eecaa34a0542f625a5aea0d356ff78eb1278ec4587c270ab87c6bad30cd563",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1111,18 +1111,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_4",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_4",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1130,10 +1130,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_5": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_5",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_5",
       "sha256": "44b7b4e521b4ba40380ab09a5087ed01aab12c56ccef502538f7d0673cf82475",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1143,18 +1143,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_5",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_5",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1162,10 +1162,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_6": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_6",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_6",
       "sha256": "faf6cdaa09171c709dd2c0b6b2391d499f923c84975e263a15fcadb147291466",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1175,18 +1175,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_6",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_6",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1194,10 +1194,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_7": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_7",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_7",
       "sha256": "7bf3f017b1df8201321b39145a96c3b8a23e4cf0ea278363d36d2b96503bca6f",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1207,18 +1207,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_7",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_7",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1226,10 +1226,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_8": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_8",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_8",
       "sha256": "5b70b1b3fe61c47361f9303394e45401f506eed70ea28f30c7d22727197bdda0",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1239,18 +1239,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_8",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_8",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",
@@ -1258,10 +1258,10 @@
     },
     "spliceformer.transformer_encoder_40k_171022_9": {
       "kind": "file",
-      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_9",
+      "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_9",
       "sha256": "fb99e0ce580d1ca324c46ec9eab1b0978bca9d2af635d87e054f3ed1a302a9a9",
       "size_bytes": 4677821,
-      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 2c225dc2.",
+      "covers": "The complete checkpoint file (a torch.save'd state_dict), as downloaded from the pinned commit 24c0d2fe.",
       "provenance": {
         "digest_origin": "computed_by_geper",
         "author_published_sha256": false,
@@ -1271,18 +1271,18 @@
         "downloads_compared": 2,
         "upstream_crosscheck": null,
         "pinned_reference": {
-          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/2c225dc23794007d7fc0db6b710b5addf2330303/Results/PyTorch_Models/transformer_encoder_40k_171022_9",
+          "source_url": "https://raw.githubusercontent.com/benniatli/Spliceformer/24c0d2fef64bbd5cee3bd09222c432c97a0c9827/Results/PyTorch_Models/transformer_encoder_40k_171022_9",
           "identifier_kind": "git_commit",
-          "identifier": "2c225dc23794007d7fc0db6b710b5addf2330303",
-          "retrieved_on": "2026-11-28",
-          "verification_method": "(1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
+          "identifier": "24c0d2fef64bbd5cee3bd09222c432c97a0c9827",
+          "retrieved_on": "2026-12-14",
+          "verification_method": "(0) 2026-12-14: moved from commit 2c225dc23794007d7fc0db6b710b5addf2330303 (tag v1.0.0, which has no LICENSE file) to 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 ('Create LICENSE', 2024-12-18, MIT), the commit where the author added the MIT licence. In a blobless clone the git blob id of this file is identical at both commits, and the file downloaded from raw.githubusercontent.com at 24c0d2fef64bbd5cee3bd09222c432c97a0c9827 on 2026-12-14 has the SHA-256 above. Upstream main (875b6a0, 2025-07-24) changed these checkpoints and is NOT used. Earlier evidence for the same bytes: (1) `git ls-remote https://github.com/benniatli/Spliceformer.git` on 2026-11-28: refs/tags/v1.0.0 = 2c225dc23794007d7fc0db6b710b5addf2330303 (lightweight tag, no peeled line; main = 875b6a00...), so the former movable tag resolved to this commit; the production default is now this commit, not the tag. (2) File fetched from raw.githubusercontent.com at the commit: size and SHA-256 equal the pin (re-derived 2026-11-28); git blob id from a blobless clone equals `git hash-object` of the download. (3) Independent channel: the same file extracted from the Zenodo record 14019451 archive (https://zenodo.org/api/records/14019451/files/benniatli/Spliceformer-v1.0.0.zip/content, 148315754 bytes, md5 79f23ea4bbdf4dfd744b669b1efe6105 = the md5 Zenodo publishes; zip comment = the commit sha) has identical size and SHA-256. No signature is involved: the commit is unsigned (git %G? = N) and Zenodo records are not signed.",
           "evidence_class": "independently_cross_checked",
           "cross_check": {
             "channel": "Zenodo record 14019451 (GitHub-to-Zenodo archive of tag v1.0.0, created 2024-10-31)",
             "matches_our_download": true,
             "note": "Same publisher account behind both channels (the GitHub repo owner archived it to Zenodo): this detects a poisoned fetch or a later swap on one channel, not a compromised author."
           },
-          "human_label": "v1.0.0 (label only; never used to fetch)"
+          "human_label": "Create LICENSE (MIT), same checkpoint bytes as v1.0.0; label only; never used to fetch"
         }
       },
       "verified_on": "2026-11-28",

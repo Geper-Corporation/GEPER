@@ -2433,7 +2433,7 @@ class SplicingConfig:
     # (including GEPER_SPLICEFORMER_SOURCE_REF=v1.0.0) when it is about to
     # fetch weights; it does not silently use the pinned commit instead.
     SPLICEFORMER_SOURCE_REF: str = os.environ.get(
-        "GEPER_SPLICEFORMER_SOURCE_REF", "2c225dc23794007d7fc0db6b710b5addf2330303"
+        "GEPER_SPLICEFORMER_SOURCE_REF", "24c0d2fef64bbd5cee3bd09222c432c97a0c9827"
     )
     # One of the ten official "transformer_encoder_45k_171022_*"
     # replicate checkpoints (replicate 0) shipped in the upstream

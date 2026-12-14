@@ -988,7 +988,11 @@ account (`CLINICAL_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`) and come from `CLI
 service for GEPER's; unset, nothing is sent and nothing fails. The links come from `CLINICAL_SUPPORT_CONSOLE_URL` and
 `CLINICAL_STAFF_CONSOLE_URL` (optional, https:// only). Tickets and routes: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.
 `CLINICAL_SUPPORT_ACCESS_HOURS` (whole hours, 1 to 24; default 4) is how long the Administrator's grant of support access lasts when they
-choose no length; the database refuses any grant longer than 24 hours. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused
+choose no length; the database refuses any grant longer than 24 hours. When granting, the Administrator may also allow "read and fix" (migration 0053): GEPER support may then
+unlock a staff account, reset a non-Administrator's sign-in and change the hospital's postal address while the grant lives. A sign-in
+reset emails the staff member a link to set their own password; it needs the SMTP settings and `CLINICAL_STAFF_PASSWORD_RESET_URL` (the
+staff portal's https:// page that finishes a reset; the token travels in the link's `#token=` fragment) on the platform service, and is
+refused without them. Details: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.0a. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused
 (`support_tickets_off`). A hospital on its own servers normally uses `offline` or `link` instead (next section). The emails need no such switch: with no SMTP
 settings, or no route to the mail server, sending is skipped or fails in the background and the request still succeeds. An invalid value
 of either setting stops the API at start-up and fails /readyz as `support_settings_invalid`.

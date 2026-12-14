@@ -390,6 +390,9 @@ services:
       CLINICAL_SUPPORT_MAIL_FROM: ${CLINICAL_SUPPORT_MAIL_FROM:-}
       CLINICAL_SUPPORT_CONSOLE_URL: ${CLINICAL_SUPPORT_CONSOLE_URL:-}
       CLINICAL_STAFF_CONSOLE_URL: ${CLINICAL_STAFF_CONSOLE_URL:-}
+      # Migration 0053: the staff portal's https:// page that finishes a password reset. A sign-in reset by GEPER support emails the staff
+      # member a link to it (`#token=...`); unset, such a reset is refused (the hospital's Administrator resets instead).
+      CLINICAL_STAFF_PASSWORD_RESET_URL: ${CLINICAL_STAFF_PASSWORD_RESET_URL:-}
       # The hospitals allowed to use the approved support link (comma-separated ids); empty = none (offline hospitals email files instead).
       CLINICAL_SUPPORT_LINK_ORGS: ${CLINICAL_SUPPORT_LINK_ORGS:-}
     secrets:

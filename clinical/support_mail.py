@@ -10,6 +10,9 @@ WHO HEARS WHAT. The side that acted is not told about its own act, except that t
   * GEPER replies                                  -> the Administrator who raised the ticket
   * GEPER sets waiting_on_hospital, resolved or
     closed                                         -> the Administrator who raised the ticket
+  * GEPER support makes a fix under the hospital's
+    "read and fix" access (migration 0053)         -> BOTH: the Administrator who raised the ticket and GEPER support
+                                                      (the side that acted is told too: a change inside a hospital is never quiet)
 
 NO PATIENT DATA. An email carries the ticket's reference, its subject, the hospital's name, its status, what happened and a link to open
 it. Never the description, a reply's text or the attachment: those stay behind the sign-in. The hospital is already told not to put
@@ -55,9 +58,10 @@ HOSPITAL_CLOSED = "hospital_closed"
 HOSPITAL_REOPENED = "hospital_reopened"
 GEPER_REPLIED = "geper_replied"
 GEPER_STATUS = "geper_status"
+GEPER_ACTION = "geper_action"
 
-TO_GEPER = (CREATED, HOSPITAL_REPLIED, HOSPITAL_CLOSED, HOSPITAL_REOPENED)
-TO_HOSPITAL = (CREATED, GEPER_REPLIED, GEPER_STATUS)
+TO_GEPER = (CREATED, HOSPITAL_REPLIED, HOSPITAL_CLOSED, HOSPITAL_REOPENED, GEPER_ACTION)
+TO_HOSPITAL = (CREATED, GEPER_REPLIED, GEPER_STATUS, GEPER_ACTION)
 # A GEPER status change the hospital hears about: the ones that ask something of them or end the work. Assigning and `in_progress` do not.
 NOTIFIED_STATUSES = ("waiting_on_hospital", "resolved", "closed")
 
@@ -102,7 +106,16 @@ def reference(ticket_id: Any) -> str:
     return support_tickets.reference(ticket_id)
 
 
-def _what_happened(event: str, status: str, for_geper: bool) -> str:
+def _what_happened(event: str, status: str, for_geper: bool, action: Optional[str] = None) -> str:
+    if event == GEPER_ACTION:
+        from clinical import support_actions
+
+        words = support_actions.ACTION_WORDS.get(str(action or ""), "made a change")
+        return (
+            f"GEPER support {words} on this ticket, under the hospital's permission."
+            if for_geper
+            else f"GEPER support {words} on your ticket, under the access you allowed. You can end that access at any time."
+        )
     if event == CREATED:
         return (
             "A hospital raised a new support ticket."
@@ -136,7 +149,7 @@ def compose(
     status = str(ticket.get("status") or "")
     hospital = _one_line(ticket.get("organisation_name")) or "a hospital"
     title = _one_line(ticket.get("subject"))
-    happened = _what_happened(event, status, for_geper)
+    happened = _what_happened(event, status, for_geper, ticket.get("support_action"))
     if for_geper:
         base = console_url(SUPPORT_CONSOLE_URL_ENV, environ)
         link = f"{base}/#/tickets/{ticket['ticket_id']}" if base else None

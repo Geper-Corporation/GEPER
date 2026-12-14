@@ -119,20 +119,39 @@ class MessageView(BaseModel):
 
 
 class SupportAccessView(BaseModel):
-    """GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data."""
+    """GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data.
+    `allows_actions`: the Administrator also allowed the few safe fixes (unlock, sign-in reset, postal address)."""
 
     grant_id: str
     granted_by_name: Optional[str]
     granted_at: str
     expires_at: str
+    allows_actions: bool = False
+
+
+class SupportActionView(BaseModel):
+    """One fix GEPER support made on this ticket under a "read and fix" grant (migration 0053)."""
+
+    action_id: str
+    action: str  # staff_unlocked | staff_sign_in_reset | setting_changed
+    by: str  # "GEPER support (<operator name>)"
+    target_user_id: Optional[str]
+    target_name: Optional[str]
+    setting: Optional[str]
+    old_value: Optional[str]
+    new_value: Optional[str]
+    created_at: str
 
 
 class SupportAccessGrant(BaseModel):
-    """`extra="forbid"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set)."""
+    """`extra="forbid"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set).
+    `allow_actions` (default false, read only): true also lets GEPER support unlock a staff account, reset a non-Administrator's sign-in
+    (the person is emailed their own link; support never sees a password) and change the hospital's postal address while the grant lives."""
 
     model_config = ConfigDict(extra="forbid")
 
     hours: Any = None
+    allow_actions: Any = False
 
 
 class TicketView(BaseModel):
@@ -156,6 +175,7 @@ class TicketView(BaseModel):
     can_reopen: bool
     reopen_until: Optional[str]
     support_access: Optional[SupportAccessView]
+    support_actions: List[SupportActionView] = []
     can_grant_access: bool
     patient_data_warning: str
 
@@ -389,7 +409,7 @@ def reopen_support_ticket(
 @router.post(
     "/tickets/{ticket_id}/access",
     response_model=TicketView,
-    summary="Let GEPER support read this hospital's settings, users and error log for a few hours (Administrator)",
+    summary="Let GEPER support read this hospital's settings, users and error log for a few hours, and optionally make safe fixes (Administrator)",
     responses={**_BY_ID, **_CODED},
 )
 def grant_support_access(
@@ -401,8 +421,9 @@ def grant_support_access(
     """`DataAccess.grant_support_access`. Never patient records, reports or samples; it ends by itself, on revoke, or when the ticket
     closes, and every read GEPER makes under it is in this hospital's audit trail."""
     hours = body.hours if body is not None else None
+    allow_actions = body.allow_actions if body is not None else False
     try:
-        return _ticket(dao.grant_support_access(session, _target(ticket_id), hours))
+        return _ticket(dao.grant_support_access(session, _target(ticket_id), hours, allow_actions))
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:

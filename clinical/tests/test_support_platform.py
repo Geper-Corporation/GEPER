@@ -504,3 +504,16 @@ class TestSoma:
         assert anonymous.get(f"/platform/support/tickets/{ticket}/soma/similar").status_code == 401
         missing = op.client.post(f"/platform/support/tickets/{uuid.uuid4()}/soma/reply-draft")
         assert missing.status_code == 404
+
+
+class TestSomaRoles:
+    """Migration 0054: a support viewer may read Soma's summary and similar tickets, but not ask for a draft reply."""
+
+    def test_a_viewer_reads_but_cannot_draft(self, stack, cast):
+        a1, a2, _ = cast
+        viewer = stack.operator(a1, a2, "soma-viewer", role="support_viewer")
+        _, ticket, _ = seed_ticket(stack.su)
+        assert viewer.client.post(f"/platform/support/tickets/{ticket}/soma/summary").status_code == 200
+        assert viewer.client.get(f"/platform/support/tickets/{ticket}/soma/similar").status_code == 200
+        refused = viewer.client.post(f"/platform/support/tickets/{ticket}/soma/reply-draft")
+        assert refused.status_code == 403 and refused.json() == {"detail": "role_not_permitted"}

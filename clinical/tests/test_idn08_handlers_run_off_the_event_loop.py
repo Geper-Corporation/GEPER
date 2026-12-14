@@ -139,7 +139,8 @@ class TestStructure:
         # Still 170 with migration 0052: `staff_request_endpoints.py` joins ENDPOINT_MODULES (so the no-await check above covers it), but its
         # handlers sit on `staff_router` and `admin_router`, which this decorator census does not count; the route census counts them.
         # 173: 170 + the three handlers of `staff_alert_endpoints.py` (migration 0053: list, mark one read, mark all read), on `router`.
-        assert count == 173, f"the census of route handlers changed: {count} (was 173)"
+        # 174: 173 + the patient's downloadable report (`get_my_report_document` on `portal_endpoints.py`, the sealed summary as a PDF).
+        assert count == 174, f"the census of route handlers changed: {count} (was 174)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

@@ -91,6 +91,8 @@ from clinical.knowledge_endpoints import router as knowledge_router
 from clinical.support_endpoints import router as support_router
 from clinical.data_access import StaffNetworkRefusedError
 from clinical.staff_network_endpoints import router as staff_network_router
+from clinical.staff_request_endpoints import admin_router as staff_request_admin_router
+from clinical.staff_request_endpoints import staff_router as staff_request_router
 
 _DSN_ENV = "CLINICAL_DSN"
 
@@ -318,6 +320,11 @@ app.include_router(support_router)
 # Migration 0051: HOSPITAL NETWORK ONLY. The Administrator's list of the networks the organisation's staff may work from (`/admin/network-ranges`);
 # see clinical/staff_network_endpoints.py. The gate itself is a dependency (the staff session dependency and the sign-in pre-check), not middleware.
 app.include_router(staff_network_router)
+# Migration 0052: ASK AN ADMINISTRATOR. Any member of staff reaches their own hospital's Administrators (`/help/administrators`,
+# `/help/requests/*`); an Administrator answers, resolves or hands a request on to GEPER (`/admin/staff-requests/*`); see
+# clinical/staff_request_endpoints.py.
+app.include_router(staff_request_router)
+app.include_router(staff_request_admin_router)
 
 # w162. THE ORDERING CLINICIAN'S SURFACE -- patient registration and consent,
 # the two acts that precede an order, and the THIRD prefix this service

@@ -847,6 +847,18 @@ class TestTheRouteCensus:
             ("/admin/network-ranges", ("GET",)),
             ("/admin/network-ranges", ("POST",)),
             ("/admin/network-ranges/{range_id}/remove", ("POST",)),
+            # Migration 0052: staff asking their Administrator (/help, any staff role) and the Administrator's inbox.
+            ("/help/administrators", ("GET",)),
+            ("/help/requests", ("GET",)),
+            ("/help/requests", ("POST",)),
+            ("/help/requests/{request_id}", ("GET",)),
+            ("/help/requests/{request_id}/replies", ("POST",)),
+            ("/help/requests/{request_id}/resolve", ("POST",)),
+            ("/admin/staff-requests", ("GET",)),
+            ("/admin/staff-requests/{request_id}", ("GET",)),
+            ("/admin/staff-requests/{request_id}/replies", ("POST",)),
+            ("/admin/staff-requests/{request_id}/resolve", ("POST",)),
+            ("/admin/staff-requests/{request_id}/escalate", ("POST",)),
         }
     )
 
@@ -907,7 +919,8 @@ class TestTheRouteCensus:
         # 194: 184 + 10 for GEPER support (migration 0049: the `/admin/support` routes, two of them granting and ending support access).
         # 197: + the three offline ticket file routes (export, import-reply, sync).
         # 201: + the four hospital-network routes (migration 0051: `GET /auth/staff-network`, the three `/admin/network-ranges`).
-        assert len(census) == 201, census
+        # 212: 201 + 11 for staff requests (migration 0052: six /help routes and five /admin/staff-requests routes).
+        assert len(census) == 212, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

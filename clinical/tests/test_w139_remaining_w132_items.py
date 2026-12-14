@@ -388,6 +388,18 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/admin/network-ranges", None),
     ("POST", "/admin/network-ranges", {"cidr": "10.20.0.0/16", "label": "Ward", "totp_code": "123456"}),
     ("POST", f"/admin/network-ranges/{_UNKNOWN_UUID}/remove", None),
+    # Migration 0052: staff asking their Administrator, and the Administrator's inbox, behind the same staff session dependency.
+    ("GET", "/help/administrators", None),
+    ("GET", "/help/requests", None),
+    ("POST", "/help/requests", {"subject": "How do I add a test?", "category": "how_to", "body": "Where is it?"}),
+    ("GET", f"/help/requests/{_UNKNOWN_UUID}", None),
+    ("POST", f"/help/requests/{_UNKNOWN_UUID}/replies", {"body": "Any news?"}),
+    ("POST", f"/help/requests/{_UNKNOWN_UUID}/resolve", None),
+    ("GET", "/admin/staff-requests", None),
+    ("GET", f"/admin/staff-requests/{_UNKNOWN_UUID}", None),
+    ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/replies", {"body": "Done."}),
+    ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/resolve", None),
+    ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/escalate", {"subject": "S", "category": "access", "priority": "normal", "description": "D"}),
 )
 
 # The administrative paths whose role gate is NOT Administrator. The fixture
@@ -1877,7 +1889,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
         # 162: 159 + the three hospital-network routes (migration 0051).
         # 156: 146 + the ten GEPER support routes (migration 0049, `/admin/support`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 162, "a staff route left the list without being probed"
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 173, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1912,7 +1924,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1296, observed  # 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1384, observed  # 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2022,6 +2034,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("POST", "/admin/support/import-reply"): 409,
                 ("POST", "/admin/support/sync"): 409,
                 ("GET", "/admin/network-ranges"): 200,  # migration 0051: the organisation's own list (no target)
+                ("GET", "/admin/staff-requests"): 200,  # migration 0052: the organisation's staff requests (no target)
             }
             if (method, path) in own_shape:
                 made = _call(client, method, path, credential, body)

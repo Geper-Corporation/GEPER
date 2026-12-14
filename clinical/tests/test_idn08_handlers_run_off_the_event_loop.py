@@ -49,6 +49,7 @@ ENDPOINT_MODULES = [
     "onboarding_endpoints",  # HOSPITAL ONBOARDING (migration 0024, WP4): the Administrator's invitation routes, plain functions like the rest
     "portal_endpoints",
     "review_endpoints",
+    "staff_request_endpoints",  # migration 0052: staff asking their Administrator, and the Administrator's inbox
     "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
     "staff_network_endpoints",  # migration 0051 (hospital network only): the Administrator's list of staff networks
     "workflow_endpoints",
@@ -134,7 +135,8 @@ class TestStructure:
         # 163: 161 + granting and ending GEPER support's read access on a ticket (migration 0049).
         # 166: 163 + the three offline ticket file handlers (export, import a reply file, sync over the approved link).
         # 170: 166 + 4 for the hospital network (migration 0051): `staff_network_status` and the three `staff_network_endpoints.py` handlers.
-        assert count == 170, f"the census of route handlers changed: {count} (was 170)"
+        # 181: 170 + the eleven handlers of `staff_request_endpoints.py` (migration 0052: six on /help, five on /admin/staff-requests).
+        assert count == 181, f"the census of route handlers changed: {count} (was 181)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

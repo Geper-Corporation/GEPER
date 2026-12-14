@@ -1027,6 +1027,41 @@ install the list is empty and nobody can sign in (`hospital_network_not_configur
 installer's network; it is validated like `CLINICAL_TRUSTED_PROXIES` (`staff_setup_networks_invalid` on /readyz) and applies only
 while the organisation's own list is empty. The setup step, routes and codes are in `docs/HOSPITAL_NETWORK.md`.
 
+**Asking an Administrator (migration 0052; clinical/staff_requests.py).** Only an Administrator raises GEPER support tickets. Every other
+member of staff asks their own hospital's Administrators instead. The routes are ordinary staff routes, so the hospital network rule
+above applies to them. They sit under `/help`, not `/staff`, because the staff console is served at `/staff/`.
+
+| Method and path | Who | Body | Answer |
+|---|---|---|---|
+| `GET /help/administrators` | any staff | | `200 {administrators: [{name, email}], you_are_administrator, categories, patient_data_warning}`; the caller is left out |
+| `GET /help/requests?status=&limit=&offset=` | any staff | | `200 {requests: [summary]}`: the caller's own requests |
+| `POST /help/requests` | any staff | `{subject, category, body}` | `201` the request |
+| `GET /help/requests/{request_id}` | the sender | | `200` the request and its thread |
+| `POST /help/requests/{request_id}/replies` | the sender | `{body}` | `200` the request |
+| `POST /help/requests/{request_id}/resolve` | the sender | | `200` the request |
+| `GET /admin/staff-requests?status=&limit=&offset=` | Administrator | | `200 {requests: [summary]}`: every request in the organisation |
+| `GET /admin/staff-requests/{request_id}` | Administrator | | `200` the request and its thread |
+| `POST /admin/staff-requests/{request_id}/replies` | Administrator | `{body}` | `200` the request |
+| `POST /admin/staff-requests/{request_id}/resolve` | Administrator | | `200` the request |
+| `POST /admin/staff-requests/{request_id}/escalate` | Administrator | `{subject, category, priority, description}` | `200 {request, ticket}`: a new GEPER support ticket, linked to the request |
+
+* `subject` is 1 to 200 characters; `body` and a reply are 1 to 5,000. `category` is `access`, `how_to`, `problem`, `change` or `other`.
+  The escalation body is a support ticket's body (migration 0049).
+* Statuses are `open`, `answered` and `resolved`. An Administrator's reply moves a request to `answered`, and the sender's reply moves it
+  back to `open`. Either side can resolve it, and a resolved request takes no more replies. A request is passed on to GEPER at most once.
+* The request answer has `request_id`, `reference` (`REQ-` and eight characters), the fields above, `status`, `created_by`,
+  `created_by_name`, the times, `messages`, `can_reply`, `can_resolve`, `can_escalate`, `support_ticket` (`ticket_id`, `reference`,
+  `escalated_at`, or null) and `patient_data_warning`.
+* Emails use the support emails' settings above. A new request and a sender's reply go to every enabled Administrator. An
+  Administrator's reply, a resolve and a hand-off go to the sender. An email carries the reference, subject and a link, never the text.
+* Refusals: `400 {detail, code}` (`invalid_request_subject`, `invalid_request_category`, `invalid_request_body`,
+  `invalid_request_reply`, `invalid_request_status`); `409 {detail, code}` (`request_already_resolved`, `request_already_escalated`,
+  `no_administrator`); `404 {"detail": "Not found."}` for someone else's request on `/help` or another organisation's; `403` on
+  `/admin/staff-requests` for any role but Administrator.
+* Audit: `administrators_listed`, `staff_requests_list_mine`, `staff_requests_list`, `staff_request_created`, `staff_request_read`,
+  `staff_request_read_admin`, `staff_request_replied`, `staff_request_answered`, `staff_request_resolved`,
+  `staff_request_resolved_admin`, `staff_request_escalated`. No subject, body or reply is written to the audit log.
+
 *Verified* through a real disposable nginx 1.27 in front of the real stack (a
 throwaway Compose project on a network with a fixed subnet; the proxy had a fixed
 address, and `CLINICAL_FORWARDED_ALLOW_IPS` named exactly that one address; nginx

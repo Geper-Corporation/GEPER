@@ -181,7 +181,7 @@ Set `SOMA_REQUIRE_GEPER_SESSION=0` only for a single-user computer, where Soma's
 `deploy/docker-compose.hospital.yml` starts Ollama, the two voice services and the web app. The models and voice services sit on an internal network with no route to the internet; only the web app joins GEPER's edge network. Before starting it, place on the server:
 
 - the Ollama model under `/srv/soma/ollama`: run `deploy/prepare-model.sh` (or `--fallback` for E4B) on a GEPER machine that may download, then copy the folder over
-- a faster-whisper model folder (for example `large-v3`) under `/srv/soma/models/whisper`
+- a faster-whisper model folder (for example `large-v3`) under `/srv/soma/models/whisper` (`deploy/fetch-voice-models.sh` downloads it and the Chatterbox files below, pinned to one commit each, with a checksum manifest)
 - the Chatterbox Multilingual files (`ve.pt`, `t3_mtl23ls_v2.safetensors`, `s3gen.pt`, `grapheme_mtl_merged_expanded_v1.json`) under `/srv/soma/models/chatterbox`
 - optionally, another voice sample (about 10 seconds of clean speech as WAV) at `/srv/soma/voice/sample.wav`, with `SOMA_TTS_VOICE_SAMPLE=/voice/sample.wav`. Without it SOMA speaks in the bundled prototype voice, `voice_services/voices/soma-male.wav` (the founder's own recording, kept in git for the prototype; remove it from the repository's history before the repository is shared more widely or goes to production)
 

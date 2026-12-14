@@ -1,0 +1,149 @@
+# =============================================================================
+# docker-compose.aws.yml -- ONE AWS EC2 HOST RUNNING ALL OF GEPER (docs/AWS_DEPLOYMENT.md)
+# =============================================================================
+# An OVERLAY. It is used together with the clinical stack, the processing services and the one-site proxy, as ONE Compose project, so
+# the engine's workers can reach the clinical database on the same host:
+#
+#   docker compose --env-file .env.aws \
+#       -f docker-compose.clinical.yml -f docker-compose.processing.yml \
+#       -f docker-compose.clinical.staff-portal.yml -f docker-compose.aws.yml \
+#       --profile with-db --profile platform up -d
+#
+# deployment/aws/geper-compose.sh wraps exactly that command line (`deployment/aws/geper-compose.sh up -d`, `... ps`, `... logs -f`).
+#
+# WHAT THIS FILE ADDS, AND WHY (each was missing for a cloud deployment):
+#   1. The engine's two workers join the clinical stack's `db` network. docker-compose.processing.yml is otherwise its own project,
+#      and the bundled database's network is `internal`, so the workers could not open their clinical_worker connection at all.
+#   2. `analysis-request-sender`, the process that hands each staff analysis request (migration 0046) to the engine
+#      (geper/api/analysis_request_sender.py). No Compose file ran it before, so a request made in the staff app was never analysed.
+#   3. The settings the clinical API and the platform service read but the base files never passed in: the deployment environment
+#      and the synthetic-data switch (clinical/deployment_environment.py), the outgoing-mail account (clinical/smtp_settings.py, the
+#      password as a mounted file secret), and the optional SSE-KMS key of the final-artefact bucket.
+#
+# NOTHING HERE LOOSENS A CONTAINER. The new service has the same hardening as the processing workers (unprivileged user 10002,
+# read-only root, no capability, bounded resources and logs). No port is published by this file: the one-site proxy (443/80) is
+# the only public listener; the API (8000), the platform service (8001) and the engine API (8100) stay on 127.0.0.1.
+#
+# Validated with `docker compose config` (CI's deployment-files job). It has NOT been brought up on a real EC2 instance by the change
+# that wrote it: the first real run is the developer's, with the smoke test in scripts/aws_smoke_test.py.
+# =============================================================================
+
+x-aws-logging: &aws-logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+x-aws-mail-env: &aws-mail-env
+  # clinical/smtp_settings.py. Mail is OFF unless host, user and a real password are all set; the password file holds `off` until
+  # the real app password or sending-service key is fetched from Secrets Manager (deployment/aws/secrets-sync.sh).
+  CLINICAL_SMTP_HOST: ${CLINICAL_SMTP_HOST:-}
+  CLINICAL_SMTP_PORT: ${CLINICAL_SMTP_PORT:-}
+  CLINICAL_SMTP_USER: ${CLINICAL_SMTP_USER:-}
+  CLINICAL_SMTP_FROM: ${CLINICAL_SMTP_FROM:-}
+  CLINICAL_SMTP_PASSWORD_FILE: /run/secrets/clinical_smtp_password
+  # clinical/deployment_environment.py: production when unset. An investor demo on synthetic data uses `test` together with
+  # CLINICAL_PATIENT_REPORT_ALLOW_SYNTHETIC_DATA=1 AND the database marker (deployment/aws/demo-setup.sh); outside development/test
+  # the switch REFUSES TO START the service, so it cannot leak into a real deployment.
+  CLINICAL_DEPLOYMENT_ENVIRONMENT: ${CLINICAL_DEPLOYMENT_ENVIRONMENT:?set CLINICAL_DEPLOYMENT_ENVIRONMENT (test for the synthetic investor demo, production for real patients)}
+  CLINICAL_PATIENT_REPORT_ALLOW_SYNTHETIC_DATA: ${CLINICAL_PATIENT_REPORT_ALLOW_SYNTHETIC_DATA:-}
+
+services:
+  clinical-api:
+    environment:
+      <<: *aws-mail-env
+      # docs/CLINICAL_DEPLOYMENT.md, "Database connection encryption and object-store encryption": optional; unset = the bucket's
+      # own default encryption (which the bucket setup in deployment/aws/s3-bucket-setup.sh makes SSE-KMS).
+      CLINICAL_ARTIFACT_S3_SSE_KMS_KEY_ID: ${CLINICAL_ARTIFACT_S3_SSE_KMS_KEY_ID:-}
+      # boto3 reads the region from here when CLINICAL_ARTIFACT_S3_REGION is unset; set both to ap-south-1.
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-ap-south-1}
+    secrets:
+      - clinical_smtp_password
+
+  clinical-platform:
+    environment:
+      <<: *aws-mail-env
+    secrets:
+      - clinical_smtp_password
+
+  # ---------------------------------------------------------------------------
+  # The engine's workers: on the clinical stack's database network as well as their own
+  # ---------------------------------------------------------------------------
+  processing-worker:
+    networks:
+      - default
+      - db
+
+  processing-retry-worker:
+    networks:
+      - default
+      - db
+
+  # ---------------------------------------------------------------------------
+  # analysis-request-sender -- staff analysis requests -> the engine (geper/api/analysis_request_sender.py)
+  # ---------------------------------------------------------------------------
+  # Reads queued requests as `clinical_worker`, POSTs each to the engine API on this host, follows it to completion. Nothing has a
+  # default that sends anything: the data class must be stated (synthetic for the demo; `patient` requires the engine to be GEPER's
+  # own host, decision D7) and an organisation without a key in the keys file is skipped. The keys file is "org_uuid:key,..." and
+  # each key must ALSO be in GEPER_API_KEYS ("key:org_uuid") for the engine API (docs/AWS_DEPLOYMENT.md, "Connect a hospital to the engine").
+  analysis-request-sender:
+    <<: *aws-logging
+    image: ${GEPER_IMAGE:-geper:latest}
+    working_dir: /app/geper
+    command: ["python", "-m", "api.analysis_request_sender"]
+    user: "${GEPER_UID:-10002}:${GEPER_GID:-10002}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: ${GEPER_SENDER_MEM_LIMIT:-512m}
+    memswap_limit: ${GEPER_SENDER_MEM_LIMIT:-512m}
+    cpus: ${GEPER_SENDER_CPUS:-0.5}
+    pids_limit: 128
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    environment:
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
+      CLINICAL_WORKER_DSN_FILE: /run/secrets/clinical_worker_dsn
+      ANALYSIS_SENDER_API_KEYS_FILE: /run/secrets/analysis_sender_api_keys
+      GEPER_ANALYSIS_SENDER_DATA_CLASS: ${GEPER_ANALYSIS_SENDER_DATA_CLASS:?set GEPER_ANALYSIS_SENDER_DATA_CLASS to synthetic (demo) or patient}
+      # The engine API on this host's own Compose network: plain http never leaves the machine.
+      BIJ_AI_API_URL: ${BIJ_AI_API_URL:-http://processing-api:8000}
+      ANALYSIS_SENDER_ALLOW_HTTP: ${ANALYSIS_SENDER_ALLOW_HTTP:-1}
+      BIJ_AI_GEPER_HOSTS: ${BIJ_AI_GEPER_HOSTS:-}
+      ANALYSIS_SENDER_POLL_INTERVAL: ${ANALYSIS_SENDER_POLL_INTERVAL:-30}
+    secrets:
+      - clinical_worker_dsn
+      - analysis_sender_api_keys
+    networks:
+      - default
+      - db
+    healthcheck:
+      # The sender writes this file once per pass (default every 30 s); five minutes without one is unhealthy.
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os,sys,time; p='/tmp/geper-analysis_request_sender.heartbeat'; sys.exit(0 if os.path.exists(p) and time.time()-os.path.getmtime(p) < 300 else 1)"
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      clinical-init:
+        condition: service_completed_successfully
+      processing-api:
+        condition: service_started
+    restart: unless-stopped
+
+secrets:
+  # Holds `off` until the real one is fetched (deployment/aws/secrets-sync.sh pull writes it; see docs/AWS_DEPLOYMENT.md).
+  clinical_smtp_password:
+    file: ${CLINICAL_SECRETS_DIR:-./secrets}/clinical_smtp_password
+  # "org_uuid:key,org_uuid:key". Owned by uid 10002 like clinical_worker_dsn (Compose ignores a secret's owner and mode).
+  analysis_sender_api_keys:
+    file: ${CLINICAL_SECRETS_DIR:-./secrets}/analysis_sender_api_keys

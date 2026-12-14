@@ -921,6 +921,23 @@ jobs:
           docker compose -f docker-compose.clinical.yml --profile with-db --profile ops --profile test config -q
           # the one-site overlay: the staff portal at /staff/ beside the API (docs/STAFF_PORTAL_DEPLOYMENT.md)
           GEPER_PUBLIC_HOST=ci.example.invalid docker compose -f docker-compose.clinical.yml -f docker-compose.clinical.staff-portal.yml --profile with-db config -q
+          # the AWS one-host project (docs/AWS_DEPLOYMENT.md): clinical + processing + one-site proxy + the AWS overlay, with and
+          # without Soma's routes, filled from .env.aws.example with its <placeholders> replaced (no credential in it)
+          sed 's/<[^>]*>/ci/g' .env.aws.example > "$RUNNER_TEMP/env.aws"
+          AWS_FILES="-f docker-compose.clinical.yml -f docker-compose.processing.yml -f docker-compose.clinical.staff-portal.yml -f docker-compose.aws.yml"
+          docker compose --env-file "$RUNNER_TEMP/env.aws" $AWS_FILES --profile with-db --profile platform --profile ops config -q
+          docker compose --env-file "$RUNNER_TEMP/env.aws" $AWS_FILES -f docker-compose.aws.soma.yml --profile with-db --profile platform config -q
+          docker compose --env-file "$RUNNER_TEMP/env.aws" $AWS_FILES --profile with-db --profile platform --profile ops config --format json > "$RUNNER_TEMP/aws.json"
+          python3 - "$RUNNER_TEMP/aws.json" <<'PY'
+          import json, sys
+          services = json.load(open(sys.argv[1]))["services"]
+          missing = [f"{n}: {k}" for n, s in services.items() for k in ("mem_limit", "memswap_limit", "cpus", "pids_limit") if not s.get(k)]
+          assert not missing, f"AWS project services without resource limits: {missing}"
+          for name in ("processing-worker", "processing-retry-worker", "analysis-request-sender"):
+              assert "db" in services[name]["networks"], f"{name} cannot reach the clinical database"
+          public = [n for n, s in services.items() for p in s.get("ports", []) if p.get("host_ip") not in ("127.0.0.1",)]
+          assert sorted(set(public)) == ["staff-portal-proxy"], f"only the proxy may listen publicly: {public}"
+          PY
           # OPS-N01: no processing service may carry a clinical-database DSN by value (it is a mounted file secret).
           if docker compose -f docker-compose.processing.yml config | grep -E '^\s+CLINICAL_(WORKER_)?DSN:'; then
             echo "::error::a processing service carries a clinical DSN as an environment value"

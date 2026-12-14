@@ -12,7 +12,7 @@ PROXY_IMAGE="$(grep -oE 'nginxinc/nginx-unprivileged:[^}]+' "$REPO/docker-compos
 WORK="$(mktemp -d)"
 NET="staff-portal-smoke-$$"
 cleanup() {
-  docker rm -f "$NET-api" "$NET-proxy" >/dev/null 2>&1 || true
+  docker rm -f "$NET-api" "$NET-proxy" "$NET-soma" "$NET-proxy-soma" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -91,4 +91,39 @@ HTTP="$(curl -s --noproxy '*' --max-time 5 --resolve geper.test:18080:127.0.0.1 
 [ "$HTTP" = "301 https://geper.test/staff/" ] || fail "plain http is not redirected to https ($HTTP)"
 OTHER="$(curl -sk --noproxy '*' --max-time 5 --resolve other.test:18443:127.0.0.1 -o /dev/null -w '%{http_code}' https://other.test:18443/staff/ || true)"
 [ "$OTHER" = 000 ] || fail "a request for another host name was answered ($OTHER)"
-echo "staff portal proxy smoke: all checks passed"
+
+# 4. The same proxy with Soma's routes mounted (docker-compose.aws.soma.yml): /soma, /api/, /static/ and /ext/ go to soma-web:8765, every
+#    other path still to the API, and the proxy starts even when no Soma container exists (the upstream is resolved per request).
+sed 's/8000/8765/' "$WORK/api.py" > "$WORK/soma.py"
+docker run -d --name "$NET-proxy-soma" --network "$NET" --ip 172.30.81.11 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+  --tmpfs /etc/nginx/conf.d:uid=101,gid=101,mode=0755 --tmpfs /var/cache/nginx:uid=101,gid=101,mode=0755 --tmpfs /tmp:uid=101,gid=101,mode=0755 \
+  -e NGINX_ENVSUBST_FILTER='^GEPER_' -e NGINX_ENVSUBST_OUTPUT_DIR=/etc/nginx/conf.d -e GEPER_PUBLIC_HOST=geper.test \
+  -e "GEPER_STAFF_PORTAL_CSP=default-src 'self'; script-src 'self'" \
+  -v "$REPO/deployment/staff-portal/templates:/etc/nginx/templates:ro" -v "$WORK/site:/srv/www/staff:ro" \
+  -v "$REPO/deployment/aws/nginx-soma:/etc/nginx/extra:ro" \
+  -v "$WORK/cert.pem:/run/secrets/staff_tls_cert:ro" -v "$WORK/key.pem:/run/secrets/staff_tls_key:ro" \
+  -p 127.0.0.1:19443:8443 "$PROXY_IMAGE" >/dev/null
+sget() { curl -sk --noproxy '*' --max-time 5 --resolve "geper.test:19443:127.0.0.1" "$@"; }
+for _ in $(seq 1 30); do sget -o /dev/null "https://geper.test:19443/staff/" && break; sleep 1; done
+scode() { sget -o /dev/null -w '%{http_code}' "$@" || true; }
+[ "$(scode https://geper.test:19443/staff/)" = 200 ] || fail "with the Soma routes, /staff/ is not served"
+[ "$(scode https://geper.test:19443/soma)" = 502 ] || fail "with no Soma container, /soma does not answer 502"
+docker run -d --name "$NET-soma" --network "$NET" --network-alias soma-web --entrypoint python \
+  -v "$WORK/soma.py:/opt/soma.py:ro" "$PYTHON_IMAGE" /opt/soma.py >/dev/null
+for _ in $(seq 1 30); do [ "$(scode https://geper.test:19443/soma)" = 200 ] && break; sleep 1; done
+for path in /soma /api/chat /static/app.js /ext/lims/x.js; do
+  SEEN="$(sget -H 'X-Forwarded-For: 203.0.113.9' "https://geper.test:19443$path")"
+  python3 - "$SEEN" "$path" <<'PY' || fail "Soma's path $path was not proxied to soma-web with an overwritten X-Forwarded-For"
+import json, sys
+seen, path = json.loads(sys.argv[1]), sys.argv[2]
+assert seen["path"] == path, seen
+assert seen["xff"] and "203.0.113.9" not in seen["xff"], seen
+assert seen["proto"] == "https", seen
+PY
+done
+sget -D - -o /dev/null https://geper.test:19443/soma | grep -qi '^strict-transport-security:' || fail "Soma's responses have no HSTS"
+# The API's own paths still reach the API, not Soma: the stand-in API and stand-in Soma answer the same shape, so tell them apart by
+# stopping Soma: /auth/me must still answer 200 from the API.
+docker rm -f "$NET-soma" >/dev/null
+[ "$(scode https://geper.test:19443/auth/me)" = 200 ] || fail "with the Soma routes, /auth/me does not reach the API"
+echo "staff portal proxy smoke: all checks passed (with and without Soma's routes)"

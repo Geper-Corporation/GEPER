@@ -70,8 +70,10 @@ class TestResetComputers:
         orderer = make_client()
         assert login(env, orderer, email, secret).status_code == 204
         assert orderer.get("/auth/me").json() == NOT_SET_UP_BODY
-        # the old key is withdrawn too
-        assert admin.get("/auth/me").status_code == 403
+        # the old key is withdrawn too (the Administrator's old session still works, as set-up lets an Administrator in)
+        assert env.scalar(
+            "SELECT count(*) FROM staff_computers WHERE org_id = %s AND key_hash = %s AND removed_at IS NULL", (hospital.org, sc.key_hash(admin.cookies.get(sc.COOKIE)))
+        ) == 0
 
     def test_dry_run_writes_nothing(self, env, make_client, owner_dsn, capsys):
         hospital, _admin = _set_up(env, make_client)

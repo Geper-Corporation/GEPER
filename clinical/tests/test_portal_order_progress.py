@@ -101,3 +101,22 @@ class TestOverHttp:
         assert received["sample_received_at"] and received["qc_recorded_at"] is None
         checked = self._progress(client, world, dao, conn, vcf, "qc_passed")
         assert checked["sample_received_at"] and checked["qc_recorded_at"]
+
+
+class TestAWithdrawnReport:
+    """A report the patient was given and that was later withdrawn: the order is not 'waiting to be released'."""
+
+    def _signed_off(self):
+        return [{"stage": s, "state": "completed"} for s in PORTAL_STAGES[:-1]] + [{"stage": "report", "state": "not_started"}]
+
+    def test_withdrawn_is_its_own_situation(self):
+        got = describe_order_progress(self._signed_off(), withdrawn=True)
+        assert got["situation"] == "withdrawn" and got["message"] == PORTAL_PROGRESS_MESSAGES["withdrawn"]
+        assert got["attention"] == "failed"
+
+    def test_without_a_withdrawal_it_still_waits_for_release(self):
+        assert describe_order_progress(self._signed_off())["situation"] == "awaiting_release"
+
+    def test_a_current_report_wins_over_an_old_withdrawal(self):
+        done = [{"stage": s, "state": "completed"} for s in PORTAL_STAGES]
+        assert describe_order_progress(done, withdrawn=True)["situation"] == "ready"

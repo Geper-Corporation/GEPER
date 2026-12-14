@@ -1091,7 +1091,7 @@ the act still succeeds, and a retried act never alerts twice.
 |---|---|---|
 | `new_order`: an order was placed | `place_order` (`POST /clinic/orders/{order_id}/place`) | every Lab technician, except the person who placed it |
 | `report_ready`: a report was submitted for sign-off (a returned report submitted again counts again) | `submit_for_review` (`POST /review/reports/{report_id}/submission`) | every Approver, except the Interpreter who submitted it |
-| `analysis_failed`: the Bij AI service refused or failed a sample's analysis for good, or it ran out of attempts | the analysis sender (`geper/api/analysis_request_sender.py`) | every Lab technician and the person who asked for the analysis; by email only, `CLINICAL_ANALYSIS_FAILURE_EMAIL` if set |
+| `analysis_failed`: the Bij AI variant-interpretation component refused or failed a sample's analysis for good, or it ran out of attempts | the analysis sender (`geper/api/analysis_request_sender.py`) | every Lab technician and the person who asked for the analysis; by email only, `CLINICAL_ANALYSIS_FAILURE_EMAIL` if set |
 
 Recipients are the organisation's enabled accounts holding a live role; nobody in another organisation is ever told.
 

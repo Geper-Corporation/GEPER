@@ -1910,9 +1910,9 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 continue  # MIGRATION 0053: a NEW table the hospital roles only READ (GEPER support's fixes are written by definer functions)
             if relname == "staff_alerts" and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
-                or (privilege == "UPDATE" and attname == "read_at" and role == "clinical_web")
+                or (privilege == "UPDATE" and attname == "read_at")
             ):
-                continue  # MIGRATION 0054: a NEW table: both roles read and insert; only `read_at` changes (the request role), nothing is deleted
+                continue  # MIGRATION 0054: a NEW table: both roles read and insert; only `read_at` changes, nothing is deleted
             if relname == "support_access_grants" and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (privilege == "UPDATE" and attname in ("ended_at", "ended_by_kind", "ended_by_user", "end_reason"))

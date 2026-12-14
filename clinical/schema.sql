@@ -9729,7 +9729,8 @@ GRANT EXECUTE ON FUNCTION public.platform_support_action_set_setting(UUID, TEXT,
 -- NO PATIENT DATA. An alert holds a kind, a subject id and times: never a patient's name, an order's clinical indication or a result. The
 -- screen that opens the subject applies its own role rules. The platform side (`clinical_platform`) holds NO privilege on the table.
 --
--- No row is ever deleted by the application; only `read_at` changes.
+-- No row is ever deleted by the application; only `read_at` changes (the request and background roles hold the same rights, as on
+-- every other table; only the request role's routes mark an alert read).
 --
 -- ROLLBACK: clinical/migrations_rollback/0054_staff_alerts.rollback.sql.
 --
@@ -9767,7 +9768,7 @@ CREATE INDEX staff_alerts_by_recipient ON staff_alerts (org_id, recipient_user_i
 
 REVOKE ALL ON staff_alerts FROM PUBLIC;
 GRANT SELECT, INSERT ON staff_alerts TO clinical_web, clinical_worker;
-GRANT UPDATE (read_at) ON staff_alerts TO clinical_web;
+GRANT UPDATE (read_at) ON staff_alerts TO clinical_web, clinical_worker;
 GRANT SELECT ON staff_alerts TO clinical_retention;
 
 ALTER TABLE staff_alerts ENABLE ROW LEVEL SECURITY;
@@ -9884,4 +9885,4 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (51, 'staff_network_ranges', 'ddc3b779e2429d4047258e80210b5664e1cdce83ab0f713e31d94211e420c16d'),
     (52, 'staff_requests', '38c915c9fb014e47853a03fa6a78881b57a94ef865e8ce89dc45c09ffafea73c'),
     (53, 'support_access_actions', '11e649f020cb07d0e48fcf5781e7a3e682d392131601abd0705aa57e2f425095'),
-    (54, 'staff_alerts', 'ba2e0325523532f6834a4c989f3d007a387634cb672094e5d3e93eb95fb9d07f');
+    (54, 'staff_alerts', 'bc504e8ad389730e254d412b9a965f55df41f47df73ad8e792c9834db2b3aa3a');

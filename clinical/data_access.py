@@ -16201,7 +16201,7 @@ class DataAccess:
 
     @auditable(action="staff_alerts_listed", resource_type="staff_alert", requires_session=True)
     @transactional
-    def list_my_staff_alerts(self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None) -> dict[str, Any]:
+    def list_received_staff_alerts(self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None) -> dict[str, Any]:
         """The CALLER'S OWN alerts (migration 0053), newest first, with how many of them are unread. Any member of staff; nobody reads
         another person's alerts. `unread_only=true` keeps the unread ones."""
         from clinical import staff_alerts as sa
@@ -16209,17 +16209,17 @@ class DataAccess:
         self._require_staff_member(session)
         lim, off = self._staff_page(limit, offset)
         lim = min(lim, sa.LIST_LIMIT_MAX)
-        unread = self._staff_bool_filter(unread_only, "unread_only")
-        where = "org_id = %s AND recipient_user_id = %s" + (" AND read_at IS NULL" if unread else "")
-        params: tuple[Any, ...] = (session.org_id, session.user_id)
-        total = self._query_one("SELECT count(*) FROM staff_alerts WHERE " + where, params)[0]
-        unread_count = self._query_one(
-            "SELECT count(*) FROM staff_alerts WHERE org_id = %s AND recipient_user_id = %s AND read_at IS NULL", params
-        )[0]
+        unread = bool(self._staff_bool_filter(unread_only, "unread_only"))
+        params: tuple[Any, ...] = (session.org_id, session.user_id, unread)
+        total, unread_count = self._query_one(
+            "SELECT count(*) FILTER (WHERE NOT %s OR read_at IS NULL), count(*) FILTER (WHERE read_at IS NULL) FROM staff_alerts "
+            "WHERE org_id = %s AND recipient_user_id = %s",
+            (unread, session.org_id, session.user_id),
+        )
         rows = self._query(
-            "SELECT alert_id, kind, subject_type, subject_id, order_id, created_at, read_at FROM staff_alerts WHERE "
-            + where
-            + " ORDER BY created_at DESC, alert_id LIMIT %s OFFSET %s",
+            "SELECT alert_id, kind, subject_type, subject_id, order_id, created_at, read_at FROM staff_alerts "
+            "WHERE org_id = %s AND recipient_user_id = %s AND (NOT %s OR read_at IS NULL) "
+            "ORDER BY created_at DESC, alert_id LIMIT %s OFFSET %s",
             params + (lim, off),
         )
         return {
@@ -16246,13 +16246,17 @@ class DataAccess:
             target = uuid.UUID(str(alert_id))
         except ValueError:
             raise NotFoundError("alert not found") from None
+        found = self._query_one(
+            "SELECT 1 FROM staff_alerts WHERE org_id = %s AND alert_id = %s AND recipient_user_id = %s",
+            (session.org_id, target, session.user_id),
+        )
+        if found is None:
+            raise NotFoundError("alert not found")
         row = self._query_one(
             "UPDATE staff_alerts SET read_at = COALESCE(read_at, %s) WHERE org_id = %s AND alert_id = %s AND recipient_user_id = %s "
             "RETURNING alert_id, kind, subject_type, subject_id, order_id, created_at, read_at",
             (self._clock.now(), session.org_id, target, session.user_id),
         )
-        if row is None:
-            raise NotFoundError("alert not found")
         return self._staff_alert_view(row)
 
     @auditable(action="staff_alerts_marked_read", resource_type="staff_alert", requires_session=True)

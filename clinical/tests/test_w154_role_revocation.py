@@ -562,10 +562,13 @@ class TestTheProductionWriterExists:
         # authorisation on this state are still the two that always did. Re-authored, not loosened: the census still names every reader.
         # MIGRATION 0052 (asking an Administrator): `_administrator_rows` is a fourth DISPLAY-ONLY reader -- it lists the organisation's live
         # Administrators so staff can see whom to ask and so a request's emails reach them. It grants and refuses nothing.
+        # MIGRATION 0053 (staff alerts): `_raise_staff_alerts` is a fifth DISPLAY-ONLY reader -- it finds the organisation's live Lab technicians or
+        # Approvers so an alert reaches them. It grants and refuses nothing.
         assert _revocation_readers() == [
             ("data_access.py", "_administrator_rows"),
             ("data_access.py", "_get_actor_role"),
             ("data_access.py", "_guard_last_administrator"),
+            ("data_access.py", "_raise_staff_alerts"),
             ("data_access.py", "_staff_directory_roles"),
             ("data_access.py", "_user_roles_rows"),
             ("data_access.py", "list_staff_users"),

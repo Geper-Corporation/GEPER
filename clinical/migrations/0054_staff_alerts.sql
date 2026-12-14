@@ -16,7 +16,8 @@
 -- NO PATIENT DATA. An alert holds a kind, a subject id and times: never a patient's name, an order's clinical indication or a result. The
 -- screen that opens the subject applies its own role rules. The platform side (`clinical_platform`) holds NO privilege on the table.
 --
--- No row is ever deleted by the application; only `read_at` changes.
+-- No row is ever deleted by the application; only `read_at` changes (the request and background roles hold the same rights, as on
+-- every other table; only the request role's routes mark an alert read).
 --
 -- ROLLBACK: clinical/migrations_rollback/0054_staff_alerts.rollback.sql.
 --
@@ -54,7 +55,7 @@ CREATE INDEX staff_alerts_by_recipient ON staff_alerts (org_id, recipient_user_i
 
 REVOKE ALL ON staff_alerts FROM PUBLIC;
 GRANT SELECT, INSERT ON staff_alerts TO clinical_web, clinical_worker;
-GRANT UPDATE (read_at) ON staff_alerts TO clinical_web;
+GRANT UPDATE (read_at) ON staff_alerts TO clinical_web, clinical_worker;
 GRANT SELECT ON staff_alerts TO clinical_retention;
 
 ALTER TABLE staff_alerts ENABLE ROW LEVEL SECURITY;

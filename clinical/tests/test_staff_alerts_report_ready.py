@@ -55,5 +55,5 @@ def test_a_returned_report_submitted_again_is_ready_a_second_time(
         (approver_a.user_id, 1),
         (approver_a.user_id, 2),
     ]
-    listed = dao.list_my_staff_alerts(approver_a)
+    listed = dao.list_received_staff_alerts(approver_a)
     assert listed["unread"] == 2 and {a["kind"] for a in listed["alerts"]} == {sa.REPORT_READY}

@@ -224,7 +224,7 @@ class TestTheList:
         org = world["a"]
         tech, _a, _b, _c = _people(dao, conn, org, "p")
         _sample(dao, org, qc=None)
-        listed = dao.list_my_staff_alerts(tech)
+        listed = dao.list_received_staff_alerts(tech)
         text = repr(listed)
         assert "First A" not in text and "analysis-request fixture" not in text and VCF not in text
 

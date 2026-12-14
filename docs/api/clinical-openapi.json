@@ -13912,7 +13912,7 @@
     },
     "/alerts": {
       "get": {
-        "operationId": "list_my_alerts_alerts_get",
+        "operationId": "list_alerts_alerts_get",
         "parameters": [
           {
             "in": "query",

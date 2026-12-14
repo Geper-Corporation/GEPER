@@ -64,7 +64,7 @@ _BY_ID = {**_REFUSALS, 404: {"model": ErrorResponse, "description": "No such ale
 
 
 @router.get("", response_model=StaffAlertList, summary="Your alerts", responses=_REFUSALS)
-def list_my_alerts(
+def list_alerts(
     unread_only: Optional[bool] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=LIST_LIMIT_MAX),
     offset: int = Query(default=0, ge=0, le=1_000_000),
@@ -72,7 +72,7 @@ def list_my_alerts(
     dao: DataAccess = Depends(_get_data_access),
 ) -> Any:
     try:
-        out = dao.list_my_staff_alerts(session, unread_only, limit, offset)
+        out = dao.list_received_staff_alerts(session, unread_only, limit, offset)
     except AuthorizationError:
         raise _forbidden()
     return StaffAlertList(**_plain(out)).model_dump()

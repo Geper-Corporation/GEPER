@@ -31,11 +31,15 @@
   --info: #1d4ed8;      --info-bg: rgb(29 78 216 / 0.08);
   --neutral: #565b6b;   --neutral-bg: rgb(86 91 107 / 0.1);
 
-  --side: #121116;
-  --side-2: #1c1b21;
-  --side-ink: #ece8df;
-  --side-muted: #9b98a0;
-  --side-line: rgb(236 232 223 / 0.09);
+  /* Sidebar: the logo's navy deepening into GEPER blue, lit from the top corner. */
+  --side: #0b2357;
+  --side-mid: #10307a;
+  --side-end: #1846b8;
+  --side-glow: rgb(30 144 230 / 0.45);
+  --side-ink: rgb(255 255 255 / 0.88);
+  --side-muted: rgb(255 255 255 / 0.62);
+  --side-hover: rgb(255 255 255 / 0.1);
+  --side-line: rgb(255 255 255 / 0.12);
 
   --font-sans: "Inter Variable", Inter, "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, system-ui, -apple-system, Roboto, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -71,26 +75,28 @@ p { margin: 0 0 .75rem; }
 .skip-link { position: absolute; left: -999px; top: 0; z-index: 20; background: var(--paper-raised); padding: .5rem 1rem; border-radius: 0 0 var(--radius) 0; }
 .skip-link:focus { left: 0; }
 
-/* ---------- shell: dark sidebar, paper workspace ---------- */
+/* ---------- shell: blue-glow sidebar, paper workspace ---------- */
 .shell { min-height: 100vh; }
 .sidebar { display: none; }
 body.signed-in .shell {
   display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
-  /* The dark column runs the full page height, even past the sticky sidebar on long pages. */
-  background: linear-gradient(90deg, var(--side) var(--sidebar-w), transparent var(--sidebar-w));
+  /* The sidebar column keeps its colour the full page height, past the sticky panel on long pages. */
+  background: linear-gradient(90deg, var(--side-end) var(--sidebar-w), transparent var(--sidebar-w));
 }
 body.signed-in .sidebar {
   display: flex; flex-direction: column; gap: 1rem;
   position: sticky; top: 0; height: 100vh; overflow-y: auto;
-  padding: 1.1rem .85rem 1rem; background: var(--side); color: var(--side-ink);
-  border-right: 1px solid #000;
+  padding: 1.1rem .85rem 1rem; color: var(--side-ink);
+  background:
+    radial-gradient(120% 40% at 0% 0%, var(--side-glow), transparent 70%),
+    linear-gradient(180deg, var(--side) 0%, var(--side-mid) 60%, var(--side-end) 100%);
 }
-.brand { display: flex; align-items: center; gap: .65rem; padding: .25rem .5rem .9rem; color: var(--side-ink); text-decoration: none; border-bottom: 1px solid var(--side-line); }
+.brand { display: flex; align-items: center; gap: .65rem; padding: .25rem .5rem .9rem; color: #fff; text-decoration: none; border-bottom: 1px solid var(--side-line); }
 .brand:hover { color: #fff; }
 .brand-mark {
-  /* The GEPER Labs mark is navy, so it sits on a white tile to read on the dark sidebar. */
+  /* The GEPER Labs mark is navy, so it sits on a white tile to read on the blue sidebar. */
   flex: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 10px;
-  background: #fff; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35), inset 0 0 0 1px rgb(255 255 255 / 0.5);
+  background: #fff; box-shadow: 0 6px 18px rgb(4 12 40 / 0.35);
 }
 .brand-mark img { display: block; width: 30px; height: 30px; }
 .brand-text { display: grid; line-height: 1.15; font-weight: 700; letter-spacing: .04em; font-size: .95rem; }
@@ -98,21 +104,21 @@ body.signed-in .sidebar {
 
 #nav { display: flex; flex-direction: column; justify-content: space-between; flex: 1; gap: 1.25rem; min-height: 0; }
 #nav[hidden] { display: none; }
-#nav ul { list-style: none; margin: 0 0 .5rem; padding: 0; display: grid; gap: 1px; }
-.nav-group { margin: .9rem .6rem .35rem; font-size: .7rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--side-muted); }
+#nav ul { list-style: none; margin: 0 0 .5rem; padding: 0; display: grid; gap: 2px; }
+.nav-group { margin: .9rem .85rem .35rem; font-size: .7rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: rgb(255 255 255 / 0.55); }
 .nav-sections > .nav-group:first-child { margin-top: .2rem; }
 #nav a, #nav .link-button {
-  display: flex; align-items: center; gap: .5rem; width: 100%; padding: .42rem .6rem; border-radius: 6px;
-  color: var(--side-ink); text-decoration: none; font-size: .9rem; text-align: left; position: relative;
-  transition: background-color .12s, color .12s;
+  display: flex; align-items: center; gap: .5rem; width: 100%; padding: .42rem .85rem; border-radius: 999px;
+  color: var(--side-ink); text-decoration: none; font-size: .9rem; text-align: left;
+  transition: background-color .12s, color .12s, box-shadow .12s;
 }
-#nav a:hover, #nav .link-button:hover { background: var(--side-2); color: #fff; }
-#nav a[aria-current="page"] { background: rgb(29 78 216 / 0.22); color: #fff; font-weight: 600; }
-#nav a[aria-current="page"]::before { content: ""; position: absolute; left: -.85rem; top: 6px; bottom: 6px; width: 3px; border-radius: 0 3px 3px 0; background: #6b93ff; }
-#nav :focus-visible { outline-color: #9dbcff; }
+#nav a:hover, #nav .link-button:hover { background: var(--side-hover); color: #fff; }
+#nav a[aria-current="page"] { background: #fff; color: var(--side); font-weight: 600; box-shadow: 0 8px 20px rgb(4 12 40 / 0.35); }
+#nav a[aria-current="page"] .nav-ext { color: var(--side); }
+#nav :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .nav-ext { margin-left: auto; color: var(--side-muted); font-size: .85em; }
-.nav-account { border-top: 1px solid var(--side-line); padding-top: .8rem; }
-.nav-who { margin: 0 .6rem .5rem; font-size: .78rem; color: var(--side-muted); }
+.nav-account { margin: 0 -.2rem; padding: .7rem .2rem .3rem; border-radius: 12px; background: rgb(255 255 255 / 0.08); border: 1px solid rgb(255 255 255 / 0.08); }
+.nav-who { margin: 0 .85rem .5rem; font-size: .78rem; color: var(--side-muted); }
 #nav .link-button { background: none; border: 0; font: inherit; font-size: .9rem; cursor: pointer; }
 
 main { padding: 2rem 2.5rem 4rem; max-width: 1240px; width: 100%; margin: 0 auto; }

@@ -142,7 +142,8 @@ class TestStructure:
         # 173: 170 + the three handlers of `staff_alert_endpoints.py` (migration 0056: list, mark one read, mark all read), on `router`.
         # 176: 173 + 3 for pipeline runs (migration 0057: `start_pipeline_run`, `list_sample_pipeline_runs`, `list_sample_fastq_sets`).
         # 182: 176 + 6 for hospital computers (migration 0058: two sign-in-page routes and four Administrator routes).
-        assert count == 182, f"the census of route handlers changed: {count} (was 182)"
+        # 183: 182 + the patient's downloadable report (`get_my_report_document` on `portal_endpoints.py`, the sealed summary as a PDF).
+        assert count == 183, f"the census of route handlers changed: {count} (was 183)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

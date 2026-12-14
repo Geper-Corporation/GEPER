@@ -538,3 +538,15 @@ before the team grows.
   hospital Administrator's account. The SMTP account (`CLINICAL_SMTP_USER`) must be allowed to send as that address.
 * Put GEPER's support console on its own host name, for example `https://support.geper.in`, and set `CLINICAL_SUPPORT_CONSOLE_URL`
   to it so the emails link there. It is GEPER's app, separate from the hospital's staff console (`CLINICAL_STAFF_CONSOLE_URL`).
+
+### 13.2 Soma in the support console
+
+On a ticket, Soma can help the person working it. It never sends anything: every reply still goes out only when an operator presses Send reply.
+
+- **Summary** (`POST /platform/support/tickets/{id}/soma/summary`): a few sentences on what the hospital needs, what has been said and what the ticket waits on.
+- **Similar solved tickets** (`GET /platform/support/tickets/{id}/soma/similar`): up to three resolved or closed tickets whose subject shares words with this one. Only their reference, subject and status are shown; open one to see how it was answered.
+- **Draft reply** (`POST /platform/support/tickets/{id}/soma/reply-draft`): a draft built ONLY from help notes in `soma-chatbot/knowledge/geper-help/` (mounted read-only into the platform service at `SUPPORT_HELP_NOTES_DIR`) marked `status: approved`, naming the notes it used. With no approved note that fits, Soma says so and drafts nothing. Draft notes are never used, because a reply goes to a hospital.
+
+Ticket text has anything that looks like patient data (names after a title, MRNs, dates, long numbers) and email addresses taken out before Soma's model sees it, and hospital and staff names are never sent to the model. Opening a ticket for Soma writes the usual audit row.
+
+The model is GEPER's own Soma model (Gemma on Ollama). Set `SUPPORT_SOMA_OLLAMA_URL` on the platform service to its address, on the same machine (`http://127.0.0.1:11434`) or over https, and `SUPPORT_SOMA_MODEL` if it is not `soma-1:latest`. With no address, Soma still works without the model: the summary is put together from the ticket's own words and the draft quotes the best approved help note.

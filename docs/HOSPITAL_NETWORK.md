@@ -128,3 +128,47 @@ Routes
 
 For local demos the check is off unless `DEMO_REGISTERED_COMPUTERS=1`.
 Tests pin it off unless they carry the `staff_computer_gate` marker.
+
+# Checklist: putting the hospital-only rules on AWS (or any cloud)
+
+Both rules (hospital network, registered computers) were built and tested
+locally. They have not been tried on a cloud deployment yet. Work through this
+list when deploying, and tick each item on the real system.
+
+1. [ ] **Run the migrations up to 0054** on the production database
+       (`staff_computers` is the table the computer check reads). Stamp and
+       order are in `clinical/schema.sql`.
+2. [ ] **Set `CLINICAL_TRUSTED_PROXIES`** to the load balancer's addresses (see
+       `docs/DEPLOYMENT_SECURITY_HEADERS.md`). The visitor's address is read from
+       `X-Forwarded-For` only from these peers. Unset, every visitor looks like
+       the load balancer, so the network check blocks everyone or admits everyone.
+       Make sure the load balancer *replaces* (not appends to) a client-supplied
+       `X-Forwarded-For`.
+3. [ ] **Enter the hospital's public egress address** (the address the cloud
+       sees, usually the hospital's NAT or firewall address, not `10.x.x.x`) in
+       Administration, Hospital network. Get it from hospital IT. Check from a
+       hospital computer that sign-in works, and from a phone on mobile data that
+       it says "Not permitted".
+4. [ ] **Serve everything over HTTPS only.** The computer key cookie
+       (`geper_computer`) and the session cookie are Secure and SameSite=Strict;
+       a browser will not keep them over plain HTTP.
+5. [ ] **Serve the staff console and the API from the same web address**
+       (for example CloudFront or the load balancer routing `/staff/` to the
+       console files and the API paths to the service). Strict same-site cookies
+       are not sent between different domains, so a console on another domain
+       can't sign in.
+6. [ ] **Do not set the demo switches.** `DEMO_REGISTERED_COMPUTERS` and the
+       other demo-only settings belong to the demo server only. In a deployment
+       the registered-computer check is always on.
+7. [ ] **Register the first computer straight after go-live.** Until one is
+       registered, an Administrator can sign in from any device on the hospital
+       network (set-up mode). Sign in on a hospital computer, open
+       Administration, Hospital computers, and use "Register this computer".
+8. [ ] **Try the refusals on the real system:** a phone on hospital Wi-Fi, a
+       personal laptop, and a copied session cookie on another device should each
+       get "Not permitted" (the audit trail records each one). Withdraw a test
+       computer and confirm it is refused at its next request.
+9. [ ] **Back up and restore test.** `staff_computers` holds only key hashes;
+       after a database restore the registered computers keep working. If the
+       table is lost, an Administrator signs in again (set-up mode) and
+       re-registers each computer.

@@ -1585,7 +1585,8 @@ _ACTION_REFUSALS: Dict[Union[int, str], Dict[str, Any]] = {
 
 
 class SupportActionStaffRequest(StepUp):
-    user_id: uuid.UUID
+    #: the staff account at the grant's hospital (`user_id` in the access/users read)
+    staff_account_id: uuid.UUID
 
 
 class SupportActionSettingRequest(StepUp):
@@ -1629,7 +1630,7 @@ def support_action_unlock(
     ticket_id: uuid.UUID, payload: SupportActionStaffRequest, token: Optional[str] = Depends(_cookie)
 ) -> SupportActionOut:
     with _operator(token) as (access, op):
-        result = access.support_action_unlock(op, ticket_id, payload.user_id, payload.totp_code)
+        result = access.support_action_unlock(op, ticket_id, payload.staff_account_id, payload.totp_code)
     return _support_action(result)
 
 
@@ -1645,7 +1646,7 @@ def support_action_reset_sign_in(
     from clinical import support_actions
 
     with _operator(token) as (access, op):
-        result, link_token = access.support_action_reset_sign_in(op, ticket_id, payload.user_id, payload.totp_code)
+        result, link_token = access.support_action_reset_sign_in(op, ticket_id, payload.staff_account_id, payload.totp_code)
     support_actions.send_reset_link(result, link_token, (result.get("ticket") or {}).get("organisation_name"))
     del link_token
     return _support_action(result)

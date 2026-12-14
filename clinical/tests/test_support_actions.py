@@ -141,7 +141,7 @@ class TestTheActions:
         user, _email = h.staff(locked=True)
         since = last_log_id(stack.su)
 
-        done = act(op, h.ticket, "unlock", user_id=user)
+        done = act(op, h.ticket, "unlock", staff_account_id=user)
         assert done.status_code == 200, done.text
         body = done.json()
         assert body["action"] == "staff_unlocked" and body["target_user_id"] == str(user) and body["target_name"] == "Dr Staff"
@@ -176,7 +176,7 @@ class TestTheActions:
         for _, _to, _subject, text in ticket_mail:
             assert "unlocked a staff account" in text and "Locked out" not in text
 
-        again = act(op, h.ticket, "unlock", user_id=user)
+        again = act(op, h.ticket, "unlock", staff_account_id=user)
         assert again.status_code == 409 and again.json() == {"detail": "support_action_unchanged"}
 
     def test_reset_sign_in_emails_the_person_and_never_the_operator(self, stack, cast, mail):
@@ -189,7 +189,7 @@ class TestTheActions:
         before_hash = stack.su.execute("SELECT password_hash FROM users WHERE user_id = %s", (user,)).fetchone()[0]
         since = last_log_id(stack.su)
 
-        done = act(op, h.ticket, "reset-sign-in", user_id=user)
+        done = act(op, h.ticket, "reset-sign-in", staff_account_id=user)
         assert done.status_code == 200, done.text
         body = done.json()
         assert body["action"] == "staff_sign_in_reset" and body["sent_to"] == email and body["sessions_ended"] == 2
@@ -226,7 +226,7 @@ class TestTheActions:
         assert rows[0][8]["sessions_ended"] == 2 and "sent_to" not in rows[0][8]
 
         # a second reset revokes the first link
-        again = act(op, h.ticket, "reset-sign-in", user_id=user)
+        again = act(op, h.ticket, "reset-sign-in", staff_account_id=user)
         assert again.status_code == 200, again.text
         states = stack.su.execute(
             "SELECT status FROM staff_invitations WHERE org_id = %s AND target_user_id = %s ORDER BY created_at", (h.org, user)
@@ -242,9 +242,9 @@ class TestTheActions:
         stack.su.execute("UPDATE users SET disabled = TRUE WHERE user_id = %s", (disabled,))
         since = last_log_id(stack.su)
         for target in (h.admin, other_admin, disabled):
-            refused = act(op, h.ticket, "reset-sign-in", user_id=target)
+            refused = act(op, h.ticket, "reset-sign-in", staff_account_id=target)
             assert refused.status_code == 403 and refused.json() == {"detail": "support_action_target_not_allowed"}, refused.text
-        assert act(op, h.ticket, "reset-sign-in", user_id=uuid.uuid4()).status_code == 404
+        assert act(op, h.ticket, "reset-sign-in", staff_account_id=uuid.uuid4()).status_code == 404
         assert not [m for m in mail if m[0] == "reset"]
         assert not [r for r in audit_for(stack.su, since=since) if r[4].startswith("support_action_")]
         assert stack.su.execute("SELECT count(*) FROM support_access_actions WHERE ticket_id = %s", (h.ticket,)).fetchone()[0] == 0
@@ -259,13 +259,13 @@ class TestTheActions:
         for key in ("HOST", "USER", "PASSWORD"):
             monkeypatch.delenv(f"CLINICAL_SMTP_{key}", raising=False)
         monkeypatch.setenv(sa.RESET_URL_ENV, RESET_URL)
-        refused = act(op, h.ticket, "reset-sign-in", user_id=user)
+        refused = act(op, h.ticket, "reset-sign-in", staff_account_id=user)
         assert refused.status_code == 409 and refused.json() == {"detail": "support_reset_needs_mail"}
         for key, value in {"HOST": "smtp.example.org", "USER": "bot@example.org", "PASSWORD": "x"}.items():
             monkeypatch.setenv(f"CLINICAL_SMTP_{key}", value)
         for bad in ("", "http://staff.example/reset", "https://staff.example/reset?x=1", "https://staff.example/reset#a"):
             monkeypatch.setenv(sa.RESET_URL_ENV, bad)
-            assert act(op, h.ticket, "reset-sign-in", user_id=user).json() == {"detail": "support_reset_needs_mail"}, bad
+            assert act(op, h.ticket, "reset-sign-in", staff_account_id=user).json() == {"detail": "support_reset_needs_mail"}, bad
         assert stack.su.execute("SELECT count(*) FROM sessions WHERE user_id = %s AND terminated_at IS NULL", (user,)).fetchone()[0] == 1
 
     def test_change_an_allowed_setting(self, stack, cast, mail):
@@ -310,7 +310,7 @@ class TestTheGate:
         *_, op = cast
         h = Hospital(stack.su)
         user, _ = h.staff(locked=True)
-        cases = (("unlock", {"user_id": user}), ("reset-sign-in", {"user_id": user}), ("setting", {"setting": "city", "value": "X"}))
+        cases = (("unlock", {"staff_account_id": user}), ("reset-sign-in", {"staff_account_id": user}), ("setting", {"setting": "city", "value": "X"}))
         for kind, body in cases:
             refused = act(op, h.ticket, kind, **body)
             assert refused.status_code == 403 and refused.json() == {"detail": "support_access_not_granted"}, (kind, refused.text)
@@ -333,14 +333,14 @@ class TestTheGate:
             "UPDATE support_access_grants SET ended_at = now(), ended_by_kind = 'hospital', end_reason = 'revoked' WHERE grant_id = %s",
             (grant,),
         )
-        assert act(op, h.ticket, "unlock", user_id=user).json() == {"detail": "support_access_not_granted"}
+        assert act(op, h.ticket, "unlock", staff_account_id=user).json() == {"detail": "support_access_not_granted"}
         expired = h.grant(hours=1)
         stack.su.execute(
             "UPDATE support_access_grants SET granted_at = granted_at - interval '2 hours', expires_at = expires_at - interval '2 hours' "
             "WHERE grant_id = %s",
             (expired,),
         )
-        assert act(op, h.ticket, "unlock", user_id=user).json() == {"detail": "support_access_not_granted"}
+        assert act(op, h.ticket, "unlock", staff_account_id=user).json() == {"detail": "support_access_not_granted"}
 
     def test_closing_the_ticket_stops_the_actions(self, stack, cast, mail):
         *_, op = cast
@@ -348,7 +348,7 @@ class TestTheGate:
         h.grant()
         user, _ = h.staff(locked=True)
         assert op.client.post(f"/platform/support/tickets/{h.ticket}/status", json={"status": "closed"}).status_code == 200
-        assert act(op, h.ticket, "unlock", user_id=user).json() == {"detail": "support_access_not_granted"}
+        assert act(op, h.ticket, "unlock", staff_account_id=user).json() == {"detail": "support_access_not_granted"}
 
     def test_every_action_needs_a_fresh_code(self, stack, cast, mail):
         *_, op = cast
@@ -356,13 +356,13 @@ class TestTheGate:
         h.grant()
         user, _ = h.staff(locked=True)
         url = f"/platform/support/tickets/{h.ticket}/actions/unlock"
-        assert op.client.post(url, json={"user_id": str(user)}).status_code == 422  # no code at all
-        wrong = op.client.post(url, json={"user_id": str(user), "totp_code": "000000"})
+        assert op.client.post(url, json={"staff_account_id": str(user)}).status_code == 422  # no code at all
+        wrong = op.client.post(url, json={"staff_account_id": str(user), "totp_code": "000000"})
         assert wrong.status_code == 403 and wrong.json() == {"detail": "step_up_failed"}
         code = op.code()
-        assert op.client.post(url, json={"user_id": str(user), "totp_code": code}).status_code == 200
+        assert op.client.post(url, json={"staff_account_id": str(user), "totp_code": code}).status_code == 200
         stack.su.execute("UPDATE users SET locked_until = now() + interval '5 minutes' WHERE user_id = %s", (user,))
-        replay = op.client.post(url, json={"user_id": str(user), "totp_code": code})
+        replay = op.client.post(url, json={"staff_account_id": str(user), "totp_code": code})
         assert replay.status_code == 403 and replay.json() == {"detail": "step_up_failed"}
 
     def test_an_action_reaches_only_the_grants_hospital(self, stack, cast, mail):
@@ -371,10 +371,10 @@ class TestTheGate:
         b = Hospital(stack.su)
         a.grant()
         user_b, _ = b.staff(locked=True)
-        refused = act(op, a.ticket, "unlock", user_id=user_b)
+        refused = act(op, a.ticket, "unlock", staff_account_id=user_b)
         assert refused.status_code == 404
         assert stack.su.execute("SELECT locked_until IS NOT NULL FROM users WHERE user_id = %s", (user_b,)).fetchone()[0] is True
-        assert act(op, b.ticket, "unlock", user_id=user_b).json() == {"detail": "support_access_not_granted"}
+        assert act(op, b.ticket, "unlock", staff_account_id=user_b).json() == {"detail": "support_access_not_granted"}
 
 
 class TestTheDatabase:

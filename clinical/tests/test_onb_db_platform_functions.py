@@ -70,6 +70,9 @@ BOUND_REQUIRED = {
     "platform_support_access_users": ("gen_random_uuid()",),
     "platform_support_access_errors": ("gen_random_uuid()", "7", "100"),
     "platform_support_import": ("'{}'::jsonb", "'[]'::jsonb"),
+    "platform_support_action_unlock": ("gen_random_uuid()", "gen_random_uuid()"),  # 0053
+    "platform_support_action_reset_sign_in": ("gen_random_uuid()", "gen_random_uuid()", "'\\x00'::bytea"),
+    "platform_support_action_set_setting": ("gen_random_uuid()", "'city'", "'x'"),
     "platform_organisation_request_reactivation": ("gen_random_uuid()", "'because'"),
     "platform_set_organisation_status": ("gen_random_uuid()", "'suspended'", "'because'"),
     "platform_invite_initial_administrator": ("gen_random_uuid()", "'a@b.cc'", "decode(repeat('ab', 32), 'hex')", "now() + interval '1 hour'"),

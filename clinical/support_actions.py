@@ -16,7 +16,7 @@ read only), and only on that hospital:
 Each action needs a fresh authenticator code from the operator (clinical/platform_access.py `_step_up`), is written to the hospital's audit
 trail and to the ticket, and emails the Administrator who raised the ticket and GEPER support (clinical/support_mail.py `GEPER_ACTION`).
 
-THE RESET LINK. `CLINICAL_STAFF_PASSWORD_RESET_URL` is the hospital staff portal's page that finishes a reset (it calls
+THE RESET LINK. `CLINICAL_STAFF_SIGN_IN_RESET_URL` is the hospital staff portal's page that finishes a reset (it calls
 `POST /auth/password-reset/complete` with the token). It must be a plain https:// address with no query or fragment; the token is put in the
 FRAGMENT (`#token=...`) so it never reaches a server log or a Referer header. Unset, or mail not set up (clinical/smtp_settings.py), and a
 reset is refused before anything changes (`support_reset_needs_mail`): the Administrator can still hand a reset over themselves. The link
@@ -46,7 +46,7 @@ SETTINGS = ("address_line1", "address_line2", "city", "region", "postal_code", "
 #: how long the set-your-own-password link lasts (the database sets the same expiry)
 RESET_LINK_HOURS = 24
 
-RESET_URL_ENV = "CLINICAL_STAFF_PASSWORD_RESET_URL"
+RESET_URL_ENV = "CLINICAL_STAFF_SIGN_IN_RESET_URL"
 
 NEEDS_MAIL = "support_reset_needs_mail"
 

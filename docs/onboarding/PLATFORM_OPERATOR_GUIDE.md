@@ -494,15 +494,15 @@ and only while that grant is live, you may make three fixes on THAT hospital. Ea
 
 | Request | Body | What it does |
 |---|---|---|
-| `POST /platform/support/tickets/{ticket_id}/actions/unlock` | `{"user_id", "totp_code"}` | clears a staff account's failed sign-ins and lock; its password, sessions, roles and second factor are untouched |
-| `POST /platform/support/tickets/{ticket_id}/actions/reset-sign-in` | `{"user_id", "totp_code"}` | ends every session of that person, clears the lock, and emails THEM a one-time link (24 hours) to set their own password; you see only the address it went to |
+| `POST /platform/support/tickets/{ticket_id}/actions/unlock` | `{"staff_account_id", "totp_code"}` | clears a staff account's failed sign-ins and lock; its password, sessions, roles and second factor are untouched |
+| `POST /platform/support/tickets/{ticket_id}/actions/reset-sign-in` | `{"staff_account_id", "totp_code"}` | ends every session of that person, clears the lock, and emails THEM a one-time link (24 hours) to set their own password; you see only the address it went to |
 | `POST /platform/support/tickets/{ticket_id}/actions/setting` | `{"setting", "value", "totp_code"}` | changes one of `address_line1`, `address_line2`, `city`, `region`, `postal_code`, `country`; `null` clears it |
 
 * You never see or set a password, and you never see the reset link: it goes only to the person's own address on file, and the
   database keeps only its SHA-256. Their authenticator is unchanged, so they still need it to sign in.
 * A reset is refused for an account holding the Administrator role, the Administrator who granted the access, a disabled account and a
   system account (`403 support_action_target_not_allowed`). Administrators reset each other.
-* A reset needs outgoing mail (the SMTP settings) and `CLINICAL_STAFF_PASSWORD_RESET_URL` (the staff portal's page that finishes a reset)
+* A reset needs outgoing mail (the SMTP settings) and `CLINICAL_STAFF_SIGN_IN_RESET_URL` (the staff portal's page that finishes a reset)
   on the platform service; without them it is `409 support_reset_needs_mail` and nothing changes. Ask the Administrator to reset instead.
 * No other setting can be changed: not the name, code, status, contact phone or email, the authorised contact, deployment fields,
   second-factor rules, the staff network allow-list or retention (`422 field_not_editable`). No role, no account creation or

@@ -42,7 +42,7 @@ BOUND_REQUIRED = {
     "platform_cred_current_password_ok": ("'x'",),  # ONB-41 (0025): the BOUND operator's own current password
     "platform_cred_step_up_secret": ("now()",),  # ONB-41 (0025): the BOUND operator's encrypted authenticator secret
     "platform_operator_change_password": ("'$2b$04$' || repeat('x', 53)", "NULL::uuid"),
-    "platform_operator_propose": ("'new@p.test'", "'New'", "'operator'", "repeat('h', 30)", "now() + interval '1 hour'"),
+    "platform_operator_propose": ("'new@p.test'", "'New'", "'support_agent'", "repeat('h', 30)", "now() + interval '1 hour'"),
     "platform_operator_approve": ("gen_random_uuid()",),
     "platform_operator_issue_activation": ("gen_random_uuid()", "repeat('h', 30)", "now() + interval '1 hour'"),
     "platform_operator_set_disabled": ("gen_random_uuid()", "true", "'because'"),
@@ -121,9 +121,9 @@ def _platform_functions(conn):
 def ops(world):
     """Two operator_admins and a plain operator, each with a live session (setup by the superuser; the token is raw, the database holds its hash)."""
     conn = world.conn
-    a1 = new_operator(conn, "admin1@platform.test", "operator_admin", bootstrap=True)
-    a2 = new_operator(conn, "admin2@platform.test", "operator_admin", bootstrap=True)
-    op = new_operator(conn, "plain@platform.test", "operator", created_by=a1, approved_by=a2)
+    a1 = new_operator(conn, "admin1@platform.test", "support_admin", bootstrap=True)
+    a2 = new_operator(conn, "admin2@platform.test", "support_admin", bootstrap=True)
+    op = new_operator(conn, "plain@platform.test", "support_agent", created_by=a1, approved_by=a2)
     return type(
         "Ops",
         (),
@@ -298,7 +298,7 @@ class TestTheBindingIsPerTransactionAndTheActorIsTheBoundOperator:
     def test_no_live_session_of_an_active_operator_means_no_binding(self, world, case):
         conn = world.conn
         op = new_operator(
-            conn, status="active" if case != "pending_operator" else "pending_activation", role="operator"
+            conn, status="active" if case != "pending_operator" else "pending_activation", role="support_agent"
         )
         token = new_platform_session(conn, op)
         if case == "disabled_operator":
@@ -332,7 +332,7 @@ class TestTheBindingIsPerTransactionAndTheActorIsTheBoundOperator:
 
     def test_an_operator_disabled_inside_the_bound_transaction_loses_the_authority_at_once(self, world, ops):
         conn = world.conn
-        op = new_operator(conn, role="operator")
+        op = new_operator(conn, role="support_agent")
         token = new_platform_session(conn, op)
         with platform_conn(token) as c:
             assert (
@@ -387,7 +387,7 @@ class TestTheBindingIsPerTransactionAndTheActorIsTheBoundOperator:
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 ADMIN_ONLY = {
-    "platform_operator_propose": ("'adm.only@p.test'", "'X'", "'operator'", "repeat('h', 30)", "now() + interval '1 hour'"),
+    "platform_operator_propose": ("'adm.only@p.test'", "'X'", "'support_agent'", "repeat('h', 30)", "now() + interval '1 hour'"),
     "platform_operator_approve": ("gen_random_uuid()",),
     "platform_operator_issue_activation": ("gen_random_uuid()", "repeat('h', 30)", "now() + interval '1 hour'"),
     "platform_operator_set_disabled": ("gen_random_uuid()", "true", "'because'"),
@@ -403,7 +403,7 @@ class TestOperatorAdminActsAreRefusedToAPlainOperator:
     def test_a_plain_operator_is_refused(self, world, ops, name):
         before = digest(world.conn, ("platform_operators",))
         with platform_conn(ops.tp) as c:
-            _err(_call(c, name, *ADMIN_ONLY[name]), "42501", "needs an operator_admin")
+            _err(_call(c, name, *ADMIN_ONLY[name]), "42501", "needs a support admin")
         assert digest(world.conn, ("platform_operators",)) == before
 
     def test_a_plain_operator_may_register_and_invite_which_are_the_operator_acts(self, world, ops):
@@ -436,7 +436,7 @@ class TestSessionMinting:
         )
 
     def test_it_needs_a_fresh_mark_that_is_consumed_and_writes_its_audit_row(self, world):
-        op = self._active(world, role="operator")
+        op = self._active(world, role="support_agent")
         before = last_log_id(world.conn)
         with platform_conn() as c:
             _err(self._mint(c, op), "28000", "no fresh authentication")
@@ -463,7 +463,7 @@ class TestSessionMinting:
     def test_refused_without_an_enrolled_factor_while_locked_or_when_not_active(self, world, setup, state, prefix):
         op = self._active(
             world,
-            role="operator",
+            role="support_agent",
             status="active"
             if setup in ("no_factor", "locked")
             else ("pending_activation" if setup == "pending" else "disabled"),
@@ -493,14 +493,14 @@ class TestSessionMinting:
         ),
     )
     def test_the_operator_session_is_bounded_tighter_than_a_staff_session(self, world, lifetime, idle, prefix):
-        op = self._active(world, role="operator")
+        op = self._active(world, role="support_agent")
         with platform_conn() as c:
             _mark(c, op)
             _err(self._mint(c, op, lifetime, idle), "22023", prefix)
             _err(self._mint(c, op, raw=b"short"), "22023", "32-byte")
 
     def test_at_most_twenty_live_sessions_per_operator(self, world):
-        op = self._active(world, role="operator")
+        op = self._active(world, role="support_agent")
         for _ in range(20):
             new_platform_session(world.conn, op)
         with platform_conn() as c:
@@ -508,7 +508,7 @@ class TestSessionMinting:
             _err(self._mint(c, op), "54000", "too many live sessions")
 
     def test_a_minted_session_binds_and_acts_and_its_end_is_audited(self, world):
-        op = self._active(world, role="operator")
+        op = self._active(world, role="support_agent")
         raw, digest = tokens()
         with platform_conn() as c:
             _mark(c, op)
@@ -571,7 +571,7 @@ class TestLoginFailureAuditAndPasswordChange:
         assert audit_rows(world.conn, "platform_login_failed", since=before) == []
 
     def test_changing_the_password_ends_the_other_sessions_but_not_the_kept_one(self, world):
-        op = new_operator(world.conn, role="operator")
+        op = new_operator(world.conn, role="support_agent")
         keep, other = new_platform_session(world.conn, op), new_platform_session(world.conn, op)
         keep_id = world.conn.execute(
             "SELECT session_id FROM platform_sessions WHERE token_hash = %s", (sha(keep),)
@@ -597,9 +597,9 @@ class TestLoginFailureAuditAndPasswordChange:
 
 class TestDisablingAnOperator:
     def _trio(self, world):
-        a1 = new_operator(world.conn, role="operator_admin", bootstrap=True)
-        a2 = new_operator(world.conn, role="operator_admin", bootstrap=True)
-        x = new_operator(world.conn, role="operator", created_by=a1, approved_by=a2)
+        a1 = new_operator(world.conn, role="support_admin", bootstrap=True)
+        a2 = new_operator(world.conn, role="support_admin", bootstrap=True)
+        x = new_operator(world.conn, role="support_agent", created_by=a1, approved_by=a2)
         return (
             a1,
             a2,
@@ -679,15 +679,15 @@ class TestDisablingAnOperator:
             _err(
                 run(c, "SELECT public.platform_operator_set_disabled(%s, true, 'x')", (a1,)),
                 "42501",
-                "needs an operator_admin",
+                "needs a support admin",
             )
 
 
 class TestRecoveryNeedsTwoDistinctAdmins:
     def _world(self, world):
-        a1 = new_operator(world.conn, role="operator_admin", bootstrap=True)
-        a2 = new_operator(world.conn, role="operator_admin", bootstrap=True)
-        x = new_operator(world.conn, role="operator", created_by=a1, approved_by=a2)
+        a1 = new_operator(world.conn, role="support_admin", bootstrap=True)
+        a2 = new_operator(world.conn, role="support_admin", bootstrap=True)
+        x = new_operator(world.conn, role="support_agent", created_by=a1, approved_by=a2)
         return (
             a1,
             a2,
@@ -799,8 +799,8 @@ class TestRecoveryNeedsTwoDistinctAdmins:
 class TestTheDatabaseKeepsTheTwoPersonRuleEvenAgainstTheOwner:
     def test_a_proposer_cannot_be_recorded_as_their_own_approver_and_a_bootstrap_row_has_no_creator(self, world):
         psycopg = pytest.importorskip("psycopg")
-        a = new_operator(world.conn, role="operator_admin", bootstrap=True)
-        b = new_operator(world.conn, role="operator", created_by=a)
+        a = new_operator(world.conn, role="support_admin", bootstrap=True)
+        b = new_operator(world.conn, role="support_agent", created_by=a)
         with pytest.raises(psycopg.errors.CheckViolation):
             world.conn.execute(
                 "UPDATE platform_operators SET approved_by = %s, approved_at = now() WHERE operator_id = %s", (a, b)

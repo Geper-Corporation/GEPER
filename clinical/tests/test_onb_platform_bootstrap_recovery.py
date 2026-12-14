@@ -205,7 +205,7 @@ class TestRefusals:
         extra = str(uuid.uuid4())
         stack.su.execute(
             "INSERT INTO platform_operators (operator_id, email, display_name, role, status, activation_code_hash, activation_code_expires_at, created_by, approved_by, approved_at) "
-            "VALUES (%s, 'proposed@platform.test', 'Proposed', 'operator_admin', 'pending_activation', %s, now() + interval '1 day', %s, %s, now())",
+            "VALUES (%s, 'proposed@platform.test', 'Proposed', 'support_admin', 'pending_activation', %s, now() + interval '1 day', %s, %s, now())",
             (extra, "$2b$04$" + "a" * 53, id1, id2),
         )
         self.refused(world, capsys, "operator_not_bootstrap_origin", email="proposed@platform.test")
@@ -215,7 +215,7 @@ class TestRefusals:
         [
             "password_hash = 'x'",  # has a password
             "totp_secret = 'x', totp_enrolled_at = now()",  # has an authenticator
-            "status = 'active', password_hash = 'x', role = 'operator'",  # active (a non-admin, so no admin exists: the activation check alone refuses)
+            "status = 'active', password_hash = 'x', role = 'support_agent'",  # active (a non-admin, so no admin exists: the activation check alone refuses)
         ],
     )
     def test_an_operator_that_has_activated_or_started_to(self, world, capsys, update):

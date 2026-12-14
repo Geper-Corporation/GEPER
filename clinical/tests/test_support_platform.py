@@ -37,7 +37,7 @@ def stack():
 def cast(stack):
     a1 = stack.admin("support-admin-one")
     a2 = stack.admin("support-admin-two")
-    op = stack.operator(a1, a2, "asha")
+    op = stack.operator(a1, a2, "asha", role="support_lead")  # closes tickets (a support lead; migration 0054)
     return a1, a2, op
 
 
@@ -390,6 +390,8 @@ class TestSupportAccess:
             assert not named & set(PATIENT_TABLES), (name, named)
             assert named <= {
                 "_platform_operator",
+                "_platform_operator_may",  # migration 0054: the role gate
+                "_platform_role_allows",
                 "_support_access_grant",
                 "_platform_audit",
                 "support_tickets",

@@ -209,7 +209,7 @@ class TestEveryRouteAnswersHostileInputWithoutAServerError:
         # an activation, start to finish
         email = f"log-{uuid.uuid4().hex[:6]}@platform.test"
         proposed = a1.client.post(
-            "/platform/operators", json=a1.step(email=email, display_name="Log Probe", role="operator")
+            "/platform/operators", json=a1.step(email=email, display_name="Log Probe", role="support_agent")
         ).json()["operator_id"]
         assert a2.client.post(f"/platform/operators/{proposed}/approval", json=a2.step()).status_code == 204
         issued = a2.client.post(f"/platform/operators/{proposed}/activation-code", json=a2.step()).json()[

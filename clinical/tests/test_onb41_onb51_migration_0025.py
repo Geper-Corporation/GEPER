@@ -47,7 +47,7 @@ def _row(got):
 
 def _operator(conn, *, password=PASSWORD, status="active", code=None, totp="enc-secret", locked=None, hash_override=None, expires=None):
     """SETUP ONLY (superuser): an operator whose password hash is a REAL bcrypt hash of `password` (or `hash_override`)."""
-    operator = new_operator(conn, None, "operator_admin", status, bootstrap=True)
+    operator = new_operator(conn, None, "support_admin", status, bootstrap=True)
     conn.execute(
         "UPDATE platform_operators SET password_hash = %s, totp_secret = %s, totp_enrolled_at = CASE WHEN %s::text IS NULL THEN NULL ELSE now() END, "
         "  locked_until = %s, activation_code_hash = %s, activation_code_expires_at = %s WHERE operator_id = %s",
@@ -90,7 +90,7 @@ class TestOnb51TheOneHospitalEventTheOperatorMaySee:
     @pytest.fixture()
     def scene(self, world):
         conn = world.conn
-        admin = new_operator(conn, None, "operator_admin", bootstrap=True)
+        admin = new_operator(conn, None, "support_admin", bootstrap=True)
         token = new_platform_session(conn, admin)
         org = conn.execute(
             "INSERT INTO organisations (org_id, name, created_at) VALUES (gen_random_uuid(), %s, now()) RETURNING org_id", (f"H-{uuid.uuid4().hex[:6]}",)
@@ -455,7 +455,7 @@ class TestOnb41ActivationCheck:
 
     def test_a_proposed_operator_nobody_approved_is_not_eligible(self, world):
         code = "an-activation-code-1234567890"
-        op = new_operator(world.conn, None, "operator", "pending_activation", created_by=None)  # created_by itself, no approver
+        op = new_operator(world.conn, None, "support_agent", "pending_activation", created_by=None)  # created_by itself, no approver
         world.conn.execute(
             "UPDATE platform_operators SET activation_code_hash = %s, activation_code_expires_at = %s WHERE operator_id = %s",
             (HASHER.hash(code), NOW + dt.timedelta(hours=1), op),

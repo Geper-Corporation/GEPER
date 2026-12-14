@@ -115,6 +115,8 @@ def _parse(report: Any) -> Dict[str, Any]:
             "kind": _choice(installed.get("kind"), PACKAGE_KINDS),
             "base_version": _text(installed.get("base_version"), optional=True),
             "installed_at": _text(installed.get("installed_at"), optional=True),
+            # The staff portal this release serves at /staff/ (absent in a status written before portals travelled in packages).
+            "staff_portal_version": _text(installed.get("staff_portal_version"), optional=True),
         }
     data = report.get("data")
     if not isinstance(data, dict):

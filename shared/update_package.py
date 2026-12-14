@@ -6,9 +6,15 @@ SIGNED OFFLINE UPDATE PACKAGES for a hospital whose GEPER host cannot reach the 
 
 One package carries everything a release changes: the offline data bundle (`payload/bundle/`, built by
 `geper/build_offline_bundle.py`), the model cache (`payload/models/`, built by `scripts/build_model_cache_seed.py`), the
-container images (`payload/images/*.tar`, from `docker save`) and optional Compose files (`payload/compose/`). A SECURITY
-package carries only images (and Compose files) and applies on top of the full release it names, so a security fix does not
-wait for the monthly data.
+container images (`payload/images/*.tar`, from `docker save`), the hospital staff portal GEPER pins (`payload/staff-portal/`, the
+release named in deployment/staff-portal/PORTAL_RELEASE, unpacked by shared/staff_portal_release.py) and optional Compose files
+(`payload/compose/`). A SECURITY package carries only images (and Compose files, and a staff portal if the fix is in the
+portal) and applies on top of the full release it names, so a security fix does not wait for the monthly data.
+
+THE STAFF PORTAL TRAVELS WITH THE BACKEND. Every full package carries the one portal release GEPER pins, checked against the
+pin when the package is built, and its version and file checksum are part of the signed manifest (`staff_portal`). A hospital
+therefore never runs a portal that was not pinned against the backend it runs. A security package without a portal keeps the
+portal of the full release it applies to.
 
 THE RULES (each is a refusal, never a default):
 
@@ -73,8 +79,11 @@ SIGNING_DOMAIN = b"geper-update/v1\n"  # prefixed to the signed bytes, so no oth
 
 KIND_FULL = "full"
 KIND_SECURITY = "security"
-COMPONENTS = ("bundle", "models", "images", "compose")
-SECURITY_COMPONENTS = ("images", "compose")
+COMPONENTS = ("bundle", "models", "images", "compose", "staff-portal")
+SECURITY_COMPONENTS = ("images", "compose", "staff-portal")
+STAFF_PORTAL = "staff-portal"
+STAFF_PORTAL_INFO = "portal-release.json"  # the portal's own descriptor; shared/staff_portal_release.py defines it
+REUSED_FROM_BASE = ("bundle", "models", STAFF_PORTAL)  # what a security package keeps from the full release it applies to
 
 # The offline bundle's own rules (geper/pipeline/offline_bundle.py): these sources carry no age limit; every other one does.
 STATIC_BUNDLE_SOURCES = frozenset({"reference", "thousand_genomes_sas"})
@@ -369,10 +378,57 @@ def _check_manifest_shape(manifest: Dict[str, Any]) -> None:
         if not isinstance(spec.get("bytes"), int) or spec["bytes"] < 0:
             raise UpdateError(f"{rel} has no valid size")
         present.add(top)
-    if kind == KIND_FULL and not {"bundle", "models", "images"} <= present:
-        raise UpdateError("a full package carries the data bundle, the models and at least one image")
+    if kind == KIND_FULL and not {"bundle", "models", "images", STAFF_PORTAL} <= present:
+        raise UpdateError("a full package carries the data bundle, the models, the staff portal and at least one image")
+    portal = manifest.get("staff_portal")
+    if STAFF_PORTAL in present:
+        if (
+            not isinstance(portal, dict)
+            or not isinstance(portal.get("version"), str)
+            or not isinstance(portal.get("tree_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", portal["tree_sha256"])
+        ):
+            raise UpdateError("a package with a staff portal names its version and file checksum (staff_portal)")
+    elif portal is not None:
+        raise UpdateError("the package names a staff portal (staff_portal) but carries none")
     if kind == KIND_SECURITY and "images" not in present:
         raise UpdateError("a security package carries at least one image")
+
+
+def staff_portal_digest(root: str) -> str:
+    """The staff portal's file checksum, exactly as shared/staff_portal_release.py `tree_digest` defines it (a test keeps the
+    two equal): sha256 over `<sha256 hex>  <relative path>\n` for every file but portal-release.json, sorted by path bytes."""
+    entries = []
+    for rel, full in _walk_files(root):
+        if rel != STAFF_PORTAL_INFO:
+            entries.append((rel.encode("utf-8"), sha256_file(full)))
+    digest = hashlib.sha256()
+    for rel_bytes, file_sha in sorted(entries):
+        digest.update(file_sha.encode("ascii") + b"  " + rel_bytes + b"\n")
+    return digest.hexdigest()
+
+
+def _check_staff_portal_against_pin(portal_dir: str, pin_path: Optional[str]) -> Dict[str, str]:
+    """Geper side only (package build): the portal is exactly the pinned release. Loads shared/staff_portal_release.py by path,
+    so the hospital side of this file still imports nothing from the repository."""
+    import importlib.util
+
+    if pin_path is None:
+        raise UpdateError("the payload holds a staff portal: name the pin it must match (--staff-portal-pin)")
+    tool_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "staff_portal_release.py")
+    spec = importlib.util.spec_from_file_location("_geper_staff_portal_release", tool_path)
+    if spec is None or spec.loader is None:
+        raise UpdateError(f"cannot load {tool_path}")
+    tool = sys.modules.get(spec.name)
+    if tool is None:
+        tool = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = tool  # its dataclass needs to find its own module
+        spec.loader.exec_module(tool)
+    try:
+        info = tool.check_tree(portal_dir, tool.load_pin(pin_path))
+    except tool.PortalReleaseError as error:
+        raise UpdateError(f"payload/{STAFF_PORTAL}: {error}") from None
+    return {"version": info["version"], "tree_sha256": info["tree_sha256"]}
 
 
 def build_package(
@@ -386,8 +442,10 @@ def build_package(
     urgent: bool = False,
     notes: str = "",
     now: Optional[_dt.datetime] = None,
+    staff_portal_pin: Optional[str] = None,
 ) -> Package:
-    """Copies `payload_dir` (bundle/, models/, images/, compose/) into a new package at `out_dir` and writes its manifest."""
+    """Copies `payload_dir` (bundle/, models/, images/, compose/, staff-portal/) into a new package at `out_dir` and writes its
+    manifest. A staff portal in the payload must be exactly the release the pin file `staff_portal_pin` names."""
     if os.path.exists(out_dir):
         raise UpdateError(f"{out_dir} already exists")
     files: List[Dict[str, Any]] = []
@@ -408,6 +466,8 @@ def build_package(
         oldest, dates = _bundle_dates(os.path.join(payload_dir, "bundle"))
         manifest["data_released_on"] = oldest
         manifest["data_sources"] = dates
+    if os.path.isdir(os.path.join(payload_dir, STAFF_PORTAL)):
+        manifest["staff_portal"] = _check_staff_portal_against_pin(os.path.join(payload_dir, STAFF_PORTAL), staff_portal_pin)
     _check_manifest_shape(manifest)
     shutil.copytree(payload_dir, os.path.join(out_dir, PAYLOAD_DIR), symlinks=False)
     _write_json(os.path.join(out_dir, MANIFEST_NAME), manifest)
@@ -465,6 +525,20 @@ def verify_package(package_dir: str, registry: Dict[str, Dict[str, Any]]) -> Pac
     missing = sorted(set(expected) - seen)
     if missing:
         raise UpdateError(f"{len(missing)} signed file(s) are missing, first {missing[0]}")
+    portal = manifest.get("staff_portal")
+    if portal is not None:
+        # Every file is already proved against the signed manifest, so the checksum is worked out from the manifest's entries.
+        prefix = STAFF_PORTAL + "/"
+        lines = sorted(
+            (spec["path"][len(prefix):].encode("utf-8"), spec["sha256"])
+            for spec in manifest["files"]
+            if spec["path"].startswith(prefix) and spec["path"] != prefix + STAFF_PORTAL_INFO
+        )
+        digest = hashlib.sha256()
+        for rel_bytes, file_sha in lines:
+            digest.update(file_sha.encode("ascii") + b"  " + rel_bytes + b"\n")
+        if digest.hexdigest() != portal["tree_sha256"]:
+            raise UpdateError("the staff portal's files do not match the portal version the package names")
     return Package(package_dir, manifest)
 
 
@@ -724,7 +798,11 @@ class Host:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 raise
             if base_dir is not None:
-                for component in ("bundle", "models"):
+                for component in REUSED_FROM_BASE:
+                    if os.path.lexists(os.path.join(tmp_dir, PAYLOAD_DIR, component)):
+                        continue  # this security package carries its own (a staff portal fix)
+                    if not os.path.isdir(os.path.join(base_dir, PAYLOAD_DIR, component)):
+                        continue  # a full release made before the staff portal travelled in packages
                     os.symlink(
                         os.path.relpath(os.path.join(base_dir, PAYLOAD_DIR, component), os.path.join(tmp_dir, PAYLOAD_DIR)),
                         os.path.join(tmp_dir, PAYLOAD_DIR, component),
@@ -820,6 +898,8 @@ class Host:
                 "kind": current["kind"],
                 "base_version": current.get("base_version"),
                 "installed_at": installs[-1]["at"] if installs else None,
+                # the portal this release serves at /staff/: its own, or (a security package without one) its full release's
+                "staff_portal_version": (current.get("staff_portal") or (full or {}).get("staff_portal") or {}).get("version"),
             },
             "rollback_available": self.previous() is not None,
             "data": {
@@ -870,6 +950,8 @@ def format_status(report: Dict[str, Any]) -> str:
         lines.append("Installed: nothing yet")
     else:
         lines.append(f"Installed: {installed['version']} ({installed['kind']}), installed {installed['installed_at'] or 'unknown'}")
+        if installed.get("staff_portal_version"):
+            lines.append(f"Staff portal: {installed['staff_portal_version']}")
     data = report["data"]
     words = {
         "current": "current",
@@ -914,6 +996,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--base-version")
     p.add_argument("--urgent", action="store_true")
     p.add_argument("--notes", default="")
+    p.add_argument(
+        "--staff-portal-pin",
+        default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "deployment", "staff-portal", "PORTAL_RELEASE"),
+        help="the pin payload/staff-portal must match (default: deployment/staff-portal/PORTAL_RELEASE in this checkout)",
+    )
 
     p = sub.add_parser("sign", help="(Geper) sign a package: --signer-cmd for production, --key-file for rehearsals")
     p.add_argument("package")
@@ -970,6 +1057,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 base_version=args.base_version,
                 urgent=args.urgent,
                 notes=args.notes,
+                staff_portal_pin=args.staff_portal_pin,
             )
             print(f"built {package.version} ({package.kind}, {len(package.manifest['files'])} files); now sign it")
         elif args.command == "sign":

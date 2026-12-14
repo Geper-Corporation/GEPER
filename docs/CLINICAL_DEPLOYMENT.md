@@ -951,7 +951,8 @@ refused with `429` before any credential is examined.
 Compose publishes the API on `127.0.0.1` only and publishes no database port.
 
 For any use beyond one machine, a trusted TLS-terminating reverse proxy must sit in
-front, and none is provided here. The proxy must:
+front. `docker-compose.clinical.staff-portal.yml` provides one that also serves the hospital staff portal at `/staff/` on the
+same host (docs/STAFF_PORTAL_DEPLOYMENT.md); any other proxy must do what it does. The proxy must:
 
 * terminate TLS and redirect plain HTTP, and set HSTS and the usual security
   headers (the service sets none, and sets no CORS policy);

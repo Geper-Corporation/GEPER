@@ -71,7 +71,33 @@ def signer(keys):
     return up.FileKeySigner(str(key_dir / "geper-rehearsal-1.private.pem"), entry["key_id"])
 
 
-def _payload(base, *, data_date="2026-12-01", full=True, image=b"image-v1"):
+def _portal(folder, version="v1.0.0", script=b"console.log('portal')"):
+    """A built staff portal release, as the portal repository's release workflow makes it (shared/staff_portal_release.py)."""
+    (folder / "assets").mkdir(parents=True)
+    (folder / "index.html").write_bytes(b"<!doctype html><title>Staff</title>")
+    (folder / "assets" / "app.js").write_bytes(script)
+    digest = up.staff_portal_digest(str(folder))
+    (folder / up.STAFF_PORTAL_INFO).write_text(
+        json.dumps({"format": "geper-staff-portal/v1", "version": version, "tree_sha256": digest})
+    )
+    return digest
+
+
+def _pin(path, version, digest):
+    path.write_text(f"repository = kislay-prasad/geper-hospital-portal\nrelease = {version} sha256:{digest}\n")
+    return path
+
+
+def _pin_for(payload, tmp_path):
+    """The pin file a full payload's staff portal matches (what deployment/staff-portal/PORTAL_RELEASE holds at Geper)."""
+    info = json.loads((payload / "staff-portal" / up.STAFF_PORTAL_INFO).read_text())
+    return str(_pin(tmp_path / "pin", info["version"], info["tree_sha256"]))
+
+
+def _payload(base, *, data_date="2026-12-01", full=True, image=b"image-v1", portal=None):
+    """`portal` is the staff portal's version; a full payload always has one (v1.0.0 unless named)."""
+    if full or portal:
+        _portal(base / "staff-portal", portal or "v1.0.0")
     if full:
         bundle = base / "bundle"
         bundle.mkdir(parents=True)
@@ -93,8 +119,20 @@ def _payload(base, *, data_date="2026-12-01", full=True, image=b"image-v1"):
 def _package(tmp_path, signer, name, *, number, kind=up.KIND_FULL, base_version=None, urgent=False, **payload):
     payload_dir = _payload(tmp_path / f"{name}-payload", full=(kind == up.KIND_FULL), **payload)
     out = tmp_path / name
+    pin = None
+    portal_dir = payload_dir / "staff-portal"
+    if portal_dir.is_dir():
+        info = json.loads((portal_dir / up.STAFF_PORTAL_INFO).read_text())
+        pin = str(_pin(tmp_path / f"{name}-pin", info["version"], info["tree_sha256"]))
     up.build_package(
-        str(payload_dir), str(out), version=name, release_number=number, kind=kind, base_version=base_version, urgent=urgent
+        str(payload_dir),
+        str(out),
+        version=name,
+        release_number=number,
+        kind=kind,
+        base_version=base_version,
+        urgent=urgent,
+        staff_portal_pin=pin,
     )
     up.sign_package(str(out), signer)
     return out
@@ -210,14 +248,20 @@ class TestWhatAPackageMayCarry:
         payload = tmp_path / "payload"
         (payload / "images").mkdir(parents=True)
         (payload / "images" / "a.tar").write_bytes(b"x")
-        with pytest.raises(up.UpdateError, match="data bundle, the models"):
+        with pytest.raises(up.UpdateError, match="data bundle, the models, the staff portal"):
             up.build_package(str(payload), str(tmp_path / "out"), version="v1", release_number=1, kind=up.KIND_FULL)
 
     def test_a_security_package_carries_no_data_or_models(self, tmp_path):
         payload = _payload(tmp_path / "payload")
         with pytest.raises(up.UpdateError, match="security package carries only"):
             up.build_package(
-                str(payload), str(tmp_path / "out"), version="s1", release_number=2, kind=up.KIND_SECURITY, base_version="v1"
+                str(payload),
+                str(tmp_path / "out"),
+                version="s1",
+                release_number=2,
+                kind=up.KIND_SECURITY,
+                base_version="v1",
+                staff_portal_pin=_pin_for(payload, tmp_path),
             )
 
     def test_a_security_package_names_its_base_release(self, tmp_path):
@@ -229,7 +273,7 @@ class TestWhatAPackageMayCarry:
         payload = _payload(tmp_path / "payload")
         (payload / "run-me.sh").write_text("echo hi")
         with pytest.raises(up.UpdateError, match="outside the package's component folders"):
-            up.build_package(str(payload), str(tmp_path / "out"), version="v1", release_number=1, kind=up.KIND_FULL)
+            up.build_package(str(payload), str(tmp_path / "out"), version="v1", release_number=1, kind=up.KIND_FULL, staff_portal_pin=_pin_for(payload, tmp_path))
 
 
 class TestSigningKeysStayOutOfRepositories:
@@ -268,7 +312,7 @@ class TestSigningKeysStayOutOfRepositories:
     def test_a_signer_command_that_prints_no_signature_is_refused(self, tmp_path):
         payload = _payload(tmp_path / "payload")
         out = tmp_path / "out"
-        up.build_package(str(payload), str(out), version="v1", release_number=1, kind=up.KIND_FULL)
+        up.build_package(str(payload), str(out), version="v1", release_number=1, kind=up.KIND_FULL, staff_portal_pin=_pin_for(payload, tmp_path))
         with pytest.raises(up.UpdateError, match="64"):
             up.sign_package(str(out), up.CommandSigner(f"{sys.executable} -c pass", "k1"))
         assert not (out / up.SIGNATURE_NAME).exists()
@@ -558,3 +602,91 @@ def test_the_signature_is_over_a_domain_separated_message(tmp_path, signer, root
     )
     with pytest.raises(up.UpdateError, match="does not verify"):
         up.verify_package(str(out), up.load_registry(str(root)))
+
+
+# ─────────────────────────────────────────────────────────────────── the staff portal travels with the backend
+
+
+class TestTheStaffPortalTravelsWithTheBackend:
+    def test_a_full_package_without_a_staff_portal_is_refused(self, tmp_path):
+        payload = _payload(tmp_path / "payload")
+        import shutil
+
+        shutil.rmtree(payload / "staff-portal")
+        with pytest.raises(up.UpdateError, match="the staff portal"):
+            up.build_package(str(payload), str(tmp_path / "out"), version="v1", release_number=1, kind=up.KIND_FULL)
+
+    def test_a_staff_portal_needs_a_pin_to_build(self, tmp_path):
+        payload = _payload(tmp_path / "payload")
+        with pytest.raises(up.UpdateError, match="--staff-portal-pin"):
+            up.build_package(str(payload), str(tmp_path / "out"), version="v1", release_number=1, kind=up.KIND_FULL)
+
+    def test_a_portal_that_is_not_the_pinned_one_is_refused(self, tmp_path):
+        payload = _payload(tmp_path / "payload")
+        other = tmp_path / "other-portal"
+        digest = _portal(other, "v1.0.0", script=b"something else")
+        pin = _pin(tmp_path / "pin", "v1.0.0", digest)
+        with pytest.raises(up.UpdateError, match="does not match the checksum GEPER pins"):
+            up.build_package(str(payload), str(tmp_path / "out"), version="v1", release_number=1, kind=up.KIND_FULL, staff_portal_pin=str(pin))
+        pin = _pin(tmp_path / "pin2", "v2.0.0", digest)
+        with pytest.raises(up.UpdateError, match="GEPER pins v2.0.0"):
+            up.build_package(str(payload), str(tmp_path / "out"), version="v1", release_number=1, kind=up.KIND_FULL, staff_portal_pin=str(pin))
+
+    def test_the_signed_manifest_names_the_portal(self, tmp_path, root, signer):
+        package = up.verify_package(str(_package(tmp_path, signer, "2026.12", number=1)), up.load_registry(str(root)))
+        portal = package.manifest["staff_portal"]
+        assert portal["version"] == "v1.0.0"
+        assert portal["tree_sha256"] == up.staff_portal_digest(os.path.join(package.path, "payload", "staff-portal"))
+
+    def test_a_manifest_that_names_another_portal_than_it_carries_is_refused(self, tmp_path, root, signer):
+        out = _package(tmp_path, signer, "2026.12", number=1)
+        manifest = json.loads((out / up.MANIFEST_NAME).read_text())
+        manifest["staff_portal"]["tree_sha256"] = "0" * 64
+        (out / up.MANIFEST_NAME).write_text(json.dumps(manifest))
+        up.sign_package(str(out), signer)  # even with a valid signature over the edited manifest
+        with pytest.raises(up.UpdateError, match="do not match the portal version the package names"):
+            up.verify_package(str(out), up.load_registry(str(root)))
+
+    def test_a_changed_portal_file_is_refused(self, tmp_path, root, signer):
+        out = _package(tmp_path, signer, "2026.12", number=1)
+        (out / "payload" / "staff-portal" / "assets" / "app.js").write_bytes(b"console.log('tampered')")
+        with pytest.raises(up.UpdateError, match="does not match its signed checksum"):
+            up.verify_package(str(out), up.load_registry(str(root)))
+
+    def test_a_security_package_keeps_the_full_releases_portal(self, tmp_path, signer, host_and_runner):
+        host, _ = host_and_runner
+        host.stage(str(_package(tmp_path, signer, "2026.12", number=1)))
+        host.install("2026.12", confirm=True)
+        host.stage(str(_package(tmp_path, signer, "2026.12-sec1", number=2, kind=up.KIND_SECURITY, base_version="2026.12")))
+        host.install("2026.12-sec1", confirm=True)
+        portal = os.path.join(host.root, "current", "payload", "staff-portal")
+        assert open(os.path.join(portal, "assets", "app.js"), "rb").read() == b"console.log('portal')"
+        status = host.status()
+        assert status["installed"]["staff_portal_version"] == "v1.0.0"
+        assert "Staff portal: v1.0.0" in up.format_status(status)
+
+    def test_a_security_package_may_carry_a_portal_fix(self, tmp_path, signer, host_and_runner):
+        host, _ = host_and_runner
+        host.stage(str(_package(tmp_path, signer, "2026.12", number=1)))
+        host.install("2026.12", confirm=True)
+        host.stage(
+            str(_package(tmp_path, signer, "2026.12-sec1", number=2, kind=up.KIND_SECURITY, base_version="2026.12", portal="v1.0.1"))
+        )
+        host.install("2026.12-sec1", confirm=True)
+        portal = os.path.join(host.root, "current", "payload", "staff-portal")
+        assert not os.path.islink(portal)
+        assert json.loads(open(os.path.join(portal, up.STAFF_PORTAL_INFO)).read())["version"] == "v1.0.1"
+        assert host.status()["installed"]["staff_portal_version"] == "v1.0.1"
+        # the data and models still come from the full release
+        assert os.path.islink(os.path.join(host.root, "current", "payload", "bundle"))
+
+    def test_the_command_line_build_checks_the_pin(self, tmp_path):
+        payload = _payload(tmp_path / "payload")
+        tool = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(up.__file__))), "shared", "update_package.py")
+        base = [sys.executable, "-I", tool, "build", "--payload", str(payload), "--version", "v1", "--release-number", "1", "--kind", "full"]
+        done = subprocess.run([*base, "--out", str(tmp_path / "a"), "--staff-portal-pin", _pin_for(payload, tmp_path)], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        wrong = _pin(tmp_path / "wrong", "v1.0.0", "f" * 64)
+        done = subprocess.run([*base, "--out", str(tmp_path / "b"), "--staff-portal-pin", str(wrong)], capture_output=True, text=True)
+        assert done.returncode != 0 and "does not match the checksum GEPER pins" in done.stderr
+        assert not (tmp_path / "b").exists()

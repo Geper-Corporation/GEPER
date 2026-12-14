@@ -1,0 +1,79 @@
+# GEPER's one public site: the hospital staff portal at /staff/ and the clinical API beside it, on ONE host name.
+# docs/STAFF_PORTAL_DEPLOYMENT.md. Rendered at container start by the nginx image's envsubst step, which (with
+# NGINX_ENVSUBST_FILTER=^GEPER_) replaces only the GEPER_* variables below and leaves nginx's own $variables alone.
+#
+# WHY ONE HOST: the staff session cookie is host-only (no Domain attribute), Secure and SameSite=Strict, so the browser sends
+# it only to the exact host that set it, and the API refuses state-changing requests whose Origin is not its own (ONB-64). A portal
+# on any other host or port could not sign in.
+
+# Anything that does not name the public host is dropped: the API does not check Host itself.
+server {
+    listen 8080 default_server;
+    listen 8443 ssl default_server;
+    server_name _;
+    ssl_certificate     /run/secrets/staff_tls_cert;
+    ssl_certificate_key /run/secrets/staff_tls_key;
+    return 444;
+}
+
+server {
+    listen 8080;
+    server_name ${GEPER_PUBLIC_HOST};
+    location / {
+        return 301 https://${GEPER_PUBLIC_HOST}$request_uri;
+    }
+}
+
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name ${GEPER_PUBLIC_HOST};
+
+    ssl_certificate     /run/secrets/staff_tls_cert;
+    ssl_certificate_key /run/secrets/staff_tls_key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_tickets off;
+
+    server_tokens off;
+    # Redirects name no host or port: nginx listens on 8443 inside the container, the browser reached it on 443.
+    absolute_redirect off;
+    # The API's own bound is 4 MiB (CLINICAL_MAX_REQUEST_BODY_BYTES); this is the proxy's, as the deployment guide asks.
+    client_max_body_size 8m;
+
+    # ── the staff portal: the pinned release's static files, nothing else
+    location = /staff {
+        include /etc/nginx/conf.d/security-headers.inc;
+        return 301 /staff/;
+    }
+
+    location /staff/ {
+        root /srv/www;  # the pinned release is mounted read-only at /srv/www/staff
+        include /etc/nginx/conf.d/security-headers.inc;
+        add_header Content-Security-Policy "${GEPER_STAFF_PORTAL_CSP}" always;
+        # Revalidate every time: a new pinned release must reach every screen at once (the API and the portal move together).
+        add_header Cache-Control "no-cache" always;
+        # A screen the browser asks for by its own path (a deep link) gets the portal's index.html; the portal routes it.
+        try_files $uri /staff/index.html;
+    }
+
+    # The release descriptor and any dotfile stay private.
+    location ~ ^/staff/(portal-release\.json$|\.) {
+        include /etc/nginx/conf.d/security-headers.inc;
+        return 404;
+    }
+
+    # ── everything else is the clinical API, unchanged (patient portal, probes and all staff routes)
+    location / {
+        include /etc/nginx/conf.d/security-headers.inc;
+        proxy_pass http://clinical-api:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # OVERWRITE, never append (docs/CLINICAL_DEPLOYMENT.md): the API trusts this proxy's address only.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header Connection "";
+        proxy_read_timeout 60s;
+    }
+}

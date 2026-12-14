@@ -11,6 +11,7 @@ analyses whose data is more than 45 days old), new models from time to time, and
 | Download from one approved address (semi-offline sites) | ready; tested with a stand-in download |
 | The production signing key | **not made**: it has to be created in a hardware key or a cloud key service (below) |
 | The admin version page (`GET /admin/system/update-status`) | ready: Administrator only, read-only, audited; a staff screen that shows it is not in this repository (below) |
+| The hospital staff portal inside every full package, checked against GEPER's pin | ready; tested in CI ([STAFF_PORTAL_DEPLOYMENT.md](STAFF_PORTAL_DEPLOYMENT.md)) |
 | Run on a real hospital host with real images | not yet: the activation and health-check commands below are examples |
 
 ## What a package holds
@@ -22,10 +23,14 @@ A folder (or one `.tar` of it) with three entries:
   of the oldest dated data source in the bundle.
 * `geper-update.sig`: an Ed25519 signature over the manifest, naming the key that made it.
 * `payload/`: `bundle/` (from `geper/build_offline_bundle.py`), `models/` (the model cache seed), `images/*.tar` (from
-  `docker save`) and, if needed, `compose/`.
+  `docker save`), `staff-portal/` (the hospital staff portal release GEPER pins in `deployment/staff-portal/PORTAL_RELEASE`)
+  and, if needed, `compose/`.
 
-A **full** package (monthly) carries the bundle, the models and the images. A **security** package carries only images
-(and Compose files), names the full release it applies to, and reuses that release's data and models, so a fix does not
+A **full** package (monthly) carries the bundle, the models, the images and the staff portal. The manifest names the portal's
+version and file checksum (`staff_portal`), so the signature covers which portal goes with which backend, and the build refuses
+a portal that is not exactly the pinned release. A **security** package carries only images
+(and Compose files, and a staff portal if the fix is in the portal), names the full release it applies to, and reuses that
+release's data, models and (unless it carries its own) staff portal, so a fix does not
 wait for the next month.
 
 The hospital host refuses the whole package if the signature does not verify, the key is unknown or revoked, any file is
@@ -55,6 +60,8 @@ Anyone holding the signing key can make an update that every hospital will insta
 # payload/bundle  -> geper/build_offline_bundle.py (see geper/OFFLINE_MODE.md)
 # payload/models  -> the model cache seed (scripts/build_model_cache_seed.py, added with PR 116)
 # payload/images  -> docker save geper:bridge-ready -o payload/images/geper-bridge-ready.tar
+# payload/staff-portal -> python3 -I shared/staff_portal_release.py fetch --out payload/staff-portal   (the pinned release)
+# build checks payload/staff-portal against deployment/staff-portal/PORTAL_RELEASE (--staff-portal-pin to name another pin)
 python3 -I shared/update_package.py build --payload payload --out geper-2027.01 \
     --version 2027.01 --release-number 7 --kind full --notes "January data"
 python3 -I shared/update_package.py sign geper-2027.01 --key-id geper-release-1 --signer-cmd "/path/to/your-signer"
@@ -88,7 +95,9 @@ Three commands, set once in the environment of whoever runs updates (examples, t
 * `GEPER_UPDATE_IDLE_CHECK`: exits 0 only when no analysis is running, for example a check that the processing worker has
   no job in progress. Install and rollback refuse to run while it fails. Without it they refuse unless IT passes
   `--skip-idle-check` after checking by hand.
-* `GEPER_UPDATE_ACTIVATE`: starts the release in `$GEPER_RELEASE_DIR`, for example
+* `GEPER_UPDATE_ACTIVATE`: starts the release in `$GEPER_RELEASE_DIR`. For the staff portal, start the clinical stack with
+  `GEPER_STAFF_PORTAL_DIR=$GEPER_RELEASE_DIR/payload/staff-portal` and the one-site overlay (`docs/STAFF_PORTAL_DEPLOYMENT.md`).
+  For the processing stack, for example
   `env GEPER_OFFLINE_BUNDLE_HOST_DIR=$GEPER_RELEASE_DIR/payload/bundle docker compose -f docker-compose.processing.yml -f docker-compose.processing.offline.yml up -d`
   (the offline overlay comes with PR 116).
 * `GEPER_UPDATE_HEALTH_CHECK`: exits 0 when GEPER answers normally after the switch.

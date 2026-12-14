@@ -34,6 +34,7 @@ STATUS = {
         "kind": "full",
         "base_version": None,
         "installed_at": "2026-12-12T10:00:00Z",
+        "staff_portal_version": "v1.0.0",
     },
     "rollback_available": True,
     "data": {"released_on": "2026-12-01", "age_days": 11, "max_age_days": 45, "state": "current"},

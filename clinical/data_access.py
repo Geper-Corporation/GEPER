@@ -129,6 +129,12 @@ ANALYSIS_REQUEST_SAMPLE_REF_MAX = 256
 # each attempt (the last value repeats). The wait also bounds how soon a request whose sender crashed mid-attempt is tried again.
 ANALYSIS_REQUEST_MAX_ATTEMPTS = 8
 ANALYSIS_REQUEST_BACKOFF_SECONDS = (30, 120, 600, 1800, 3600)
+# Migration 0053 (pipeline runs, FASTQ to VCF): the same people who may ask for an analysis may start the pipeline, and the same people
+# may read what it is doing. A start the pipeline refuses for a transient reason is retried on the same back-off.
+PIPELINE_RUN_ROLES = ANALYSIS_REQUEST_ROLES
+PIPELINE_RUN_READ_ROLES = ANALYSIS_REQUEST_READ_ROLES
+PIPELINE_RUN_MAX_ATTEMPTS = 8
+PIPELINE_RUN_BACKOFF_SECONDS = (30, 120, 600, 1800, 3600)
 # What the staff UI may offer the signed-in person (`GET /auth/me/roles`). Each capability names the SAME role set the gate of its DataAccess
 # method checks (STAFF_CAPABILITY_GATES names that method; tests/test_my_roles.py holds the two equal), so the menu and the server never
 # disagree. A capability is a hint for which screens to show; the gate stays the authority and re-reads the roles on every call.
@@ -149,6 +155,8 @@ STAFF_CAPABILITIES = {
     "patient_summary.seal": ("Approver",),
     "analysis.request": ANALYSIS_REQUEST_ROLES,
     "analysis.read": ANALYSIS_REQUEST_READ_ROLES,
+    "pipeline.start": PIPELINE_RUN_ROLES,  # Start analysis on a sample's FASTQ files (`POST /lab/samples/{sample_id}/pipeline-runs`)
+    "pipeline.read": PIPELINE_RUN_READ_ROLES,  # a sample's FASTQ sets and pipeline runs
     "knowledge.search": KNOWLEDGE_SEARCH_ROLES,
     "knowledge.upload": KNOWLEDGE_UPLOAD_ROLES,
     "knowledge.approve": KNOWLEDGE_APPROVE_ROLES,
@@ -179,6 +187,8 @@ STAFF_CAPABILITY_GATES = {
     "patient_summary.seal": "seal_patient_summary",
     "analysis.request": "create_analysis_request",
     "analysis.read": "read_analysis_request",
+    "pipeline.start": "start_pipeline_run",
+    "pipeline.read": "list_sample_pipeline_runs",
     "knowledge.search": "search_knowledge",
     "knowledge.upload": "create_knowledge_document",
     "knowledge.approve": "approve_knowledge_document",
@@ -940,6 +950,27 @@ class AnalysisRequestRefusedError(ValueError):
         super().__init__(message)
         self.code = code
 
+
+
+class PipelineRunRefusedError(ValueError):
+    """Migration 0053: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
+    is fixed and echoes nothing the caller sent."""
+
+    CODES = (
+        "sample_not_qc_passed",
+        "order_not_active",
+        "consent_not_active",
+        "assembly_refused",
+        "fastq_set_not_found",
+        "fastq_set_rejected",
+        "pipeline_already_active",
+        "analysis_already_active",
+    )
+
+    def __init__(self, code: str, message: str):
+        assert code in self.CODES, code
+        super().__init__(message)
+        self.code = code
 
 
 class KnowledgeRefusedError(ValueError):
@@ -2647,6 +2678,8 @@ ORG_SCOPED_TABLES = (
     # Migration 0052 (asking an Administrator): every statement in this file against them binds `org_id = %s`.
     "staff_requests",
     "staff_request_messages",
+    # Migration 0053 (sequencer files to a draft report): every statement against it binds `org_id = %s`.
+    "pipeline_runs",
 )
 
 
@@ -16323,7 +16356,8 @@ class DataAccess:
         `kind`: `amendment` when the report is an amendment's report, `reanalysis` when its interpretation has a
         parent interpretation, otherwise `original`. `superseded_by`: the report of the LATEST approved or released,
         live amendment of this report, or None (R3: a draft amendment supersedes nothing). `released_at`: the
-        earliest live release event, or None. Unpaged: one order has a handful of reports."""
+        earliest live release event, or None. `interpreted_at`: when an Interpreter last recorded a review claim on it, or
+        None. Unpaged: one order has a handful of reports."""
         self._require_any_role(session, STAFF_ORDER_READ_ROLES)
         if self._query_one("SELECT 1 FROM orders WHERE org_id = %s AND order_id = %s", (session.org_id, order_id)) is None:
             return None
@@ -16340,7 +16374,8 @@ class DataAccess:
             "(SELECT am.amendment_report_id FROM amendments am JOIN reports ar ON ar.org_id = am.org_id "
             " AND ar.id = am.amendment_report_id WHERE am.org_id = r.org_id AND am.original_report_id = r.id "
             " AND am.tombstoned_at IS NULL AND ar.tombstoned_at IS NULL AND ar.state IN ('approved', 'released') "
-            " ORDER BY am.created_at DESC, am.id DESC LIMIT 1) "
+            " ORDER BY am.created_at DESC, am.id DESC LIMIT 1), "
+            '(SELECT max(c."timestamp") FROM reviewer_claims c WHERE c.org_id = r.org_id AND c.report_id = r.id) '
             + self._STAFF_REPORT_FROM
             + "WHERE r.org_id = %s AND o.order_id = %s AND "
             + self._STAFF_REPORT_LIVE
@@ -16357,6 +16392,7 @@ class DataAccess:
                 "released_at": r[5],
                 "kind": "amendment" if r[6] else ("reanalysis" if r[7] else "original"),
                 "superseded_by": r[8],
+                "interpreted_at": r[9],
             }
             for r in rows
         ]
@@ -16742,6 +16778,393 @@ class DataAccess:
             ),
         )
         return changed is not None
+
+    # ─── pipeline runs: FASTQ to VCF (migration 0053) ───────────────────────────────────────────────────────────────────────────
+    #
+    # A Lab technician or Interpreter presses Start analysis on a QC-passed sample that has a FASTQ set (recorded by the FASTQ scanner,
+    # clinical/ingestion.py); geper/api/pipeline_run_starter.py (a background worker, system principal) runs the FASTQ-to-VCF pipeline on
+    # it, follows it, and when it has finished records the analysis request (migration 0046) in the name of the person who pressed Start.
+    # Consent (Policy C) is checked at the start, on every poll while the pipeline runs, and again when the analysis request is recorded.
+
+    _PIPELINE_RUN_COLUMNS = (
+        "p.run_id, p.sample_id, p.order_id, p.fastq_set_id, p.assembly, p.pipeline_sample_ref, p.status, p.attempts, p.next_attempt_at, "
+        "p.pipeline_run_ref, p.stage, p.progress_pct, p.vcf_path, p.analysis_request_id, p.last_error_code, p.requested_by, "
+        "p.requested_at, p.updated_at, p.finished_at"
+    )
+
+    @staticmethod
+    def _pipeline_run_row(r) -> dict[str, Any]:
+        keys = (
+            "run_id", "sample_id", "order_id", "fastq_set_id", "assembly", "pipeline_sample_ref", "status", "attempts", "next_attempt_at",
+            "pipeline_run_ref", "stage", "progress_pct", "vcf_path", "analysis_request_id", "last_error_code", "requested_by",
+            "requested_at", "updated_at", "finished_at",
+        )  # fmt: skip
+        out = dict(zip(keys, r))
+        if out["progress_pct"] is not None:
+            out["progress_pct"] = float(out["progress_pct"])
+        return out
+
+    @auditable(
+        action="sample_fastq_sets_read",
+        resource_type="sample",
+        requires_session=True,
+        resource_id_param="sample_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def list_sample_fastq_sets(self, session: Session, sample_id: uuid.UUID) -> Optional[list[dict[str, Any]]]:
+        """The FASTQ sets the scanner has recorded for one sample of the caller's organisation, newest first, or None for an unknown
+        sample. The file NAMES only, never the directory: where the lab keeps its files is the deployment's business, not the screen's."""
+        self._require_any_role(session, PIPELINE_RUN_READ_ROLES)
+        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+            return None
+        rows = self._query(
+            "SELECT fastq_set_id, r1_path, r2_path, state, detected_at FROM fastq_sets WHERE org_id = %s AND sample_id = %s "
+            "ORDER BY detected_at DESC, fastq_set_id",
+            (session.org_id, sample_id),
+        )
+        return [
+            {
+                "fastq_set_id": r[0],
+                "r1_name": os.path.basename(r[1]),
+                "r2_name": os.path.basename(r[2]),
+                "state": r[3],
+                "detected_at": r[4],
+            }
+            for r in rows
+        ]
+
+    @auditable(
+        action="pipeline_run_started",
+        resource_type="sample",
+        requires_session=True,
+        resource_id_param="sample_id",
+        details_builder=lambda params, result: {"run_id": str(result["run_id"])} if result else {},
+    )
+    @transactional
+    def start_pipeline_run(
+        self, session: Session, sample_id: uuid.UUID, fastq_set_id: Optional[uuid.UUID] = None, assembly: Any = "GRCh38"
+    ) -> dict[str, Any]:
+        """Start analysis: ask for this sample's FASTQ files to be run through the pipeline. Lab technician or Interpreter. Without
+        `fastq_set_id`, the newest FASTQ set of the sample that was not rejected. The sample is LOCKED, so two presses cannot both pass
+        the "none already active" check; the partial unique index `pipeline_runs_one_active` holds it too.
+
+        Refusals (PipelineRunRefusedError, its `code`): the assembly is not GRCh37 or GRCh38; the sample's QC has not passed; the order is
+        cancelled or closed; the order's consent is not active (Policy C); the sample has no such FASTQ set, or it was rejected; a run or
+        an analysis request for the sample is already active. An unknown or another organisation's sample is NotFoundError."""
+        self._require_any_role(session, PIPELINE_RUN_ROLES)
+        if assembly not in ANALYSIS_REQUEST_ASSEMBLIES:
+            raise PipelineRunRefusedError("assembly_refused", "The assembly must be GRCh37 or GRCh38.")
+        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+            raise NotFoundError(f"Sample {sample_id} not found")
+        row = self._query_one(
+            "SELECT s.qc_status, s.order_id, o.state, " + self._CALLSET_CONSENT_OK_SQL + " "
+            "FROM samples s JOIN orders o ON o.org_id = s.org_id AND o.order_id = s.order_id "
+            "WHERE s.org_id = %s AND s.sample_id = %s FOR UPDATE OF s",
+            (session.org_id, sample_id),
+        )
+        if row is None:  # samples are never deleted; a sample seen a moment ago cannot vanish
+            raise RuntimeError("sample disappeared while it was being locked")
+        qc_status, order_id, order_state, consent_ok = row
+        if qc_status != "passed":
+            raise PipelineRunRefusedError("sample_not_qc_passed", "Only a sample whose QC has passed can be analysed.")
+        if order_state in ("cancelled", "closed"):
+            raise PipelineRunRefusedError("order_not_active", "The sample's order is cancelled or closed.")
+        if not consent_ok:
+            raise PipelineRunRefusedError("consent_not_active", "The patient's consent for this order is not active.")
+        if fastq_set_id is None:
+            fq = self._query_one(
+                "SELECT fastq_set_id, state FROM fastq_sets WHERE org_id = %s AND sample_id = %s AND state <> 'rejected' "
+                "ORDER BY detected_at DESC, fastq_set_id LIMIT 1",
+                (session.org_id, sample_id),
+            )
+        else:
+            fq = self._query_one(
+                "SELECT fastq_set_id, state FROM fastq_sets WHERE org_id = %s AND sample_id = %s AND fastq_set_id = %s",
+                (session.org_id, sample_id, fastq_set_id),
+            )
+        if fq is None:
+            raise PipelineRunRefusedError("fastq_set_not_found", "No sequencing files have been found for this sample.")
+        if fq[1] == "rejected":
+            raise PipelineRunRefusedError("fastq_set_rejected", "These sequencing files were rejected.")
+        if self._query_one(
+            "SELECT 1 FROM pipeline_runs WHERE org_id = %s AND sample_id = %s AND status IN ('queued', 'running')",
+            (session.org_id, sample_id),
+        ):
+            raise PipelineRunRefusedError("pipeline_already_active", "An analysis of this sample's sequencing files is already running.")
+        if self._query_one(
+            "SELECT 1 FROM analysis_requests WHERE org_id = %s AND sample_id = %s AND status IN ('queued', 'dispatched')",
+            (session.org_id, sample_id),
+        ):
+            raise PipelineRunRefusedError("analysis_already_active", "An analysis request for this sample is already queued or sent.")
+        run_id = uuid.uuid4()
+        now = self._clock.now()
+        created = self._query_one(
+            "INSERT INTO pipeline_runs AS p (org_id, run_id, sample_id, order_id, fastq_set_id, assembly, pipeline_sample_ref, "
+            "next_attempt_at, requested_by, requested_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING "
+            + self._PIPELINE_RUN_COLUMNS,
+            (
+                session.org_id, run_id, sample_id, order_id, fq[0], assembly, "GEPER-" + run_id.hex[:20],
+                now, session.user_id, now, now,
+            ),  # fmt: skip
+        )
+        return self._pipeline_run_row(created)
+
+    @auditable(
+        action="sample_pipeline_runs_read",
+        resource_type="sample",
+        requires_session=True,
+        resource_id_param="sample_id",
+        denied_when_none=True,
+    )
+    @transactional
+    def list_sample_pipeline_runs(self, session: Session, sample_id: uuid.UUID) -> Optional[list[dict[str, Any]]]:
+        """Every pipeline run for one sample of the caller's organisation, newest first, or None for an unknown sample."""
+        self._require_any_role(session, PIPELINE_RUN_READ_ROLES)
+        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+            return None
+        rows = self._query(
+            "SELECT " + self._PIPELINE_RUN_COLUMNS + " FROM pipeline_runs p WHERE p.org_id = %s AND p.sample_id = %s "
+            "ORDER BY p.requested_at DESC, p.run_id",
+            (session.org_id, sample_id),
+        )
+        return [self._pipeline_run_row(r) for r in rows]
+
+    @auditable(
+        action="pipeline_runs_claimed",
+        resource_type="pipeline_run",
+        requires_session=True,
+        auditable=True,
+        reason="the pipeline starter takes the runs that are due, re-checking each order and consent before the pipeline is started",
+    )
+    @transactional
+    def claim_due_pipeline_runs(self, session: Session, limit: int = 5) -> list[dict[str, Any]]:
+        """WORKER ONLY (system principal). The queued runs whose next attempt is due, at most `limit`, oldest first, each with its
+        FASTQ files' paths. A run whose order has since been cancelled or closed, or whose consent is no longer active (Policy C), is
+        CANCELLED (`order_cancelled` / `consent_withdrawn`) and not returned; one out of attempts is FAILED (`attempts_exhausted`). Every
+        run returned has its attempt counted and its next attempt pushed back, so a starter that dies mid-start leaves it to be tried
+        again (the pipeline is given the run's own sample name, so a second start of it resumes, not duplicates).
+
+        NO LOCKING CLAUSE, as claim_due_analysis_requests: each step is one conditional UPDATE whose WHERE repeats "queued and due"."""
+        self._require_role(session, "System")
+        lim = max(1, min(int(limit), 50))
+        now = self._clock.now()
+        due_sql = "p.status = 'queued' AND (p.next_attempt_at IS NULL OR p.next_attempt_at <= %s)"
+        inactive_sql = "(o.state IN ('cancelled', 'closed') OR NOT " + self._CALLSET_CONSENT_OK_SQL + ")"
+        self._execute(
+            "UPDATE pipeline_runs p SET status = 'failed', last_error_code = 'attempts_exhausted', next_attempt_at = NULL, "
+            "updated_at = %s, finished_at = %s WHERE p.org_id = %s AND " + due_sql + " AND p.attempts >= %s",
+            (now, now, session.org_id, now, PIPELINE_RUN_MAX_ATTEMPTS),
+        )
+        self._execute(
+            "UPDATE pipeline_runs p SET status = 'cancelled', next_attempt_at = NULL, updated_at = %s, finished_at = %s, last_error_code = "
+            "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END "
+            "FROM orders o WHERE p.org_id = %s AND o.org_id = p.org_id AND o.order_id = p.order_id AND " + due_sql + " AND " + inactive_sql,
+            (now, now, session.org_id, now),
+        )
+        backoff = list(PIPELINE_RUN_BACKOFF_SECONDS)
+        rows = self._query(
+            "UPDATE pipeline_runs p SET attempts = p.attempts + 1, updated_at = %s, "
+            "next_attempt_at = %s + make_interval(secs => (%s::int[])[LEAST(p.attempts, %s) + 1]) "
+            "FROM orders o, fastq_sets f WHERE p.org_id = %s AND o.org_id = p.org_id AND o.order_id = p.order_id "
+            "AND f.org_id = p.org_id AND f.fastq_set_id = p.fastq_set_id AND " + due_sql + " AND NOT " + inactive_sql + " "
+            "AND p.attempts < %s AND p.run_id IN (SELECT q.run_id FROM pipeline_runs q WHERE q.org_id = %s "
+            "AND q.status = 'queued' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= %s) ORDER BY q.requested_at, q.run_id LIMIT %s) "
+            "RETURNING p.run_id, p.sample_id, p.order_id, p.fastq_set_id, f.r1_path, f.r2_path, p.assembly, p.pipeline_sample_ref, "
+            "p.attempts, p.requested_at",
+            (now, now, backoff, len(backoff) - 1, session.org_id, now, PIPELINE_RUN_MAX_ATTEMPTS, session.org_id, now, lim),
+        )
+        keys = ("run_id", "sample_id", "order_id", "fastq_set_id", "r1_path", "r2_path", "assembly", "pipeline_sample_ref", "attempt")
+        return [dict(zip(keys, r[:9])) for r in sorted(rows, key=lambda r: (r[9], str(r[0])))]
+
+    @auditable(
+        action="pipeline_runs_running_read",
+        resource_type="pipeline_run",
+        requires_session=True,
+        auditable=False,
+        reason="the pipeline starter's own poll list (ids, the pipeline's run ids and whether consent still holds); each outcome it then "
+        "records is audited",
+    )
+    @transactional
+    def list_running_pipeline_runs(
+        self, session: Session, limit: int = 50, after: Optional[tuple[Any, uuid.UUID]] = None
+    ) -> list[dict[str, Any]]:
+        """WORKER ONLY (system principal). The runs the pipeline has accepted and not yet finished, oldest first. `active` is false when
+        the order has been cancelled or closed or the consent is no longer active (Policy C): the starter then stops the pipeline and
+        cancels the run. One page of at most `limit` rows; `after` is the `cursor` of the last row of the previous page."""
+        self._require_role(session, "System")
+        lim = max(1, min(int(limit), 500))
+        after_at, after_id = after if after is not None else (None, None)
+        rows = self._query(
+            "SELECT p.run_id, p.sample_id, p.order_id, p.pipeline_run_ref, p.pipeline_sample_ref, p.stage, p.progress_pct, "
+            "(o.state NOT IN ('cancelled', 'closed') AND " + self._CALLSET_CONSENT_OK_SQL + "), "
+            "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END, p.requested_at "
+            "FROM pipeline_runs p JOIN orders o ON o.org_id = p.org_id AND o.order_id = p.order_id "
+            "WHERE p.org_id = %s AND p.status = 'running' "
+            "AND (%s::timestamptz IS NULL OR (p.requested_at, p.run_id) > (%s::timestamptz, %s::uuid)) "
+            "ORDER BY p.requested_at, p.run_id LIMIT %s",
+            (session.org_id, after_at, after_at, after_id, lim),
+        )
+        return [
+            {
+                "run_id": r[0],
+                "sample_id": r[1],
+                "order_id": r[2],
+                "pipeline_run_ref": r[3],
+                "pipeline_sample_ref": r[4],
+                "stage": r[5],
+                "progress_pct": None if r[6] is None else float(r[6]),
+                "active": bool(r[7]),
+                "inactive_reason": None if r[7] else r[8],
+                "cursor": (r[9], r[0]),
+            }
+            for r in rows
+        ]
+
+    @auditable(
+        action="pipeline_run_progress",
+        resource_type="pipeline_run",
+        requires_session=True,
+        auditable=False,
+        reason="the pipeline's own stage and percentage, written on every poll while it runs; the start and the end of every run are "
+        "audited (record_pipeline_run_outcome, complete_pipeline_run)",
+    )
+    @transactional
+    def record_pipeline_run_progress(self, session: Session, run_id: uuid.UUID, stage: Optional[str], progress_pct: Any) -> bool:
+        """WORKER ONLY (system principal). What the pipeline last said it is doing. Writes only when something changed, so `updated_at`
+        is when the run last moved. Returns False when the run is not running (or nothing changed)."""
+        self._require_role(session, "System")
+        if stage is not None and not (isinstance(stage, str) and re.fullmatch(r"[a-z0-9_]{1,64}", stage)):
+            stage = None
+        pct = None
+        if isinstance(progress_pct, (int, float)) and not isinstance(progress_pct, bool) and math.isfinite(progress_pct):
+            pct = round(min(100.0, max(0.0, float(progress_pct))), 2)
+        changed = self._query_one(
+            "UPDATE pipeline_runs SET stage = %s, progress_pct = %s, updated_at = %s WHERE org_id = %s AND run_id = %s "
+            "AND status = 'running' AND (stage IS DISTINCT FROM %s OR progress_pct IS DISTINCT FROM %s::numeric) RETURNING run_id",
+            (stage, pct, self._clock.now(), session.org_id, run_id, stage, pct),
+        )
+        return changed is not None
+
+    _PIPELINE_OUTCOMES = {
+        # outcome: (the statuses it may follow, the status it writes)
+        "started": (("queued",), "running"),
+        "retry": (("queued",), "queued"),
+        "failed": (("queued", "running"), "failed"),
+        "cancelled": (("queued", "running"), "cancelled"),
+    }
+
+    @auditable(
+        action="pipeline_run_outcome",
+        resource_type="pipeline_run",
+        requires_session=True,
+        resource_id_param="run_id",
+        details_builder=lambda params, result: {"outcome": params.get("outcome"), "error_code": params.get("error_code")},
+    )
+    @transactional
+    def record_pipeline_run_outcome(
+        self,
+        session: Session,
+        run_id: uuid.UUID,
+        outcome: str,
+        *,
+        pipeline_run_ref: Optional[str] = None,
+        error_code: Optional[str] = None,
+    ) -> bool:
+        """WORKER ONLY (system principal). `started` (the pipeline accepted the run: `pipeline_run_ref`), `retry` (a transient error;
+        the run stays queued for its next attempt, `error_code` notes why), `failed` (`error_code`), `cancelled` (`error_code`, e.g.
+        `consent_withdrawn`). Returns False, changing nothing, when the run is no longer in a status the outcome may follow."""
+        self._require_role(session, "System")
+        if outcome not in self._PIPELINE_OUTCOMES:
+            raise ValueError("unknown pipeline-run outcome")
+        if error_code is not None and not re.fullmatch(r"[a-z0-9_]{1,64}", error_code):
+            raise ValueError("a pipeline-run error code is lower-case letters, digits and underscores")
+        if outcome == "started" and not (isinstance(pipeline_run_ref, str) and 0 < len(pipeline_run_ref) <= 128):
+            raise ValueError("a started run needs the pipeline's run id")
+        if outcome != "started" and error_code is None:
+            raise ValueError("a retried, failed or cancelled run needs an error code")
+        allowed, new_status = self._PIPELINE_OUTCOMES[outcome]
+        now = self._clock.now()
+        ended = outcome in ("failed", "cancelled")
+        changed = self._query_one(
+            "UPDATE pipeline_runs SET status = %s, updated_at = %s, pipeline_run_ref = COALESCE(%s, pipeline_run_ref), "
+            "last_error_code = %s, next_attempt_at = CASE WHEN %s THEN NULL ELSE next_attempt_at END, "
+            "finished_at = CASE WHEN %s THEN %s ELSE finished_at END "
+            "WHERE org_id = %s AND run_id = %s AND status = ANY(%s) RETURNING run_id",
+            (
+                new_status, now, pipeline_run_ref if outcome == "started" else None,
+                None if outcome == "started" else error_code, outcome != "retry", ended, now,
+                session.org_id, run_id, list(allowed),
+            ),  # fmt: skip
+        )
+        return changed is not None
+
+    @auditable(
+        action="pipeline_run_completed",
+        resource_type="pipeline_run",
+        requires_session=True,
+        resource_id_param="run_id",
+        details_builder=lambda params, result: {"status": result["status"], "analysis_request_id": str(result["analysis_request_id"])}
+        if result and result.get("analysis_request_id")
+        else ({"status": result["status"]} if result else {}),
+    )
+    @transactional
+    def complete_pipeline_run(self, session: Session, run_id: uuid.UUID, vcf_path: Any) -> Optional[dict[str, Any]]:
+        """WORKER ONLY (system principal). The pipeline has finished and its VCF is at `vcf_path`, inside the organisation's approved
+        VCF directory. Re-checks the order and consent (Policy C) with the sample LOCKED, then records the analysis request in the name
+        of the person who pressed Start, with the pipeline's sample name, and marks the run completed; the analysis-request sender takes
+        it from there. When the order is no longer active or the consent was withdrawn, the run is CANCELLED instead and no analysis
+        request is recorded; when an analysis request for the sample is already active, the run FAILS (`analysis_already_active`).
+
+        Returns {"status", "analysis_request_id"} or None when the run is not running (another starter got there first)."""
+        self._require_role(session, "System")
+        if not self._analysis_request_vcf_path_ok(vcf_path):
+            raise ValueError("the VCF path must be absolute, bounded and contain no '..' segment")
+        run = self._query_one(
+            "SELECT sample_id, order_id, assembly, pipeline_sample_ref, requested_by FROM pipeline_runs "
+            "WHERE org_id = %s AND run_id = %s AND status = 'running'",
+            (session.org_id, run_id),
+        )
+        if run is None:
+            return None
+        sample_id, order_id, assembly, sample_ref, requested_by = run
+        row = self._query_one(
+            "SELECT o.state, " + self._CALLSET_CONSENT_OK_SQL + " FROM samples s JOIN orders o ON o.org_id = s.org_id "
+            "AND o.order_id = s.order_id WHERE s.org_id = %s AND s.sample_id = %s FOR UPDATE OF s",
+            (session.org_id, sample_id),
+        )
+        if row is None:
+            raise RuntimeError("sample disappeared while it was being locked")
+        order_state, consent_ok = row
+        now = self._clock.now()
+        end_sql = (
+            "UPDATE pipeline_runs SET status = %s, last_error_code = %s, updated_at = %s, finished_at = %s, next_attempt_at = NULL "
+            "WHERE org_id = %s AND run_id = %s AND status = 'running' RETURNING run_id"
+        )
+        if order_state in ("cancelled", "closed") or not consent_ok:
+            code = "order_cancelled" if order_state in ("cancelled", "closed") else "consent_withdrawn"
+            ended = self._query_one(end_sql, ("cancelled", code, now, now, session.org_id, run_id))
+            return None if ended is None else {"status": "cancelled", "error_code": code, "analysis_request_id": None}
+        if self._query_one(
+            "SELECT 1 FROM analysis_requests WHERE org_id = %s AND sample_id = %s AND status IN ('queued', 'dispatched')",
+            (session.org_id, sample_id),
+        ):
+            ended = self._query_one(end_sql, ("failed", "analysis_already_active", now, now, session.org_id, run_id))
+            return None if ended is None else {"status": "failed", "error_code": "analysis_already_active", "analysis_request_id": None}
+        request = self._query_one(
+            "INSERT INTO analysis_requests (org_id, sample_id, order_id, vcf_path, assembly, sample_ref, next_attempt_at, "
+            "requested_by, requested_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING request_id",
+            (session.org_id, sample_id, order_id, vcf_path, assembly, sample_ref, now, requested_by, now, now),
+        )
+        done = self._query_one(
+            "UPDATE pipeline_runs SET status = 'completed', vcf_path = %s, analysis_request_id = %s, last_error_code = NULL, "
+            "stage = 'completed', progress_pct = 100, updated_at = %s, finished_at = %s, next_attempt_at = NULL "
+            "WHERE org_id = %s AND run_id = %s AND status = 'running' RETURNING run_id",
+            (vcf_path, request[0], now, now, session.org_id, run_id),
+        )
+        if done is None:  # the run was ended between the read and the update: undo the request with the transaction
+            raise RuntimeError("pipeline run changed while it was being completed")
+        return {"status": "completed", "error_code": None, "analysis_request_id": request[0]}
 
     # ─── Soma's knowledge base (migration 0047, prototype) ──────────────────────────────────────────────────────────────────────────────
     # A hospital's own procedure documents, searched by Soma (soma-chatbot/soma/knowledge.py) for the signed-in staff member. The

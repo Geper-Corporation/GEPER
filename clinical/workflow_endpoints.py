@@ -226,6 +226,7 @@ WHAT IS DELIBERATELY NOT HERE, AND WHY — each is a card, not an oversight.
 
 from __future__ import annotations
 
+import uuid
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
@@ -239,6 +240,7 @@ from clinical.data_access import (
     AuthorizationError,
     DataAccess,
     NotFoundError,
+    PipelineRunRefusedError,
     QcCorrectionError,
     Session,
 )
@@ -815,3 +817,166 @@ def list_sample_analysis_requests(
     if rows is None:
         raise _not_found()
     return [_analysis_request_view(r) for r in rows]
+
+
+# ─── pipeline runs: FASTQ to VCF (migration 0053) ────────────────────────────
+#
+# Start analysis: a Lab technician or Interpreter asks for a QC-passed sample's sequencing files (recorded by the FASTQ scanner) to be run
+# through the FASTQ-to-VCF pipeline. Recording a run starts nothing: geper/api/pipeline_run_starter.py (a background worker) does, and
+# only where it is deployed and configured. When the pipeline finishes, the worker records the analysis request (route 4 above).
+
+
+class FastqSetView(BaseModel):
+    fastq_set_id: str
+    r1_name: str
+    r2_name: str
+    state: str
+    detected_at: str
+
+
+class PipelineRunBody(BaseModel):
+    """The body of `POST /lab/samples/{sample_id}/pipeline-runs`. Both fields are optional: without `fastq_set_id`, the newest FASTQ set
+    of the sample that was not rejected; without `assembly`, GRCh38. No sample, order or requester: the sample is the path target, its
+    order is read from it, and the requester is `session.user_id`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fastq_set_id: Optional[str] = None
+    assembly: Optional[str] = None
+
+
+class PipelineRunView(BaseModel):
+    run_id: str
+    sample_id: str
+    order_id: str
+    fastq_set_id: str
+    assembly: str
+    pipeline_sample_ref: str
+    status: str
+    attempts: int
+    next_attempt_at: Optional[str] = None
+    pipeline_run_ref: Optional[str] = None
+    stage: Optional[str] = None
+    progress_pct: Optional[float] = None
+    vcf_path: Optional[str] = None
+    analysis_request_id: Optional[str] = None
+    last_error_code: Optional[str] = None
+    requested_by: str
+    requested_at: str
+    updated_at: str
+    finished_at: Optional[str] = None
+
+
+def _plain(row) -> dict:
+    out = {}
+    for key, value in row.items():
+        if value is None or isinstance(value, (str, int, float)):
+            out[key] = value
+        elif hasattr(value, "isoformat"):
+            out[key] = value.isoformat()
+        else:
+            out[key] = str(value)
+    return out
+
+
+def _start_pipeline_run(dao: DataAccess, session: Session, sample_id: str, body: PipelineRunBody) -> JSONResponse:
+    fastq_set_id = None
+    if body.fastq_set_id is not None:
+        try:
+            fastq_set_id = uuid.UUID(body.fastq_set_id)
+        except (ValueError, AttributeError, TypeError):
+            fastq_set_id = uuid.UUID(int=0)  # matches no FASTQ set: refused as fastq_set_not_found, after the role gate
+    try:
+        row = dao.start_pipeline_run(session, _target(sample_id), fastq_set_id, body.assembly or "GRCh38")
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except PipelineRunRefusedError as exc:
+        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc), "code": exc.code})
+    return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=PipelineRunView(**_plain(row)).model_dump())
+
+
+@router.post(
+    "/samples/{sample_id}/pipeline-runs",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PipelineRunView,
+    summary="Start analysis: run a QC-passed sample's sequencing files through the pipeline (Lab technician, Interpreter)",
+    responses={
+        202: {"description": "Recorded and queued; the starter runs the pipeline. A replayed Idempotency-Key returns the first answer"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
+        409: {
+            "model": CodedErrorResponse,
+            "description": "Refused; `code` is sample_not_qc_passed, order_not_active, consent_not_active, assembly_refused, "
+            "fastq_set_not_found, fastq_set_rejected, pipeline_already_active or analysis_already_active",
+        },
+    },
+)
+def start_pipeline_run(
+    sample_id: str,
+    body: PipelineRunBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+):
+    """`DataAccess.start_pipeline_run`, under an optional Idempotency-Key (clinical/idempotency.py)."""
+    return idempotency.run(
+        dao,
+        session,
+        f"POST /lab/samples/{sample_id}/pipeline-runs",
+        idempotency_key,
+        body,
+        lambda: _start_pipeline_run(dao, session, sample_id, body),
+    )
+
+
+@router.get(
+    "/samples/{sample_id}/pipeline-runs",
+    response_model=list[PipelineRunView],
+    summary="Every pipeline run for one sample, newest first (Lab technician, Interpreter, Approver, Auditor)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
+    },
+)
+def list_sample_pipeline_runs(
+    sample_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    """`DataAccess.list_sample_pipeline_runs`, and nothing else."""
+    try:
+        rows = dao.list_sample_pipeline_runs(session, _target(sample_id))
+    except AuthorizationError:
+        raise _forbidden()
+    if rows is None:
+        raise _not_found()
+    return [PipelineRunView(**_plain(r)).model_dump() for r in rows]
+
+
+@router.get(
+    "/samples/{sample_id}/fastq-sets",
+    response_model=list[FastqSetView],
+    summary="The sequencing files found for one sample, by name, newest first (Lab technician, Interpreter, Approver, Auditor)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
+    },
+)
+def list_sample_fastq_sets(
+    sample_id: str,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+):
+    """`DataAccess.list_sample_fastq_sets`, and nothing else."""
+    try:
+        rows = dao.list_sample_fastq_sets(session, _target(sample_id))
+    except AuthorizationError:
+        raise _forbidden()
+    if rows is None:
+        raise _not_found()
+    return [FastqSetView(**_plain(r)).model_dump() for r in rows]

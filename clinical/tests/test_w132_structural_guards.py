@@ -661,6 +661,9 @@ class TestTheRouteCensus:
             ("/lab/samples/{sample_id}/analysis-requests", ("POST",)),  # staff UI route 4: ask for a sample to be analysed (migration 0044)
             ("/lab/samples/{sample_id}/analysis-requests", ("GET",)),  # staff UI route 4: a sample's analysis requests (read-only)
             ("/lab/analysis-requests/{request_id}", ("GET",)),  # staff UI route 4: one analysis request (read-only)
+            ("/lab/samples/{sample_id}/pipeline-runs", ("POST",)),  # migration 0053: Start analysis on a sample's FASTQ files
+            ("/lab/samples/{sample_id}/pipeline-runs", ("GET",)),  # migration 0053: a sample's pipeline runs (read-only)
+            ("/lab/samples/{sample_id}/fastq-sets", ("GET",)),  # migration 0053: the FASTQ files found for a sample, by name (read-only)
             # QA-BUG-002. The clinician's two decisions after a possible-duplicate 409 (register anyway / use the existing patient).
             ("/clinic/patients/duplicate-registration", ("POST",)),
             ("/clinic/patients/duplicate-resolution", ("POST",)),
@@ -920,7 +923,8 @@ class TestTheRouteCensus:
         # 197: + the three offline ticket file routes (export, import-reply, sync).
         # 201: + the four hospital-network routes (migration 0051: `GET /auth/staff-network`, the three `/admin/network-ranges`).
         # 212: 201 + 11 for staff requests (migration 0052: six /help routes and five /admin/staff-requests routes).
-        assert len(census) == 212, census
+        # 215: 212 + 3 for pipeline runs (migration 0053: start and list a sample's runs, and its FASTQ sets).
+        assert len(census) == 215, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

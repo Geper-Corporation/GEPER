@@ -1074,7 +1074,8 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0049 (GEPER support): 66 -> 69; the new ones are `support_tickets`, `support_ticket_messages` and `support_ticket_attachments`
         # and 69 -> 70 with `support_access_grants` (the hospital's grant of read access to GEPER support)
         # MIGRATION 0052 (staff requests): 71 -> 73 with `staff_requests` and `staff_request_messages`
-        assert len(tables) == 73 and {"staff_requests", "staff_request_messages"} <= set(tables) and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
+        # MIGRATION 0053 (pipeline runs): 73 -> 74 with `pipeline_runs`
+        assert len(tables) == 74 and "pipeline_runs" in tables and {"staff_requests", "staff_request_messages"} <= set(tables) and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
             for t in tables
@@ -1122,7 +1123,7 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0047: `knowledge_documents` and `knowledge_chunks` are read by both roles: two more
         # MIGRATION 0051: `staff_network_ranges` is read by both roles: one more
         # MIGRATION 0049: the four support tables are read by both roles: four more
-        assert readable == (69 if role == "web" else 68)  # MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        assert readable == (70 if role == "web" else 69)  # MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1906,6 +1907,13 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 or (relname == "staff_requests" and privilege == "UPDATE" and attname in ("status", "updated_at", "status_changed_at", "support_ticket_id", "escalated_at"))
             ):
                 continue  # MIGRATION 0052: two NEW tables: both roles read and insert; only a request's status and hand-off columns change, nothing is deleted
+            if relname == "pipeline_runs" and (
+                (attname is None and privilege in ("SELECT", "INSERT"))
+                or (privilege == "UPDATE" and attname in (
+                    "status", "attempts", "next_attempt_at", "pipeline_run_ref", "stage", "progress_pct", "vcf_path",
+                    "analysis_request_id", "last_error_code", "updated_at", "finished_at"))
+            ):
+                continue  # MIGRATION 0053: a NEW table: both roles read and insert, and update the status and progress columns only
             if relname == "support_access_grants" and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (privilege == "UPDATE" and attname in ("ended_at", "ended_by_kind", "ended_by_user", "end_reason"))

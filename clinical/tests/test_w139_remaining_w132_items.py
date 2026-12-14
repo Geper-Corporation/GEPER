@@ -235,6 +235,9 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", {"vcf_path": "/x.vcf", "assembly": "GRCh38", "sample_ref": "S"}),  # staff UI route 4
     ("GET", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", None),  # staff UI route 4 (read-only)
     ("GET", f"/lab/analysis-requests/{_UNKNOWN_UUID}", None),  # staff UI route 4 (read-only)
+    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", {}),  # migration 0053: Start analysis
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", None),  # migration 0053 (read-only)
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/fastq-sets", None),  # migration 0053 (read-only)
     # Genome Analysis, Phase 1: the two read-only staff genome routes.
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes", None),
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes/{_UNKNOWN_UUID}", None),
@@ -1889,7 +1892,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
         # 162: 159 + the three hospital-network routes (migration 0051).
         # 156: 146 + the ten GEPER support routes (migration 0049, `/admin/support`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 173, "a staff route left the list without being probed"
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 176, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1924,7 +1927,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1384, observed  # 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1408, observed  # 176 x 8 (+3 pipeline-run routes, migration 0053); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2153,7 +2156,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 # (like every cross-tenant read) never distinguishes "absent" from "someone else's".
                 assert response.status_code == 200, (path, response.text)
                 assert response.json() == [], (path, response.text)
-            elif path.endswith("/analysis-requests"):
+            elif path.endswith(("/analysis-requests", "/pipeline-runs", "/fastq-sets")):
                 # Staff UI route 4: analysis requests are read by Lab technician, Interpreter, Approver and Auditor; this caller
                 # (Administrator, Orderer) is authenticated with the wrong role -- the role 403, not the anonymous refusal.
                 assert response.status_code == 403, (path, response.text)

@@ -411,6 +411,9 @@ NO_RESOURCE_ID = {
     # staff UI route 4: the sender's claim is a sweep over the due requests of one organisation (each one it then sends is audited
     # with its own id by record_analysis_request_outcome).
     "claim_due_analysis_requests",
+    # migration 0053: the pipeline starter's claim is the same kind of sweep (each run it then starts is audited with its own id by
+    # record_pipeline_run_outcome).
+    "claim_due_pipeline_runs",
     "list_staff_users",
     # Reads the caller's own organisation; the org is already recorded as the
     # audit row's org_id, and the return is a dict of fields, not an id.

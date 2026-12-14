@@ -232,6 +232,8 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "support_access_grants": {"granted_at": "2026-08-01T12:00:00+00", "expires_at": "2026-08-01T16:00:00+00"},
     # MIGRATION 0050 (ask an Administrator): a thread entry is a reply with a body (the `kind_whole` CHECK relates columns the seeding leaves NULL)
     "staff_request_messages": {"kind": "reply", "body": "seed reply", "author_side": "sender"},
+    # MIGRATION 0053 (pipeline runs): the pipeline's sample name has a fixed shape
+    "pipeline_runs": {"pipeline_sample_ref": "GEPER-seed"},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

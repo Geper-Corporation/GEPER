@@ -83,6 +83,87 @@ def run_document(kind: str) -> dict:
     return doc
 
 
+class _DemoPipeline:
+    """DEMO ONLY: answers like kim_pipeline's API, moving one stage per poll, and writes a synthetic VCF when it finishes."""
+
+    STAGES = ("fastq_validation", "qc", "alignment", "variant_calling", "annotation", "reporting")
+    PCT = {"fastq_validation": 10.0, "qc": 20.0, "alignment": 50.0, "variant_calling": 70.0, "annotation": 85.0, "reporting": 95.0}
+
+    def __init__(self, out_dir, vcf_text):
+        self.runs, self.out, self.vcf_text = {}, out_dir, vcf_text
+
+    def __call__(self, method, url, headers, body):
+        path = url.split("://", 1)[1].split("/", 1)[1]
+        if method == "POST" and path == "api/v1/pipeline/start":
+            run_id = uuid.uuid4().hex
+            self.runs[run_id] = {"i": -1, "sample": body["sample_id"], "status": "pending"}
+            return 202, {"run_id": run_id, "status": "pending"}
+        run_id = path.split("/")[3]
+        run = self.runs.get(run_id)
+        if run is None:
+            return 404, None
+        if method == "DELETE":
+            run["status"] = "cancelled"
+            return 200, {"run_id": run_id, "status": "deleted"}
+        if run["status"] in ("pending", "running"):
+            run["i"] += 1
+            if run["i"] >= len(self.STAGES):
+                vcf = self.out / f"{run_id}.vcf"
+                vcf.write_text(self.vcf_text, encoding="utf-8")
+                run.update(status="completed", vcf_path=str(vcf))
+            else:
+                run["status"] = "running"
+        stage = self.STAGES[min(max(run["i"], 0), len(self.STAGES) - 1)]
+        answer = {"run_id": run_id, "status": run["status"], "stage": stage,
+                  "progress_pct": 100.0 if run["status"] == "completed" else self.PCT[stage]}
+        if run.get("vcf_path"):
+            answer["vcf_path"] = run["vcf_path"]
+        return 200, answer
+
+
+def _start_demo_pipeline(dsn, org_id, work, vcf_text, vcf_path, vcf_hash, run_document):
+    """DEMO ONLY. Runs the REAL pipeline-run starter (geper/api/pipeline_run_starter.py) every few seconds on its own database
+    connection, against the stand-in pipeline above; and stands in for the Bij AI service: an analysis request the starter records is
+    turned into a draft report straight away (the real sender would send it to the service)."""
+    import threading
+
+    import psycopg
+
+    from clinical.data_access import DataAccess
+    from geper.api.pipeline_run_starter import PipelineRunStarter
+
+    wconn = psycopg.connect(dsn, autocommit=False, connect_timeout=10)
+    wdao = DataAccess(wconn)
+    (work / "pipeline-out").mkdir(exist_ok=True)
+    (work / "vcf").mkdir(exist_ok=True)
+    starter = PipelineRunStarter(
+        wdao, "http://demo-pipeline.invalid", "demo", {"GRCh38": str(work / "GRCh38.fa"), "GRCh37": str(work / "GRCh37.fa")},
+        work / "vcf", transport=_DemoPipeline(work / "pipeline-out", vcf_text),
+    )
+
+    def interpret_waiting():
+        system = wdao._create_system_session(org_id)
+        for request in wdao.claim_due_analysis_requests(system):
+            result = wdao.record_pipeline_result(system, request["sample_id"], str(vcf_path), vcf_hash, run_document("pathogenic"))
+            wdao.record_analysis_request_outcome(system, request["request_id"], "dispatched", submission_id=f"demo-{request['request_id']}")
+            wdao.record_analysis_request_outcome(system, request["request_id"], "completed", interpretation_id=result.interpretation_id)
+        wconn.commit()
+
+    def loop():
+        while True:
+            try:
+                starter.run_once()
+                wconn.commit()
+                interpret_waiting()
+            except Exception as exc:  # a demo pass that fails is shown and the loop goes on
+                wconn.rollback()
+                print(f"  demo pipeline pass failed: {type(exc).__name__}: {exc}", flush=True)
+            threading.Event().wait(4)
+
+    starter.data_access.list_active_organisation_ids = lambda: [org_id]
+    threading.Thread(target=loop, name="demo-pipeline", daemon=True).start()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8800)
@@ -206,6 +287,13 @@ def main() -> int:
             if reach >= 3:
                 dao.record_qc(sess["lab"], sample_id, "passed")
                 conn.commit()
+                # the sequencer's files, as the FASTQ scanner would record them (no file is read: the pipeline is a stand-in)
+                fastq = work / "fastq" / str(org_id) / "incoming"
+                r1 = fastq / f"{sample_id}_L001_R1_001.fastq.gz"
+                dao.record_fastq_set(dao._create_system_session(org_id), sample_id, str(r1), str(r1).replace("_R1_", "_R2_"),
+                                     hashlib.sha256(f"r1{sample_id}".encode()).hexdigest(),
+                                     hashlib.sha256(f"r2{sample_id}".encode()).hexdigest(), t0)
+                conn.commit()
             if reach >= 4:
                 result = record_result(sample_id, result_kind)
                 entry["report_id"] = str(result.report_id)
@@ -240,6 +328,8 @@ def main() -> int:
                 conn.rollback()
                 raise HTTPException(409, f"{type(exc).__name__}: {exc}") from None
             return {"report_id": str(result.report_id), "interpretation_id": str(result.interpretation_id)}
+
+        _start_demo_pipeline(dsn, org_id, work, VCF_TEXT, vcf_path, vcf_hash, run_document)
 
         @demo.get("/info")
         def info():

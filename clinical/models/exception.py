@@ -146,6 +146,10 @@ class ExceptionReasonCode(str, enum.Enum):
     VCF_PATH_NOT_A_VCF = "vcf_path_not_a_vcf"
     VCF_PATH_NOT_A_FILE = "vcf_path_not_a_file"
 
+    # Migration 0053: the FASTQ-to-VCF pipeline refused a run, the run failed, or its VCF could not be put in the organisation's VCF
+    # directory. A person looks at the sequencing data or the pipeline; nothing retries it automatically.
+    PIPELINE_RUN_FAILED = "pipeline_run_failed"
+
 
 # Reason code to owner mapping (immutable after creation)
 REASON_CODE_TO_OWNER = {
@@ -190,6 +194,7 @@ REASON_CODE_TO_OWNER = {
     ExceptionReasonCode.VCF_PATH_OUTSIDE_ORGANISATION_DIRECTORY: "lab_operator",
     ExceptionReasonCode.VCF_PATH_NOT_A_VCF: "lab_operator",
     ExceptionReasonCode.VCF_PATH_NOT_A_FILE: "lab_operator",
+    ExceptionReasonCode.PIPELINE_RUN_FAILED: "lab_operator",
 }
 
 # Reason code to category mapping (immutable after creation)
@@ -247,6 +252,7 @@ REASON_CODE_TO_CATEGORY = {
     ExceptionReasonCode.VCF_PATH_OUTSIDE_ORGANISATION_DIRECTORY: ExceptionCategory.VALIDATION_FAILURE,
     ExceptionReasonCode.VCF_PATH_NOT_A_VCF: ExceptionCategory.VALIDATION_FAILURE,
     ExceptionReasonCode.VCF_PATH_NOT_A_FILE: ExceptionCategory.VALIDATION_FAILURE,
+    ExceptionReasonCode.PIPELINE_RUN_FAILED: ExceptionCategory.INTERPRETATION_FAILURE,
 }
 
 

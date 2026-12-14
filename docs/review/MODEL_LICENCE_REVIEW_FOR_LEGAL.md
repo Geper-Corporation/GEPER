@@ -1,5 +1,7 @@
 # Model, data and package licence review: facts and questions for Legal
 
+> **Update 2026-12-14 (SpliceFormer):** GEPER now pins SpliceFormer at commit `24c0d2fef64bbd5cee3bd09222c432c97a0c9827` ("Create LICENSE", 2024-12-18), where the author's MIT licence is present. The ten checkpoints are byte-identical to the earlier pin `2c225dc23794007d7fc0db6b710b5addf2330303` (tag v1.0.0, no licence file). The SpliceFormer question below is answered by that licence unless counsel reads the weights differently.
+
 Prepared by closure worker W4 (an automated engineering agent), 2026-11-29, for the person responsible for legal review of GEPER's third-party
 models, data files and packages.
 

@@ -19,7 +19,7 @@ import pytest
 from pipeline.models import checkpoint_integrity as integrity
 
 # Independent statements of what was verified live on 2026-11-28 (git ls-remote / HuggingFace API / PyPI JSON API).
-SPLICEFORMER_COMMIT = "2c225dc23794007d7fc0db6b710b5addf2330303"
+SPLICEFORMER_COMMIT = "24c0d2fef64bbd5cee3bd09222c432c97a0c9827"
 RNA_FM_REVISION = "91d4a46d28d8054a7b429955e8fc0c253ba0afd6"
 SPIP_COMMIT = "cae95fe0ee7a2602630b7a4eacbf7cfa0e1763f0"
 MMSPLICE_VERSION = "2.4.0"
@@ -65,7 +65,8 @@ def test_each_of_the_four_families_records_an_immutable_identifier_a_date_a_meth
     assert reference["identifier"] == identifier
     assert reference["evidence_class"] == evidence_class
     assert reference["source_url"].startswith("https://")
-    assert reference["retrieved_on"] == "2026-11-28"
+    # SpliceFormer moved to its MIT-licence commit on 2026-12-14 (same bytes); the others were retrieved on 2026-11-28.
+    assert reference["retrieved_on"] == ("2026-12-14" if artifact_id.startswith("spliceformer.") else "2026-11-28")
     assert len(reference["verification_method"]) > 80  # a real description, not a placeholder
 
 
@@ -195,7 +196,8 @@ def test_an_entry_without_a_pinned_reference_block_still_validates_for_the_other
         "master",
         "HEAD",
         "",
-        "2c225dc",
+        "24c0d2f",
+        "2c225dc23794007d7fc0db6b710b5addf2330303",
         SPLICEFORMER_COMMIT.upper(),
         "g" * 40,
         "a" * 40,

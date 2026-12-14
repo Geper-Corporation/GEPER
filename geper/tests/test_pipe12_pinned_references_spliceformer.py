@@ -21,7 +21,7 @@ from pipeline.models import checkpoint_integrity as integrity
 from pipeline.models.spliceformer import loader
 from utils.auto_install import PackageCheckStatus
 
-COMMIT = "2c225dc23794007d7fc0db6b710b5addf2330303"  # independent statement of the pin
+COMMIT = "24c0d2fef64bbd5cee3bd09222c432c97a0c9827"  # independent statement of the pin
 CHECKPOINT = "transformer_encoder_40k_171022_0"
 GEPER_ROOT = Path(__file__).resolve().parents[1]
 GOOD = b"pinned weights " * 200
@@ -156,7 +156,8 @@ UNAPPROVED = [
     "master",
     "HEAD",
     "875b6a004b13bde0718f22a887bd3a5a812a1832",  # the real current tip of upstream main: a valid commit, but not approved
-    "2c225dc",  # abbreviated
+    "24c0d2f",  # abbreviated
+    "2c225dc23794007d7fc0db6b710b5addf2330303",  # the earlier pin (tag v1.0.0, no LICENSE file)
     COMMIT.upper(),
     COMMIT[:-1] + "g",  # not hex
     COMMIT + "0",  # 41 chars

@@ -1,6 +1,6 @@
 ---
 title: Report, PDF and sign-off problems
-status: draft
+status: approved
 ---
 
 # Report, PDF and sign-off problems

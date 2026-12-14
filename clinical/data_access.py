@@ -537,10 +537,11 @@ PORTAL_PROGRESS_MESSAGES = {
     "in_review": "The analysis is complete and is being reviewed by the clinical team.",
     "awaiting_release": "Your report has been approved and is waiting to be released to you.",
     "ready": "Your report is ready.",
+    "withdrawn": "A report for this test was withdrawn. Your hospital will contact you about what happens next.",
 }
 
 
-def describe_order_progress(stages: list[dict[str, str]]) -> dict[str, Any]:
+def describe_order_progress(stages: list[dict[str, str]], withdrawn: bool = False) -> dict[str, Any]:
     """
     WHERE THE ORDER IS, in one place, from the six derived stages and nothing else (a PURE FUNCTION: no session, no clock, no row).
 
@@ -564,6 +565,9 @@ def describe_order_progress(stages: list[dict[str, str]]) -> dict[str, Any]:
         situation, stage = "awaiting_analysis", "analysis"
     elif state["review"] != "completed":
         situation, stage = "in_review", "review"
+    elif state["report"] != "completed" and withdrawn:
+        # a report the patient was given was withdrawn and nothing has replaced it: not "waiting to be released"
+        situation, stage = "withdrawn", "report"
     elif state["report"] != "completed":
         situation, stage = "awaiting_release", "report"
     else:
@@ -572,7 +576,7 @@ def describe_order_progress(stages: list[dict[str, str]]) -> dict[str, Any]:
         "current_stage": stage,
         "situation": situation,
         "message": PORTAL_PROGRESS_MESSAGES[situation],
-        "attention": "failed" if situation == "qc_failed" else "none",
+        "attention": "failed" if situation in ("qc_failed", "withdrawn") else "none",
     }
 
 
@@ -5444,6 +5448,77 @@ class DataAccess:
             )
         return login_id
 
+    # ── The patient's own "forgot my password": an e-mailed code proves the mailbox, then the patient chooses a new password ────────────
+    #
+    # The code itself lives in `clinical/sign_in_code.py` (the same store, throttle and single use as the sign-in code); these two methods
+    # are the credential side. Both run on the AUTHENTICATOR connection. Neither returns or logs a hash or a code.
+
+    @auditable(
+        action="patient_password_reset_code_requested",
+        resource_type="patient_login",
+        requires_session=False,
+        auditable=False,
+        reason="reads only; the route decides whether a code is sent and the completion writes the audit row",
+    )
+    def patient_reset_accounts(self, email: Any) -> List[Dict[str, Any]]:
+        """The usable patient credentials with this address (case and surrounding space ignored), in active organisations, at most
+        LOGIN_RESOLUTION_BUDGET. An unusable address is an empty list. The route answers the same whatever this returns."""
+        self._require_authenticator("patient_reset_accounts")
+        address = email.strip() if isinstance(email, str) else ""
+        if not (0 < len(address) <= 320) or "\x00" in address:
+            return []
+        rows = self._query(
+            "SELECT l.patient_login_id, l.org_id, l.email, o.name "
+            "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
+            "WHERE lower(btrim(l.email)) = lower(%s) AND NOT l.disabled AND o.status = 'active' AND NOT o.disabled "
+            "ORDER BY l.org_id, l.patient_login_id LIMIT %s",
+            (address, LOGIN_RESOLUTION_BUDGET),
+        )
+        return [{"patient_login_id": r[0], "org_id": r[1], "email": r[2], "org_name": r[3]} for r in rows]
+
+    @auditable(
+        action="patient_password_reset_by_code",
+        resource_type="patient_login",
+        requires_session=False,
+        auditable=False,
+        reason="writes its own `patient_password_reset_by_code` row, in the same transaction, with the credential's own organisation",
+    )
+    @transactional
+    def reset_own_patient_password_by_code(
+        self, patient_login_id: uuid.UUID, org_id: uuid.UUID, new_password: str, ip_address: Optional[str] = None
+    ) -> None:
+        """
+        The patient, having proved the account's mailbox with a code, sets a NEW password of their own choosing. The policy applies with the
+        account's own address as context; the lockout is cleared, `password_reset_required` is cleared (the patient chose it), and EVERY live
+        session of the credential ends. No session is opened: the patient signs in afterwards. AUTHENTICATOR.
+        """
+        self._require_authenticator("reset_own_patient_password_by_code")
+        _bound_text(new_password, "password", 1024)
+        row = self._query_one(
+            "SELECT 1 FROM patient_logins WHERE patient_login_id = %s AND org_id = %s AND NOT disabled", (patient_login_id, org_id)
+        )
+        if row is None:
+            raise NotFoundError("not_available")
+        new_hash = self._hash_new_password(new_password, org_id=org_id, patient_login_id=patient_login_id)
+        now = self._clock.now()
+        self._execute(
+            "UPDATE patient_logins SET password_hash = %s, password_changed_at = %s, password_reset_required = FALSE, "
+            "    failed_login_attempts = 0, locked_until = NULL, updated_at = %s "
+            "WHERE patient_login_id = %s AND org_id = %s",
+            (new_hash, now, now, patient_login_id, org_id),
+        )
+        if self._tenant_mode == "legacy":
+            self._execute(
+                "UPDATE patient_sessions SET terminated_at = %s, terminated_by = %s "
+                "WHERE patient_login_id = %s AND org_id = %s AND terminated_at IS NULL",
+                (now, patient_login_id, patient_login_id, org_id),
+            )
+        else:
+            self._execute("SELECT public.auth_patient_sessions_end_login(%s, %s, NULL)", (patient_login_id, org_id))
+        self._audit(
+            "patient_password_reset_by_code", org_id, None, {"patient_login_id": str(patient_login_id), "self_service": True}, ip_address
+        )
+
     @auditable(
         action="user_created",
         resource_type="user",
@@ -9586,7 +9661,7 @@ class DataAccess:
         rows = self._query(
             "SELECT o.order_id, o.created_at, o.placed_at, o.cancelled_at, "
             "       sm.total, sm.qc_pending, sm.qc_passed, sm.qc_failed, sm.first_received_at, sm.last_qc_at, "
-            "       an.interpretations, an.reports_total, an.reports_signed_off, an.reports_released, o.cancellation_reason "
+            "       an.interpretations, an.reports_total, an.reports_signed_off, an.reports_released, o.cancellation_reason, an.reports_ever_released "
             "FROM orders o "
             "JOIN patients p ON p.patient_id = o.patient_id AND p.org_id = o.org_id "
             "LEFT JOIN LATERAL ("
@@ -9610,7 +9685,12 @@ class DataAccess:
             "                             AND re.consumer = 'patient_portal') "
             # DATA-16 / RPT-19: a WITHDRAWN report is not a released report to its patient, so the `report` stage must not
             # read `completed` on its account (same text as the shared report statement's projection).
-            "               AND NOT " + _PORTAL_REPORT_WITHDRAWN_SQL + ") AS reports_released "
+            "               AND NOT " + _PORTAL_REPORT_WITHDRAWN_SQL + ") AS reports_released, "
+            # Reports EVER given to the patient (a release event, tombstoned or not). With none current (`reports_released` 0) the one the
+            # patient was given has been withdrawn: the order must not read "waiting to be released" on its account.
+            "           count(DISTINCT rep.id) FILTER (WHERE EXISTS (SELECT 1 FROM release_events rw2 "
+            "                            WHERE rw2.org_id = rep.org_id AND rw2.report_id = rep.id AND rw2.consumer = 'patient_portal')"
+            "           ) AS reports_ever_released "
             "      FROM samples s2 "
             "      JOIN sequencing_runs r ON r.org_id = s2.org_id AND r.sample_id = s2.sample_id "
             "      JOIN vcfs v            ON v.org_id = r.org_id  AND v.sequencing_run_id = r.id "
@@ -9645,7 +9725,9 @@ class DataAccess:
                     # Why the hospital cancelled it, in words it chose for the patient; None when none was recorded.
                     "cancellation_reason": r[14],
                     "stages": stages,
-                    "progress": describe_order_progress(stages),
+                    "progress": describe_order_progress(stages, withdrawn=bool(r[15]) and not (r[13] or 0)),
+                    # a report released to the patient was later withdrawn, and no current one has replaced it yet
+                    "report_withdrawn": bool(r[15]) and not (r[13] or 0),
                     # The two times a patient can be told that are recorded as such: when the first sample arrived and when its last
                     # QC verdict was recorded (None until then). No time is inferred for a stage that has none.
                     "sample_received_at": r[8],
@@ -25844,6 +25926,26 @@ class DataAccess:
             raise ConsentOrOrderBlocksReportError(
                 "Consent for this report was withdrawn; it cannot be approved or released."
             )
+
+    @auditable(
+        action="patient_report_notice_targets_read",
+        resource_type="report",
+        requires_session=True,
+        auditable=False,
+        reason="read only, right after the audited release, to address the 'report ready' email (clinical/patient_notices.py)",
+    )
+    @transactional
+    def patient_report_notice_targets(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
+        """The released report's patient's own enabled portal sign-in addresses, and the hospital's name. Approver (the releaser)."""
+        self._require_role(session, "Approver")
+        patient_id = self._report_patient_id(session, report_id)
+        if patient_id is None:
+            return {"addresses": [], "organisation_name": None}
+        rows = self._query(
+            "SELECT email FROM patient_logins WHERE org_id = %s AND patient_id = %s AND NOT disabled", (session.org_id, patient_id)
+        )
+        org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+        return {"addresses": [r[0] for r in rows], "organisation_name": org[0] if org else None}
 
     def _report_patient_id(self, session: Session, report_id: uuid.UUID) -> Optional[uuid.UUID]:
         row = self._query_one(

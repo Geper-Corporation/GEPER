@@ -176,6 +176,8 @@ AUTH_RUN = frozenset(
         "begin_second_factor_enrolment",
         "complete_second_factor_enrolment",
         "change_own_patient_password",
+        "patient_reset_accounts",
+        "reset_own_patient_password_by_code",
     }
 )  # fmt: skip  -- production runs these on the authenticator connection (clinical/credential_endpoints.py), whose reach is NOT tenant-bound
 

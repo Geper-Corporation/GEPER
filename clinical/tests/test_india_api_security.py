@@ -45,6 +45,8 @@ PUBLIC = {
     ("GET", "/portal/oauth/providers"): "which outside sign-ins are offered",
     ("GET", "/portal/oauth/{provider}/start"): "starts an outside sign-in (redirect)",
     ("GET", "/portal/oauth/{provider}/callback"): "the outside provider's way back (state cookie checked)",
+    ("POST", "/portal/password-reset"): "emails a reset code if the address has an account (same answer and a challenge cookie either way)",
+    ("POST", "/portal/password-reset/complete"): "redeems the e-mailed reset code (the challenge cookie is the credential)",
     # authorised by a single-use token in the body, not by a session: the caller has no session yet
     ("POST", "/auth/activate/begin"): "invitation token",
     ("POST", "/auth/activate/complete"): "invitation token",

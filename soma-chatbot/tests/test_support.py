@@ -117,11 +117,17 @@ class HelpNoteTests(unittest.TestCase):
         self.assertEqual(support.find_help("the and of", self.drafts), [])
 
     def test_tool_numbers_passages_and_says_when_they_are_drafts(self):
+        # The shipped notes are approved; mark copies as drafts to check the warning.
+        as_drafts = [dict(p, status="draft") for p in self.drafts]
         with support.turn(False):
-            text = support.search_geper_help("locked out password", self.drafts)
+            text = support.search_geper_help("locked out password", as_drafts)
             numbered = support.turn_help()
         self.assertIn("[H1]", text)
         self.assertIn("DRAFTS", text)
+        with support.turn(False):
+            approved_text = support.search_geper_help("locked out password", support.load_help(include_drafts=False))
+        self.assertIn("[H1]", approved_text)
+        self.assertNotIn("DRAFTS", approved_text)
         self.assertIn("H1", numbered)
         self.assertEqual(support.validate_help_citations("Unlock it [H1] [H7].", numbered).split("\n")[0],
                          "Unlock it [H1].")

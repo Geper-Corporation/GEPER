@@ -38,7 +38,7 @@ def stack():
 def cast(stack):
     a1 = stack.admin("fc-one")
     a2 = stack.admin("fc-two")
-    return a1, a2, stack.operator(a1, a2, "fc-op")
+    return a1, a2, stack.operator(a1, a2, "fc-op", role="support_admin")  # sets up hospitals: a support admin (0054)
 
 
 def digest(su):
@@ -51,7 +51,7 @@ def digest(su):
 
 def forged_for(op) -> PlatformSession:
     return PlatformSession(
-        operator_id=op.operator_id, role="operator_admin", session_id=uuid.uuid4(), token_hash=token_hash(new_token())
+        operator_id=op.operator_id, role="support_admin", session_id=uuid.uuid4(), token_hash=token_hash(new_token())
     )
 
 
@@ -81,7 +81,7 @@ def mutator_calls(ctx):
         ),
         ("revoke_invitation", lambda a, s: a.revoke_invitation(s, org, inv)),
         ("resend_invitation", lambda a, s: a.resend_invitation(s, org, inv, None, "123456")),
-        ("propose_operator", lambda a, s: a.propose_operator(s, "f@platform.test", "F", "operator", "123456")),
+        ("propose_operator", lambda a, s: a.propose_operator(s, "f@platform.test", "F", "support_agent", "123456")),
         ("approve_operator", lambda a, s: a.approve_operator(s, target, "123456")),
         ("issue_activation_code", lambda a, s: a.issue_activation_code(s, target, "123456")),
         ("set_operator_disabled", lambda a, s: a.set_operator_disabled(s, target, True, "r", "123456")),
@@ -244,7 +244,7 @@ class TestDatabaseLayer:
                 (uuid.uuid4(), token_hash(new_token())),
             ),
             (
-                "SELECT platform_operator_propose('u@platform.test', 'U', 'operator', 'unissued$0123456789012345678', now() + interval '1 day')",
+                "SELECT platform_operator_propose('u@platform.test', 'U', 'support_agent', 'unissued$0123456789012345678', now() + interval '1 day')",
                 (),
             ),
             ("SELECT platform_operator_approve(%s)", (uuid.uuid4(),)),
@@ -303,7 +303,7 @@ class TestDatabaseLayer:
         self, stack, cast
     ):
         a1, a2, _ = cast
-        victim = stack.operator(a1, a2, "disabled-midway", role="operator")
+        victim = stack.operator(a1, a2, "disabled-midway", role="support_admin")
         token = login_token(victim)
         before = digest(stack.su)
         with stack.access() as access:
@@ -337,7 +337,7 @@ class TestDatabaseLayer:
         def no_bind(self, token_text):
             session = PlatformSession(
                 operator_id=op.operator_id,
-                role="operator_admin",
+                role="support_admin",
                 session_id=uuid.uuid4(),
                 token_hash=token_hash(new_token()),
             )
@@ -376,7 +376,7 @@ class TestDatabaseLayer:
             (
                 "post",
                 "/platform/operators",
-                {"email": "nb@platform.test", "display_name": "N", "role": "operator", "totp_code": "1"},
+                {"email": "nb@platform.test", "display_name": "N", "role": "support_agent", "totp_code": "1"},
             ),
             ("post", f"/platform/operators/{ctx['target']}/approval", {"totp_code": "1"}),
             (
@@ -417,7 +417,7 @@ class TestDatabaseLayer:
         @contextmanager
         def no_bind(self, token_text):
             session = PlatformSession(
-                operator_id=op.operator_id, role="operator", session_id=uuid.uuid4(), token_hash=token_hash(new_token())
+                operator_id=op.operator_id, role="support_agent", session_id=uuid.uuid4(), token_hash=token_hash(new_token())
             )
             self._conn.rollback()
             self._active = session

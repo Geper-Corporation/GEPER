@@ -146,7 +146,7 @@ class ExceptionReasonCode(str, enum.Enum):
     VCF_PATH_NOT_A_VCF = "vcf_path_not_a_vcf"
     VCF_PATH_NOT_A_FILE = "vcf_path_not_a_file"
 
-    # Migration 0054: the FASTQ-to-VCF pipeline refused a run, the run failed, or its VCF could not be put in the organisation's VCF
+    # Migration 0057: the FASTQ-to-VCF pipeline refused a run, the run failed, or its VCF could not be put in the organisation's VCF
     # directory. A person looks at the sequencing data or the pipeline; nothing retries it automatically.
     PIPELINE_RUN_FAILED = "pipeline_run_failed"
     # The pipeline's own QC failed the FASTQ files although the lab's QC passed the sample: nothing is interpreted until a person has

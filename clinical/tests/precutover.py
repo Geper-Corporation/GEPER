@@ -36,6 +36,12 @@ ROLLBACK_0049 = ROLLBACK_0023.with_name("0049_support_tickets.rollback.sql")
 ROLLBACK_0052 = ROLLBACK_0023.with_name("0052_staff_requests.rollback.sql")
 # MIGRATION 0053 (support actions) references `support_tickets` and `support_access_grants`, so it is rolled back before 0049 too.
 ROLLBACK_0053 = ROLLBACK_0023.with_name("0053_support_access_actions.rollback.sql")
+# MIGRATION 0054 (support team roles) redefines functions of 0024 to 0053, so it is rolled back first of all.
+ROLLBACK_0054 = ROLLBACK_0023.with_name("0054_support_team_roles.rollback.sql")
+# MIGRATION 0055 (hospital setup for support admins) replaces 0054's permission table, so it is rolled back before 0054.
+ROLLBACK_0055 = ROLLBACK_0023.with_name("0055_hospital_setup_support_admins.rollback.sql")
+# MIGRATION 0056 (staff alerts) is the newest, so it is rolled back first.
+ROLLBACK_0056 = ROLLBACK_0023.with_name("0056_staff_alerts.rollback.sql")
 
 
 # MIGRATIONS 0029-0031 (guardian consent, request periods, breach ledger) are newer than the cutover, so the snapshot the 0023 rollback restores
@@ -68,7 +74,13 @@ $$;
 
 def sql() -> str:
     return (
-        ROLLBACK_0053.read_text(encoding="utf-8")
+        ROLLBACK_0056.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0055.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0054.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0053.read_text(encoding="utf-8")
         + "\n"
         + ROLLBACK_0052.read_text(encoding="utf-8")
         + "\n"

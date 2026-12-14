@@ -623,8 +623,8 @@ def operator_activate(w: World, op: Operator) -> None:
     r = c.get("/platform/auth/me")
     check(
         f"A.{op.label}.7",
-        r.status == 200 and r.json.get("role") == "operator_admin" and r.json.get("email") == op.email,
-        f"{op.label}: /platform/auth/me names the operator_admin",
+        r.status == 200 and r.json.get("role") == "support_admin" and r.json.get("email") == op.email,
+        f"{op.label}: /platform/auth/me names the support admin",
         r.text[:100],
     )
 
@@ -3077,25 +3077,25 @@ def scenario_g(w: World) -> None:
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
-# P: operator management (propose / approve by a different operator_admin, activation, plain operator limits, disable)
+# P: operator management (propose / approve by a different operator_admin, activation, support agent limits, disable)
 # ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
 
 def scenario_p(w: World) -> None:
     section(
-        "P: operator management: a third operator is proposed by one operator_admin and approved by ANOTHER; a plain operator's limits; disabling"
+        "P: operator management: a third operator is proposed by one support admin and approved by ANOTHER; a support agent's limits; disabling"
     )
     op1, op2 = w.ops
     email = f"operator.three.{RUN}@{SYNTH}"
     r = op1.client.post(
         "/platform/operators",
-        {"email": email, "display_name": "Operator Three (synthetic)", "role": "operator", "totp_code": op1.totp},
+        {"email": email, "display_name": "Operator Three (synthetic)", "role": "support_agent", "totp_code": op1.totp},
     )
     new_id = (r.json or {}).get("operator_id", "")
     check(
         "P.1",
         r.status == 201 and r.json.get("status") == "pending_activation",
-        "operator_admin 1 proposes a plain operator: 201 pending_activation, and no activation code is issued",
+        "support admin 1 proposes a support agent: 201 pending_activation, and no activation code is issued",
         f"{r.status} {r.text[:80]}",
     )
     r = op1.client.post(f"/platform/operators/{new_id}/approval", {"totp_code": op1.totp})
@@ -3113,13 +3113,13 @@ def scenario_p(w: World) -> None:
         f"{r.status} {r.detail()}",
     )
     r = op2.client.post(f"/platform/operators/{new_id}/approval", {"totp_code": op2.totp})
-    check("P.4", r.status == 204, "the OTHER operator_admin approves: 204", f"{r.status} {r.detail()}")
+    check("P.4", r.status == 204, "the OTHER support admin approves: 204", f"{r.status} {r.detail()}")
     r = op2.client.post(f"/platform/operators/{new_id}/activation-code", {"totp_code": op2.totp})
     code = reg((r.json or {}).get("activation_code"))
     check(
         "P.5",
         r.status == 201 and bool(code) and r.headers.get("cache-control") == "no-store",
-        "an operator_admin issues the activation code (shown once, no-store)",
+        "a support admin issues the activation code (shown once, no-store)",
         f"{r.status} {r.detail()}",
     )
     op3 = Operator("op3", email, new_id, code or "", w.platform_url)
@@ -3148,33 +3148,33 @@ def scenario_p(w: World) -> None:
     r = op3.client.get("/platform/operators")
     check(
         "P.7",
-        r.status == 403 and r.detail() == "forbidden",
-        "a plain operator cannot list operators: 403 forbidden",
+        r.status == 403 and r.detail() == "role_not_permitted",
+        "a support agent cannot list operators: 403 role_not_permitted",
         f"{r.status} {r.detail()}",
     )
     r = op3.client.post(
         "/platform/operators",
-        {"email": f"x.{RUN}@{SYNTH}", "display_name": "x", "role": "operator", "totp_code": op3.totp},
+        {"email": f"x.{RUN}@{SYNTH}", "display_name": "x", "role": "support_agent", "totp_code": op3.totp},
     )
-    check("P.8", r.status == 403, "a plain operator cannot propose operators: 403", f"{r.status} {r.detail()}")
+    check("P.8", r.status == 403, "a support agent cannot propose operators: 403", f"{r.status} {r.detail()}")
     r = op3.client.get("/platform/organisations?limit=5")
     check(
         "P.9",
         r.status == 200,
-        "a plain operator can read the organisation list (operator acts on hospitals need no operator_admin)",
+        "a support agent can read the organisation list (operator acts on hospitals need no support admin)",
         str(r.status),
     )
     r = op1.client.post(
         f"/platform/operators/{op1.operator_id}/disabled", {"disabled": True, "reason": "self", "totp_code": op1.totp}
     )
-    check("P.10", r.status == 403, "an operator_admin cannot disable themselves: 403", f"{r.status} {r.detail()}")
+    check("P.10", r.status == 403, "a support admin cannot disable themselves: 403", f"{r.status} {r.detail()}")
     r = op1.client.post(
         f"/platform/operators/{new_id}/disabled", {"disabled": True, "reason": "WP6b scenario P", "totp_code": op1.totp}
     )
     check(
         "P.11",
         r.status == 200 and "sessions_terminated" in r.json,
-        "operator_admin 1 disables the third operator: 200 with the sessions ended",
+        "support admin 1 disables the third operator: 200 with the sessions ended",
         f"{r.status} {r.text[:60]}",
     )
     r = op3.client.get("/platform/auth/me")

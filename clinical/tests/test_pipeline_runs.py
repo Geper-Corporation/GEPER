@@ -1,5 +1,5 @@
 # ruff: noqa: F811  (fixtures are imported from test_w135_patient_report_access and re-used as parameters)
-"""Migration 0054: Start analysis runs the FASTQ-to-VCF pipeline on a sample's sequencing files, and its VCF becomes an analysis request.
+"""Migration 0057: Start analysis runs the FASTQ-to-VCF pipeline on a sample's sequencing files, and its VCF becomes an analysis request.
 
 The data layer: who may start a run and what is refused with which code, the one-active-run rule, the worker side the pipeline starter
 uses (claim with the order and consent re-checked, progress, outcomes, attempts running out, the consent check while the pipeline runs),

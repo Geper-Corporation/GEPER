@@ -34,7 +34,7 @@ def stack():
 def cast(stack):
     a1 = stack.admin("org-admin-one")
     a2 = stack.admin("org-admin-two")
-    op = stack.operator(a1, a2, "org-operator")
+    op = stack.operator(a1, a2, "org-operator", role="support_admin")  # hospital setup is a support admin's (0054)
     return a1, a2, op
 
 

@@ -450,13 +450,13 @@ def _set_session_cookie(response: Response, name: str, session_id: object, path:
 
 
 def _computer_key(request: Request) -> Optional[str]:
-    """Migration 0055: the browser's registered-computer key (its `geper_computer` cookie), or None."""
+    """Migration 0058: the browser's registered-computer key (its `geper_computer` cookie), or None."""
     return request.cookies.get(staff_computers.COOKIE)
 
 
 def _set_computer_cookie(response: Response, key: str) -> None:
     """
-    Migration 0055 (clinical/staff_computers.py): the key of a registered hospital computer. The same flags as `_set_session_cookie` and for
+    Migration 0058 (clinical/staff_computers.py): the key of a registered hospital computer. The same flags as `_set_session_cookie` and for
     the same reasons (httponly: the key is a credential; secure; samesite strict; host-only, path `/`), EXCEPT `max_age`: this cookie must
     outlive every session, because it is what makes this browser a registered computer. 400 days is the longest a browser keeps one.
     """
@@ -600,7 +600,7 @@ def staff_network_status(verdict: Optional[str] = Depends(_staff_network_verdict
     return JSONResponse(status_code=200, content={"allowed": verdict is None})
 
 
-# ─── HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py) ─────────────────────────────────────────────────
+# ─── HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py) ─────────────────────────────────────────────────
 # Two routes for the sign-in page, before anyone is signed in, both behind the hospital-network pre-check: whether this browser is a
 # registered computer, and the registration of this browser with the one-time code an Administrator issued. Neither names an organisation.
 

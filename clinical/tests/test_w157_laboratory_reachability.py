@@ -1777,6 +1777,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
             "clinical/staff_network_endpoints.py",
             # Migration 0052 (asking an Administrator): /help and /admin/staff-requests; added for the same reason.
             "clinical/staff_request_endpoints.py",
+            # Migration 0056 (staff alerts): each member of staff's own /alerts list; added for the same reason.
+            "clinical/staff_alert_endpoints.py",
         }
         # The route census keeps that list honest: every served route is
         # defined in one of those eight. 23 at 44d624b; 26 from w162, which
@@ -1825,9 +1827,10 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 201: + the four hospital-network routes (migration 0051).
         # 197: + the three offline ticket file routes (export, import-reply, sync).
         # 212 with migration 0052: six /help routes and five /admin/staff-requests routes.
-        # 215 with migration 0054: start and list a sample's pipeline runs, and its FASTQ sets, on `workflow_endpoints.py` (already in the set).
-        # 221 with migration 0055: two sign-in-page routes on `auth_endpoints.py` and four Administrator routes on `staff_computer_endpoints.py`.
-        assert len(served_routes(app)) == 221, served_routes(app)
+        # 215 with migration 0056: the three /alerts routes.
+        # 218 with migration 0057: start and list a sample's pipeline runs, and its FASTQ sets, on `workflow_endpoints.py` (already in the set).
+        # 224 with migration 0058: two sign-in-page routes on `auth_endpoints.py` and four Administrator routes on `staff_computer_endpoints.py`.
+        assert len(served_routes(app)) == 224, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

@@ -413,7 +413,7 @@ class TestTheHooksAreInPlace:
             "privileged_invitation_resend",
             "retention_policy_change",  # ONB-53 (option C), appended
             "network_range_change",  # migration 0051 (hospital network only), appended
-            "computer_change",  # migration 0055 (hospital computers only), appended
+            "computer_change",  # migration 0058 (hospital computers only), appended
         )
         body = ast.unparse(METHODS["login_resolving"])
         assert (
@@ -463,9 +463,9 @@ class TestWp9TheStepUpIsPairedWithItsAudit:
         "set_retention_policy_confirmed",  # ONB-53 (option C)
         "add_staff_network_range",  # migration 0051 (hospital network only)
         "remove_staff_network_range",  # migration 0051 (hospital network only)
-        "add_staff_computer",  # migration 0055 (hospital computers only)
-        "register_this_staff_computer",  # migration 0055
-        "remove_staff_computer",  # migration 0055
+        "add_staff_computer",  # migration 0058 (hospital computers only)
+        "register_this_staff_computer",  # migration 0058
+        "remove_staff_computer",  # migration 0058
     }
 
     @staticmethod

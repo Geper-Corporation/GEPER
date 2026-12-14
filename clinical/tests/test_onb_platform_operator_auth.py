@@ -39,7 +39,7 @@ def cast(stack):
 
 def fresh_operator(stack, cast, name="op"):
     a1, a2 = cast
-    return stack.operator(a1, a2, name)
+    return stack.operator(a1, a2, name, role="support_admin")  # its acts set up hospitals: a support admin's (0054)
 
 
 GENERIC = {"detail": "Authentication failed."}
@@ -373,7 +373,7 @@ class TestActivation:
     def proposed(self, stack, cast, approve=True):
         a1, a2 = cast
         email = f"new-{uuid.uuid4().hex[:8]}@platform.test"
-        r = a1.client.post("/platform/operators", json=a1.step(email=email, display_name="New Person", role="operator"))
+        r = a1.client.post("/platform/operators", json=a1.step(email=email, display_name="New Person", role="support_agent"))
         assert r.status_code == 201, r.text
         operator_id = r.json()["operator_id"]
         if approve:
@@ -635,7 +635,7 @@ class TestCsrfAndNoActorInBody:
         forged = [
             {"name": "Forged One", "operator_id": str(other.operator_id)},
             {"name": "Forged Two", "created_by_operator": str(other.operator_id)},
-            {"name": "Forged Three", "actor": str(other.operator_id), "actor_role": "operator_admin"},
+            {"name": "Forged Three", "actor": str(other.operator_id), "actor_role": "support_admin"},
             {"name": "Forged Four", "org_id": str(uuid.uuid4()), "status": "active"},
         ]
         for body in forged:

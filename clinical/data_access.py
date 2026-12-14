@@ -129,7 +129,7 @@ ANALYSIS_REQUEST_SAMPLE_REF_MAX = 256
 # each attempt (the last value repeats). The wait also bounds how soon a request whose sender crashed mid-attempt is tried again.
 ANALYSIS_REQUEST_MAX_ATTEMPTS = 8
 ANALYSIS_REQUEST_BACKOFF_SECONDS = (30, 120, 600, 1800, 3600)
-# Migration 0054 (pipeline runs, FASTQ to VCF): the same people who may ask for an analysis may start the pipeline, and the same people
+# Migration 0057 (pipeline runs, FASTQ to VCF): the same people who may ask for an analysis may start the pipeline, and the same people
 # may read what it is doing. A start the pipeline refuses for a transient reason is retried on the same back-off.
 PIPELINE_RUN_ROLES = ANALYSIS_REQUEST_ROLES
 PIPELINE_RUN_READ_ROLES = ANALYSIS_REQUEST_READ_ROLES
@@ -953,7 +953,7 @@ class AnalysisRequestRefusedError(ValueError):
 
 
 class PipelineRunRefusedError(ValueError):
-    """Migration 0054: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
+    """Migration 0057: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
     is fixed and echoes nothing the caller sent."""
 
     CODES = (
@@ -1227,7 +1227,7 @@ class StaffNetworkRefusedError(AuthenticationError):
 
 class StaffComputerRefusedError(StaffNetworkRefusedError):
     """
-    HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py): the credentials were right and the address is on the hospital
+    HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py): the credentials were right and the address is on the hospital
     network, but the browser holds no key of a registered computer of the organisation (`computer_not_registered`), or the organisation has
     no registered computer yet and the session is not an Administrator's (`computers_not_set_up`). A `StaffNetworkRefusedError`, so every
     path that lets the network refusal through (the sign-in handlers' uniform refusal, the transaction commit of the `login_failed` row)
@@ -1243,7 +1243,7 @@ class StaffComputerRefusedError(StaffNetworkRefusedError):
 
 
 class StaffComputerError(ValueError):
-    """Migration 0055: a change to the organisation's computers, or a registration with a code, was refused. `code` is one of
+    """Migration 0058: a change to the organisation's computers, or a registration with a code, was refused. `code` is one of
     `staff_computers`' closed set (`invalid_computer_name`, `invalid_computer_code`, `computer_already_registered`, `computer_lockout`)."""
 
     def __init__(self, code: str) -> None:
@@ -1515,7 +1515,7 @@ STEP_UP_PURPOSES = (
 #: "default">`, so the ticket is bound to the exact values it confirms and cannot be reused for another value).
 #: Migration 0051 (hospital network only) appends `network_range_change`: adding a range to, or removing one from, the organisation's list of
 #: networks its staff may work from (target = `add:<normalised cidr>` or `remove:<range id>`), so a ticket confirms that one change only.
-#: Migration 0055 (hospital computers only) appends `computer_change`: adding a computer (target = `add:<name>`), registering the Administrator's own
+#: Migration 0058 (hospital computers only) appends `computer_change`: adding a computer (target = `add:<name>`), registering the Administrator's own
 #: current computer (`this:<name>`) or withdrawing one (`remove:<computer id>`).
 #: WP9: the audit actions of the step-up. `admin_step_up_verified` is written by the act, in the act's own transaction, AFTER it succeeded (so it exists
 #: iff the act committed); `admin_step_up_refused` records a refusal (a code that was not accepted, or a ticket that was missing / wrong / expired /
@@ -1591,7 +1591,7 @@ ADMIN_ACTIVITY_ACTIONS = (
     # migration 0051 (hospital network only): a range added to, or removed from, the organisation's list of staff networks
     "staff_network_range_added",
     "staff_network_range_removed",
-    # migration 0055 (hospital computers only): a computer added (waiting for its code), registered, or withdrawn
+    # migration 0058 (hospital computers only): a computer added (waiting for its code), registered, or withdrawn
     "staff_computer_added",
     "staff_computer_registered",
     "staff_computer_removed",
@@ -2716,7 +2716,7 @@ ORG_SCOPED_TABLES = (
     # Migration 0051 (hospital network only): every statement binds `org_id = %s` except the sign-in pre-check, which reads every
     # organisation's list on the authenticator connection and groups by `org_id` (it returns two booleans, no organisation).
     "staff_network_ranges",
-    # Migration 0055 (hospital computers only): every statement binds `org_id = %s` except the two the authenticator runs before anyone is
+    # Migration 0058 (hospital computers only): every statement binds `org_id = %s` except the two the authenticator runs before anyone is
     # signed in (is this key a registered computer, and the registration with a one-time code), which look a row up by its key or code hash.
     "staff_computers",
     # Migration 0052 (asking an Administrator): every statement in this file against them binds `org_id = %s`.
@@ -2724,7 +2724,9 @@ ORG_SCOPED_TABLES = (
     "staff_request_messages",
     # Migration 0053 (GEPER support's fixes): read here with `org_id = %s`; written only by the platform_support_action_* definer functions.
     "support_access_actions",
-    # Migration 0054 (sequencer files to a draft report): every statement against it binds `org_id = %s`.
+    # Migration 0056 (staff alerts): every statement in this file against it binds `org_id = %s`.
+    "staff_alerts",
+    # Migration 0057 (sequencer files to a draft report): every statement against it binds `org_id = %s`.
     "pipeline_runs",
 )
 
@@ -8617,6 +8619,9 @@ class DataAccess:
             "UPDATE orders SET state = %s, placed_at = %s WHERE order_id = %s AND org_id = %s AND state = 'draft'",
             ("placed", now, order_id, session.org_id),
         )
+        # Migration 0056: the laboratory hears about the new order (clinical/staff_alerts.py), but not the person who placed it; never
+        # fails the placement
+        self._raise_staff_alerts(session, "new_order", order_id, order_id=order_id, exclude_user_ids=(session.user_id,))
 
     @auditable(
         action="order_cancelled",
@@ -15632,7 +15637,7 @@ class DataAccess:
             if code is not None:
                 self.log_failed_login(email if isinstance(email, str) else "", org_id, ip_address, reason=code)
                 raise StaffNetworkRefusedError(code)
-        # Migration 0055: the same moment, the same four sign-in paths, for the organisation's registered computers.
+        # Migration 0058: the same moment, the same four sign-in paths, for the organisation's registered computers.
         self._refuse_unregistered_computer(email, org_id, ip_address)
 
     @auditable(
@@ -15797,7 +15802,7 @@ class DataAccess:
         )
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
         return self._network_list_view(session, current_address)
-    # ── HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py) ─────────────────────────────────────────────────────────
+    # ── HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py) ─────────────────────────────────────────────────────────
 
     def _computer_match(self, org_id: uuid.UUID, key: Optional[str]) -> tuple[bool, bool]:
         """(the key names one of the organisation's registered, not withdrawn computers; the organisation has at least one)."""
@@ -16465,6 +16470,178 @@ class DataAccess:
         view = self._request_view_after_write(session, target, administrator=True)
         return {"request": view, "ticket": ticket}
 
+    # ─── staff alerts (migration 0056, clinical/staff_alerts.py) ────────────────────────────────────────────────────────────────────────
+    # Raised INSIDE the act's own transaction (place_order, submit_for_review, record_analysis_request_outcome) under a savepoint: the act
+    # commits with its alerts or, if writing them fails for any reason, without them. Never the other way round. The email follows the commit.
+
+    def _raise_staff_alerts(
+        self,
+        session: Session,
+        kind: str,
+        subject_id: uuid.UUID,
+        *,
+        order_id: Optional[uuid.UUID] = None,
+        occurrence: int = 1,
+        also_user_ids: Sequence[Any] = (),
+        exclude_user_ids: Sequence[Any] = (),
+        geper_email: bool = False,
+    ) -> int:
+        """Write one `staff_alerts` row per recipient of `kind` (clinical/staff_alerts.py: the organisation's enabled, non-system accounts
+        holding a live recipient role, plus `also_user_ids`, minus `exclude_user_ids`) and queue their email for after the commit. A row
+        that exists already (the same person, kind, subject and occurrence) is not written again and not emailed again. Returns how many
+        rows were written. NEVER RAISES: a failure is rolled back to the savepoint, logged without content, and the act goes on."""
+        import logging
+
+        from clinical import staff_alerts as sa
+
+        log = logging.getLogger("clinical.staff_alerts")
+        if kind not in sa.KINDS or not sa.enabled():
+            return 0
+        if not hasattr(self.__connection, "cursor"):  # a test double that never reaches a database
+            return 0
+        try:
+            self._execute("SAVEPOINT staff_alerts")
+        except Exception:  # noqa: BLE001
+            log.warning("staff alerts not written (kind=%s): no savepoint", kind)
+            return 0
+        try:
+            rows = self._query(
+                "SELECT u.user_id, u.email FROM users u WHERE u.org_id = %s AND NOT u.disabled AND NOT u.is_system_account "
+                "AND (u.user_id = ANY(%s::uuid[]) OR EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.org_id = u.org_id "
+                "AND ra.user_id = u.user_id AND ra.role = ANY(%s::text[]) AND ra.revoked_at IS NULL)) "
+                "AND NOT (u.user_id = ANY(%s::uuid[])) ORDER BY u.user_id LIMIT %s",
+                (
+                    session.org_id,
+                    [x for x in also_user_ids if x is not None],
+                    list(sa.RECIPIENT_ROLES[kind]),
+                    [x for x in exclude_user_ids if x is not None],
+                    sa.RECIPIENTS_MAX,
+                ),
+            )
+            now = self._clock.now()
+            told: List[str] = []
+            for user_id, email in rows:
+                made = self._query_one(
+                    "INSERT INTO staff_alerts (org_id, recipient_user_id, kind, subject_type, subject_id, order_id, occurrence, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (org_id, recipient_user_id, kind, subject_id, occurrence) DO NOTHING RETURNING alert_id",
+                    (session.org_id, user_id, kind, sa.SUBJECT_TYPES[kind], subject_id, order_id, max(1, min(int(occurrence), 1000)), now),
+                )
+                if made is not None:
+                    told.append(email)
+            self._execute("RELEASE SAVEPOINT staff_alerts")
+        except Exception:  # noqa: BLE001 -- the act this follows must not fail because of its alerts
+            try:
+                self._execute("ROLLBACK TO SAVEPOINT staff_alerts")
+                self._execute("RELEASE SAVEPOINT staff_alerts")
+            except Exception:  # noqa: BLE001
+                pass
+            log.warning("staff alerts not written (kind=%s)", kind)
+            return 0
+        geper = sa.geper_failure_addresses() if geper_email else []
+        if (told or geper) and sa.emails_enabled():
+            organisation_name = None
+            try:
+                self._execute("SAVEPOINT staff_alert_names")
+                found = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+                self._execute("RELEASE SAVEPOINT staff_alert_names")
+                organisation_name = found[0] if found else None
+            except Exception:  # noqa: BLE001 -- the email says "your hospital" instead
+                try:
+                    self._execute("ROLLBACK TO SAVEPOINT staff_alert_names")
+                    self._execute("RELEASE SAVEPOINT staff_alert_names")
+                except Exception:  # noqa: BLE001
+                    pass
+            _defer_until_committed(self, lambda: sa.notify(kind, told, organisation_name, geper=geper))
+        return len(told)
+
+    @staticmethod
+    def _staff_alert_view(r: tuple) -> dict[str, Any]:
+        from clinical import staff_alerts as sa
+
+        return {
+            "alert_id": r[0],
+            "kind": r[1],
+            "title": sa.TITLES.get(r[1], r[1]),
+            "subject_type": r[2],
+            "subject_id": r[3],
+            "order_id": r[4],
+            "created_at": r[5],
+            "read_at": r[6],
+            "read": r[6] is not None,
+        }
+
+    @auditable(action="staff_alerts_listed", resource_type="staff_alert", requires_session=True)
+    @transactional
+    def list_received_staff_alerts(self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None) -> dict[str, Any]:
+        """The CALLER'S OWN alerts (migration 0053), newest first, with how many of them are unread. Any member of staff; nobody reads
+        another person's alerts. `unread_only=true` keeps the unread ones."""
+        from clinical import staff_alerts as sa
+
+        self._require_staff_member(session)
+        lim, off = self._staff_page(limit, offset)
+        lim = min(lim, sa.LIST_LIMIT_MAX)
+        unread = bool(self._staff_bool_filter(unread_only, "unread_only"))
+        params: tuple[Any, ...] = (session.org_id, session.user_id, unread)
+        total, unread_count = self._query_one(
+            "SELECT count(*) FILTER (WHERE NOT %s OR read_at IS NULL), count(*) FILTER (WHERE read_at IS NULL) FROM staff_alerts "
+            "WHERE org_id = %s AND recipient_user_id = %s",
+            (unread, session.org_id, session.user_id),
+        )
+        rows = self._query(
+            "SELECT alert_id, kind, subject_type, subject_id, order_id, created_at, read_at FROM staff_alerts "
+            "WHERE org_id = %s AND recipient_user_id = %s AND (NOT %s OR read_at IS NULL) "
+            "ORDER BY created_at DESC, alert_id LIMIT %s OFFSET %s",
+            params + (lim, off),
+        )
+        return {
+            "alerts": [self._staff_alert_view(r) for r in rows],
+            "total": int(total),
+            "unread": int(unread_count),
+            "limit": lim,
+            "offset": off,
+        }
+
+    @auditable(
+        action="staff_alert_marked_read",
+        resource_type="staff_alert",
+        requires_session=True,
+        resource_id_param="alert_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def mark_staff_alert_read(self, session: Session, alert_id: Any) -> dict[str, Any]:
+        """The caller marks one of THEIR alerts read (the first time counts; again changes nothing). Any member of staff. Another person's,
+        another organisation's, an unknown or a malformed id is NotFoundError (one answer)."""
+        self._require_staff_member(session)
+        try:
+            target = uuid.UUID(str(alert_id))
+        except ValueError:
+            raise NotFoundError("alert not found") from None
+        found = self._query_one(
+            "SELECT 1 FROM staff_alerts WHERE org_id = %s AND alert_id = %s AND recipient_user_id = %s",
+            (session.org_id, target, session.user_id),
+        )
+        if found is None:
+            raise NotFoundError("alert not found")
+        row = self._query_one(
+            "UPDATE staff_alerts SET read_at = COALESCE(read_at, %s) WHERE org_id = %s AND alert_id = %s AND recipient_user_id = %s "
+            "RETURNING alert_id, kind, subject_type, subject_id, order_id, created_at, read_at",
+            (self._clock.now(), session.org_id, target, session.user_id),
+        )
+        return self._staff_alert_view(row)
+
+    @auditable(action="staff_alerts_marked_read", resource_type="staff_alert", requires_session=True)
+    @transactional
+    def mark_all_staff_alerts_read(self, session: Session) -> dict[str, Any]:
+        """The caller marks every one of THEIR unread alerts read. Any member of staff. Returns how many changed."""
+        self._require_staff_member(session)
+        changed = self._execute_rowcount(
+            "UPDATE staff_alerts SET read_at = %s WHERE org_id = %s AND recipient_user_id = %s AND read_at IS NULL",
+            (self._clock.now(), session.org_id, session.user_id),
+        )
+        return {"marked": int(changed)}
+
     # Read methods (org-isolated, non-auditable)
 
     @auditable(
@@ -17027,11 +17204,16 @@ class DataAccess:
         now = self._clock.now()
         due_sql = "a.status = 'queued' AND (a.next_attempt_at IS NULL OR a.next_attempt_at <= %s)"
         inactive_sql = "(o.state IN ('cancelled', 'closed') OR NOT " + self._CALLSET_CONSENT_OK_SQL + ")"
-        self._execute(
+        exhausted = self._query(
             "UPDATE analysis_requests a SET status = 'failed', last_error_code = 'attempts_exhausted', next_attempt_at = NULL, "
-            "updated_at = %s WHERE a.org_id = %s AND " + due_sql + " AND a.attempts >= %s",
+            "updated_at = %s WHERE a.org_id = %s AND " + due_sql + " AND a.attempts >= %s RETURNING a.request_id, a.requested_by, a.order_id",
             (now, session.org_id, now, ANALYSIS_REQUEST_MAX_ATTEMPTS),
         )
+        for failed_id, requested_by, failed_order in exhausted:
+            # Migration 0053: out of attempts is a failure for good; the laboratory and whoever asked hear it (see record_analysis_request_outcome)
+            self._raise_staff_alerts(
+                session, "analysis_failed", failed_id, order_id=failed_order, also_user_ids=(requested_by,), geper_email=True
+            )
         self._execute(
             "UPDATE analysis_requests a SET status = 'cancelled', next_attempt_at = NULL, updated_at = %s, last_error_code = "
             "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END "
@@ -17153,7 +17335,7 @@ class DataAccess:
             "submission_id = COALESCE(%s, submission_id), interpretation_id = COALESCE(%s, interpretation_id), "
             "last_error_code = CASE WHEN %s THEN %s ELSE last_error_code END, "
             "next_attempt_at = CASE WHEN %s THEN NULL ELSE next_attempt_at END "
-            "WHERE org_id = %s AND request_id = %s AND status = ANY(%s) RETURNING request_id",
+            "WHERE org_id = %s AND request_id = %s AND status = ANY(%s) RETURNING request_id, requested_by, order_id",
             (
                 new_status,
                 self._clock.now(),
@@ -17167,9 +17349,15 @@ class DataAccess:
                 list(allowed),
             ),
         )
+        if changed is not None and outcome == "failed":
+            # Migration 0053: a failed analysis is told to the laboratory and to whoever asked for it, and (by email, when set) to GEPER's
+            # own team. Once: the status compare-and-set above lets only one sender record the failure.
+            self._raise_staff_alerts(
+                session, "analysis_failed", request_id, order_id=changed[2], also_user_ids=(changed[1],), geper_email=True
+            )
         return changed is not None
 
-    # ─── pipeline runs: FASTQ to VCF (migration 0054) ───────────────────────────────────────────────────────────────────────────
+    # ─── pipeline runs: FASTQ to VCF (migration 0057) ───────────────────────────────────────────────────────────────────────────
     #
     # A Lab technician or Interpreter presses Start analysis on a QC-passed sample that has a FASTQ set (recorded by the FASTQ scanner,
     # clinical/ingestion.py); geper/api/pipeline_run_starter.py (a background worker, system principal) runs the FASTQ-to-VCF pipeline on
@@ -20864,6 +21052,15 @@ class DataAccess:
         self._execute(
             "UPDATE reports SET state = 'under_review' WHERE org_id = %s AND id = %s",
             (session.org_id, report_id),
+        )
+        # Migration 0053: the Approvers hear that a report waits for sign-off (never the Interpreter who submitted it). A report returned
+        # and submitted again is ready a second time: the occurrence counts its returns, so each submission alerts once.
+        returns = self._query_one(
+            "SELECT count(*) FROM report_returns WHERE org_id = %s AND report_id = %s AND tombstoned_at IS NULL",
+            (session.org_id, report_id),
+        )
+        self._raise_staff_alerts(
+            session, "report_ready", report_id, occurrence=1 + int(returns[0] if returns else 0), exclude_user_ids=(session.user_id,)
         )
 
     def _compute_report_content_hash(self, session: Session, report_id: uuid.UUID, cutoff: Any = None) -> str:

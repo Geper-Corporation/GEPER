@@ -119,7 +119,7 @@ def _staff_network_gate_is_off_for_the_in_process_service():
 
 @pytest.fixture(scope="session", autouse=True)
 def _staff_computer_gate_is_off_for_the_in_process_service():
-    """Migration 0055 (hospital computers only): as the network gate above, the registered-computer gate
+    """Migration 0058 (hospital computers only): as the network gate above, the registered-computer gate
     (`clinical.staff_computers.STAFF_COMPUTER_GATE_ENFORCED`, True) is pinned OFF for these in-process sign-off tests. Its own MonkeyPatch."""
     try:
         import clinical.staff_computers as staff_computers_module

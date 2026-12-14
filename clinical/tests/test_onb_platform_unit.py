@@ -49,7 +49,7 @@ class TestErrorTranslation:
                 pa.PlatformAuthenticationError,
                 "authentication_failed",
             ),
-            ("42501", "this act needs an operator_admin", None, pa.PlatformNotAllowedError, "forbidden"),
+            ("42501", "this act needs a support admin", None, pa.PlatformNotAllowedError, "forbidden"),
             (
                 "42501",
                 "two_person_rule: the approver must be another operator_admin",
@@ -192,7 +192,7 @@ class TestSecretsDoNotLeakThroughReprs:
                 ticket="TICKET",
             ),
             pa.PlatformSession(
-                operator_id=uuid.uuid4(), role="operator", session_id=uuid.uuid4(), token_hash=b"\x01" * 32
+                operator_id=uuid.uuid4(), role="support_agent", session_id=uuid.uuid4(), token_hash=b"\x01" * 32
             ),
         ]
         for value in values:
@@ -295,7 +295,7 @@ class TestHelpers:
         assert set(pe.IdentityVerificationRequest.model_fields["method"].annotation.__args__) == set(
             IDENTITY_VERIFICATION_METHODS
         )
-        assert pa.OPERATOR_ROLES == ("operator", "operator_admin") and pa.ORGANISATION_STATUSES == (
+        assert pa.OPERATOR_ROLES == ("support_admin", "support_lead", "support_agent", "support_viewer") and pa.ORGANISATION_STATUSES == (
             "pending",
             "active",
             "suspended",

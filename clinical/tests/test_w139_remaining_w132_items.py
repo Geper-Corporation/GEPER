@@ -235,13 +235,13 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", {"vcf_path": "/x.vcf", "assembly": "GRCh38", "sample_ref": "S"}),  # staff UI route 4
     ("GET", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", None),  # staff UI route 4 (read-only)
     ("GET", f"/lab/analysis-requests/{_UNKNOWN_UUID}", None),  # staff UI route 4 (read-only)
-    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", {}),  # migration 0054: Start analysis
-    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", None),  # migration 0054 (read-only)
-    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/fastq-sets", None),  # migration 0054 (read-only)
-    ("GET", "/admin/computers", None),  # migration 0055 (Administrator)
-    ("POST", "/admin/computers", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0055
-    ("POST", "/admin/computers/this", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0055
-    ("POST", f"/admin/computers/{_UNKNOWN_UUID}/remove", None),  # migration 0055 (no code: an unknown computer is the 404 before any code)
+    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", {}),  # migration 0057: Start analysis
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", None),  # migration 0057 (read-only)
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/fastq-sets", None),  # migration 0057 (read-only)
+    ("GET", "/admin/computers", None),  # migration 0058 (Administrator)
+    ("POST", "/admin/computers", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0058
+    ("POST", "/admin/computers/this", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0058
+    ("POST", f"/admin/computers/{_UNKNOWN_UUID}/remove", None),  # migration 0058 (no code: an unknown computer is the 404 before any code)
     # Genome Analysis, Phase 1: the two read-only staff genome routes.
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes", None),
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes/{_UNKNOWN_UUID}", None),
@@ -407,6 +407,10 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/replies", {"body": "Done."}),
     ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/resolve", None),
     ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/escalate", {"subject": "S", "category": "access", "priority": "normal", "description": "D"}),
+    # Migration 0053: each member of staff's own alerts, behind the same staff session dependency.
+    ("GET", "/alerts", None),
+    ("POST", "/alerts/read-all", None),
+    ("POST", f"/alerts/{_UNKNOWN_UUID}/read", None),
 )
 
 # The administrative paths whose role gate is NOT Administrator. The fixture
@@ -1896,7 +1900,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
         # 162: 159 + the three hospital-network routes (migration 0051).
         # 156: 146 + the ten GEPER support routes (migration 0049, `/admin/support`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 180, "a staff route left the list without being probed"
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 183, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1931,7 +1935,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1440, observed  # 180 x 8 (+4 hospital-computer routes, migration 0054); 176 x 8 (+3 pipeline-run routes, migration 0053); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1464, observed  # 183 x 8 (+4 hospital-computer routes, migration 0058, and +3 pipeline-run routes, migration 0057); 176 x 8 (+3 staff-alert routes, migration 0056); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2041,7 +2045,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("POST", "/admin/support/import-reply"): 409,
                 ("POST", "/admin/support/sync"): 409,
                 ("GET", "/admin/network-ranges"): 200,  # migration 0051: the organisation's own list (no target)
-                ("GET", "/admin/computers"): 200,  # migration 0055: the organisation's own computers (no target)
+                ("GET", "/admin/computers"): 200,  # migration 0058: the organisation's own computers (no target)
                 ("GET", "/admin/staff-requests"): 200,  # migration 0052: the organisation's staff requests (no target)
             }
             if (method, path) in own_shape:
@@ -2051,7 +2055,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 continue
             if (method, path) in (("POST", "/admin/network-ranges"), ("POST", "/admin/computers"), ("POST", "/admin/computers/this")):
                 # Migration 0051. Adding a staff network needs a fresh code, which this Administrator (no enrolled authenticator) cannot give.
-                # Migration 0055: so does adding a computer, or registering this one; neither names a target.
+                # Migration 0058: so does adding a computer, or registering this one; neither names a target.
                 needs_code = _call(client, method, path, credential, body)
                 assert (needs_code.status_code, needs_code.content) != THE_REFUSAL, needs_code.text
                 assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), needs_code.text

@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from clinical import support_mail, tenancy
+from clinical import support_mail, support_soma, tenancy
 from clinical import shared_throttle as _shared_throttle
 from clinical.auth_endpoints import _client_ip, _InProcessLoginThrottle, _int_env, _set_session_cookie, _throttle_source
 from clinical.data_access import ConfigurationError
@@ -120,7 +120,9 @@ class StepUp(_Body):
 class ProposeOperatorRequest(StepUp):
     email: str = Field(min_length=3, max_length=320)
     display_name: str = Field(min_length=1, max_length=200)
-    role: Literal["operator", "operator_admin"]
+    #: GEPER support team roles (migration 0054): support_admin runs the team, support_lead assigns and closes tickets, support_agent works
+    #: tickets, support_viewer reads only
+    role: Literal["support_admin", "support_lead", "support_agent", "support_viewer"]
 
 
 class OperatorDisabledRequest(StepUp):
@@ -222,7 +224,11 @@ class OperatorMe(BaseModel):
     operator_id: uuid.UUID
     email: str
     display_name: str
+    #: support_admin, support_lead, support_agent or support_viewer (migration 0054)
     role: str
+    #: what this role may do (ticket_read, ticket_work, hospital_manage, ticket_assign, ticket_close, support_fix, staff_manage). The console
+    #: shows its buttons by it; the database still decides every act.
+    permissions: List[str] = []
 
 
 class ActivateBeginResponse(BaseModel):
@@ -654,14 +660,14 @@ def change_password(payload: ChangePasswordRequest, token: Optional[str] = Depen
     return SessionsEnded(sessions_terminated=ended)
 
 
-# ─── operators (operator_admin; approval by a DIFFERENT operator_admin) ──────────────────────────────────────────────────────────
+# ─── team members (support admin; approval by a DIFFERENT support admin) ──────────────────────────────────────────────────────────
 
 
 @router.get(
     "/operators",
     response_model=List[OperatorOut],
-    summary="List operators (operator_admin)",
-    responses={403: {"description": "Not an operator_admin"}},
+    summary="List operators (support admin)",
+    responses={403: {"description": "Not a support admin"}},
 )
 def list_operators(token: Optional[str] = Depends(_cookie)) -> List[OperatorOut]:
     with _operator(token) as (access, op):
@@ -673,9 +679,9 @@ def list_operators(token: Optional[str] = Depends(_cookie)) -> List[OperatorOut]
     "/operators",
     status_code=status.HTTP_201_CREATED,
     response_model=OperatorProposed,
-    summary="Propose an operator (operator_admin + fresh authenticator code); a DIFFERENT operator_admin must approve",
+    summary="Propose an operator (support admin + fresh authenticator code); a DIFFERENT support admin must approve",
     responses={
-        403: {"description": "Not an operator_admin / `step_up_failed`"},
+        403: {"description": "Not a support admin / `step_up_failed`"},
         409: {"description": "`operator_email_in_use`"},
         422: {"description": "invalid e-mail / role"},
     },
@@ -689,9 +695,9 @@ def propose_operator(payload: ProposeOperatorRequest, token: Optional[str] = Dep
 @router.post(
     "/operators/{operator_id}/approval",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Approve a proposed operator (a DIFFERENT operator_admin than the proposer; fresh authenticator code)",
+    summary="Approve a proposed operator (a DIFFERENT support admin than the proposer; fresh authenticator code)",
     responses={
-        403: {"description": "`two_person_rule` / not an operator_admin / `step_up_failed`"},
+        403: {"description": "`two_person_rule` / not a support admin / `step_up_failed`"},
         404: {"description": "No such operator"},
         409: {"description": "`operator_not_awaiting_approval`"},
     },
@@ -708,7 +714,7 @@ def approve_operator(operator_id: uuid.UUID, payload: StepUp, token: Optional[st
     response_model=IssuedActivationCode,
     summary="Issue a one-time activation code to an approved (or bootstrap) operator who has not activated; returned ONCE",
     responses={
-        403: {"description": "Not an operator_admin / `step_up_failed`"},
+        403: {"description": "Not a support admin / `step_up_failed`"},
         404: {"description": "No such operator"},
         409: {"description": "`operator_not_awaiting_activation`"},
     },
@@ -724,9 +730,9 @@ def issue_activation_code(
 @router.post(
     "/operators/{operator_id}/disabled",
     response_model=SessionsEnded,
-    summary="Disable or re-enable ANOTHER operator (operator_admin; disabling ends their sessions; fresh authenticator code)",
+    summary="Disable or re-enable ANOTHER operator (support admin; disabling ends their sessions; fresh authenticator code)",
     responses={
-        403: {"description": "Not an operator_admin / self / `step_up_failed`"},
+        403: {"description": "Not a support admin / self / `step_up_failed`"},
         404: {"description": "No such operator"},
         409: {"description": "`operator_already_disabled` / `operator_not_disabled`"},
     },
@@ -744,7 +750,7 @@ def set_operator_disabled(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="D-09 recovery of an operator's authenticator, custodian 1: attest how the person's identity was verified",
     responses={
-        403: {"description": "Not an operator_admin / own factor / `step_up_failed`"},
+        403: {"description": "Not a support admin / own factor / `step_up_failed`"},
         404: {"description": "No such operator"},
         409: {"description": "`operator_not_active`"},
         422: {"description": "`invalid_identity_verification`"},
@@ -764,9 +770,9 @@ def request_mfa_recovery(
     "/operators/{operator_id}/mfa-recovery/approval",
     status_code=status.HTTP_201_CREATED,
     response_model=IssuedActivationCode,
-    summary="D-09 recovery, custodian 2 (a DIFFERENT operator_admin): clears the factor and issues a one-time activation code, returned ONCE",
+    summary="D-09 recovery, custodian 2 (a DIFFERENT support admin): clears the factor and issues a one-time activation code, returned ONCE",
     responses={
-        403: {"description": "`two_person_rule` / not an operator_admin / `step_up_failed`"},
+        403: {"description": "`two_person_rule` / not a support admin / `step_up_failed`"},
         404: {"description": "No such operator"},
         409: {"description": "`no_open_recovery_request`"},
         422: {"description": "`invalid_identity_verification`"},
@@ -1375,6 +1381,7 @@ SupportTicketOut.model_rebuild()
 class SupportAssigneeOut(BaseModel):
     operator_id: uuid.UUID
     display_name: str
+    role: Optional[str] = None
 
 
 class SupportAssigneeListOut(BaseModel):
@@ -1511,6 +1518,93 @@ def set_support_status(
     with _operator(token) as (access, op):
         row = access.set_support_status(op, ticket_id, payload.status)
     return _support_ticket(row, support_mail.GEPER_STATUS)
+
+
+# ── Soma for support staff (clinical/support_soma.py): a summary, similar solved tickets and a DRAFT reply from APPROVED help notes. Each
+# reads the ticket through the operator's own bound transaction (opening it writes the usual audit row), the transaction ends, and only then
+# is GEPER's own model asked. Nothing here writes a reply: the operator edits the draft and sends it on the ordinary reply route. Ticket text
+# is redacted (patient-like data, email addresses) before it reaches the model or the answer, and no hospital or person name is sent to it.
+
+
+class SupportSomaSummaryOut(BaseModel):
+    summary: str
+    #: false when Soma's model is off or did not answer: the summary was then put together from the ticket's own words
+    used_model: bool
+
+
+class SupportSomaSimilarTicketOut(BaseModel):
+    ticket_id: uuid.UUID
+    reference: str
+    subject: str
+    category: str
+    status: str
+    updated_at: _dt.datetime
+    #: the solved ticket came from the same hospital as this one
+    same_hospital: bool
+    shared_words: List[str]
+
+
+class SupportSomaSimilarOut(BaseModel):
+    tickets: List[SupportSomaSimilarTicketOut]
+
+
+class SupportSomaSourceOut(BaseModel):
+    title: str
+    heading: str
+    file: str
+
+
+class SupportSomaReplyDraftOut(BaseModel):
+    #: the DRAFT reply, or null when no approved help note fits (`reason` then says `no_approved_help_note`). It is never sent by this route
+    draft: Optional[str] = None
+    sources: List[SupportSomaSourceOut]
+    used_model: bool
+    reason: Optional[str] = None
+
+
+_SOMA_SOLVED_SCAN = 200
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/soma/summary",
+    response_model=SupportSomaSummaryOut,
+    summary="Soma: a short summary of the ticket for the operator (reads the ticket, audited; sends nothing)",
+    responses=_SUPPORT_REFUSALS,
+)
+def soma_support_summary(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportSomaSummaryOut:
+    with _operator(token) as (access, op):
+        view = dict(access.get_support_ticket(op, ticket_id))
+    return SupportSomaSummaryOut(**support_soma.summary(view))
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/soma/similar",
+    response_model=SupportSomaSimilarOut,
+    summary="Soma: solved tickets that look like this one (subjects only; sends nothing)",
+    responses=_SUPPORT_REFUSALS,
+)
+def soma_support_similar(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportSomaSimilarOut:
+    with _operator(token) as (access, op):
+        view = dict(access.get_support_ticket(op, ticket_id))
+        solved = [
+            {**r, "reference": _support_reference(r["ticket_id"])}
+            for state in ("resolved", "closed")
+            for r in access.list_support_tickets(op, state, None, None, False, _SOMA_SOLVED_SCAN, 0)
+        ]
+    return SupportSomaSimilarOut(tickets=[SupportSomaSimilarTicketOut(**t) for t in support_soma.similar(view, solved)])
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/soma/reply-draft",
+    response_model=SupportSomaReplyDraftOut,
+    summary="Soma: a DRAFT reply from GEPER's approved help notes, for the operator to edit and send themselves (sends nothing)",
+    responses={**_SUPPORT_REFUSALS, 403: {"description": "`role_not_permitted` (a support viewer)"}},
+)
+def soma_support_reply_draft(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportSomaReplyDraftOut:
+    with _operator(token) as (access, op):
+        access.require(op, "ticket_work")  # a draft reply is for those who may reply; a support viewer reads only (migration 0054)
+        view = dict(access.get_support_ticket(op, ticket_id))
+    return SupportSomaReplyDraftOut(**support_soma.reply_draft(view))
 
 
 # ── support access: what the hospital's Administrator has allowed on ONE ticket, for a few hours. These three are READ ONLY (the fixes a
@@ -1786,7 +1880,8 @@ def support_help_note_draft(ticket_id: uuid.UUID, token: Optional[str] = Depends
 def support_inbox(token: Optional[str] = Depends(_cookie)) -> SupportInboxOut:
     from clinical import support_exchange as sx
 
-    with _operator(token):
+    with _operator(token) as (access, op):
+        access.require(op, "ticket_read")
         items = sx.inbox_list()
     out = []
     for item in items:
@@ -1814,11 +1909,14 @@ def support_inbox(token: Optional[str] = Depends(_cookie)) -> SupportInboxOut:
     "/support/inbox/import",
     response_model=SupportInboxImportOut,
     summary="Import every ticket file waiting in the link inbox (each one checked and audited; a refused file is set aside)",
-    responses={401: {"description": "Authentication failed"}},
+    responses={401: {"description": "Authentication failed"}, 403: {"description": "`role_not_permitted` (a support viewer)"}},
 )
 def import_support_inbox(token: Optional[str] = Depends(_cookie)) -> SupportInboxImportOut:
     from clinical import support_exchange as sx
 
+    # migration 0054: check the role BEFORE touching the inbox, so a refused role (a viewer) is a 403 and never sets a hospital's file aside
+    with _operator(token) as (access, op):
+        access.require(op, "ticket_work")
     imported: List[SupportTicketOut] = []
     refused = 0
     for item in sx.inbox_list():

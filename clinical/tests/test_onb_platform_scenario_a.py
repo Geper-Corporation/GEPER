@@ -32,7 +32,7 @@ def cast(stack):
     """Two custodians (bootstrap, real activation) and a third operator (proposed by one, approved by the other, activated by themselves)."""
     a1 = stack.admin("custodian-one")
     a2 = stack.admin("custodian-two")
-    op = stack.operator(a1, a2, "operator-three")
+    op = stack.operator(a1, a2, "operator-three", role="support_admin")  # hospital setup is a support admin's (0054)
     return a1, a2, op
 
 
@@ -46,7 +46,7 @@ class TestScenarioA:
 
         # who am I
         me = client.get("/platform/auth/me")
-        assert me.status_code == 200 and me.json()["email"] == op.email and me.json()["role"] == "operator"
+        assert me.status_code == 200 and me.json()["email"] == op.email and me.json()["role"] == "support_admin"
 
         # register Hospital A
         reg = client.post(

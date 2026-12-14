@@ -94,6 +94,7 @@ from clinical.staff_computer_endpoints import router as staff_computer_router
 from clinical.staff_network_endpoints import router as staff_network_router
 from clinical.staff_request_endpoints import admin_router as staff_request_admin_router
 from clinical.staff_request_endpoints import staff_router as staff_request_router
+from clinical.staff_alert_endpoints import router as staff_alert_router
 
 _DSN_ENV = "CLINICAL_DSN"
 
@@ -321,7 +322,7 @@ app.include_router(support_router)
 # Migration 0051: HOSPITAL NETWORK ONLY. The Administrator's list of the networks the organisation's staff may work from (`/admin/network-ranges`);
 # see clinical/staff_network_endpoints.py. The gate itself is a dependency (the staff session dependency and the sign-in pre-check), not middleware.
 app.include_router(staff_network_router)
-# HOSPITAL COMPUTERS ONLY (migration 0055): the Administrator's computer list; see clinical/staff_computer_endpoints.py. The gate itself sits next to the
+# HOSPITAL COMPUTERS ONLY (migration 0058): the Administrator's computer list; see clinical/staff_computer_endpoints.py. The gate itself sits next to the
 # network gate (the staff session dependency and the sign-in check), not in middleware.
 app.include_router(staff_computer_router)
 # Migration 0052: ASK AN ADMINISTRATOR. Any member of staff reaches their own hospital's Administrators (`/help/administrators`,
@@ -329,6 +330,9 @@ app.include_router(staff_computer_router)
 # clinical/staff_request_endpoints.py.
 app.include_router(staff_request_router)
 app.include_router(staff_request_admin_router)
+# Migration 0056: STAFF ALERTS. Each member of staff's own list of alerts (a failed analysis, a report ready for sign-off, a new order),
+# shown on their screen by the hospital portal (`/alerts`); see clinical/staff_alert_endpoints.py and clinical/staff_alerts.py.
+app.include_router(staff_alert_router)
 
 # w162. THE ORDERING CLINICIAN'S SURFACE -- patient registration and consent,
 # the two acts that precede an order, and the THIRD prefix this service
@@ -431,7 +435,7 @@ async def _outside_hospital_network(request, exc) -> JSONResponse:  # noqa: ARG0
     return JSONResponse(status_code=403, content=staff_network.refusal_body(exc.code), headers={"Cache-Control": "no-store"})
 
 
-# HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py): a staff sign-in or session from a browser that is not one of the
+# HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py): a staff sign-in or session from a browser that is not one of the
 # organisation's registered computers (`computer_not_registered`), or a non-Administrator while the organisation has none (`computers_not_set_up`).
 # A subclass of the network refusal (so every path that lets that one through lets this one through); its own handler for its own message.
 @app.exception_handler(StaffComputerRefusedError)

@@ -121,9 +121,9 @@ assert seen["xff"] and "203.0.113.9" not in seen["xff"], seen
 assert seen["proto"] == "https", seen
 PY
 done
+sget -D - -o /dev/null https://geper.test:19443/soma | grep -qi '^strict-transport-security:' || fail "Soma's responses have no HSTS"
 # The API's own paths still reach the API, not Soma: the stand-in API and stand-in Soma answer the same shape, so tell them apart by
 # stopping Soma: /auth/me must still answer 200 from the API.
 docker rm -f "$NET-soma" >/dev/null
 [ "$(scode https://geper.test:19443/auth/me)" = 200 ] || fail "with the Soma routes, /auth/me does not reach the API"
-sget -D - -o /dev/null https://geper.test:19443/soma | grep -qi '^strict-transport-security:' || fail "Soma's responses have no HSTS"
 echo "staff portal proxy smoke: all checks passed (with and without Soma's routes)"

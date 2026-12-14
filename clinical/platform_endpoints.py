@@ -1289,6 +1289,8 @@ class SupportTicketOut(BaseModel):
     messages: List[SupportMessageOut]
     #: the hospital's live grant of read access on this ticket, or null (then the `/access/*` reads are 403 `support_access_not_granted`)
     support_access: Optional["SupportAccessOut"] = None
+    #: the fixes GEPER support made on this ticket under a "read and fix" grant, oldest first
+    support_actions: List["SupportActionRecordOut"] = Field(default_factory=list)
 
 
 class SupportAccessOut(BaseModel):
@@ -1296,6 +1298,25 @@ class SupportAccessOut(BaseModel):
     granted_by_name: Optional[str] = None
     granted_at: _dt.datetime
     expires_at: _dt.datetime
+    #: true when the hospital chose "read and fix": the `/actions/*` routes may then be used while this grant is live (migration 0053)
+    allows_actions: bool = False
+
+
+class SupportActionRecordOut(BaseModel):
+    """One fix GEPER support made on this ticket under the hospital's permission (migration 0053)."""
+
+    action_id: uuid.UUID
+    #: staff_unlocked | staff_sign_in_reset | setting_changed
+    action: str
+    grant_id: uuid.UUID
+    operator_id: uuid.UUID
+    operator_name: Optional[str] = None
+    target_user_id: Optional[uuid.UUID] = None
+    target_name: Optional[str] = None
+    setting: Optional[str] = None
+    old_value: Optional[str] = None
+    new_value: Optional[str] = None
+    created_at: _dt.datetime
 
 
 class SupportAccessSettingsOut(BaseModel):
@@ -1578,7 +1599,8 @@ def soma_support_reply_draft(ticket_id: uuid.UUID, token: Optional[str] = Depend
     return SupportSomaReplyDraftOut(**support_soma.reply_draft(view))
 
 
-# ── support access: what the hospital's Administrator has allowed on ONE ticket, for a few hours. READ ONLY; never patient records, reports
+# ── support access: what the hospital's Administrator has allowed on ONE ticket, for a few hours. These three are READ ONLY (the fixes a
+# "read and fix" grant allows are the `/actions/*` routes below); never patient records, reports
 # or samples (the database functions cannot reach those tables); each read is in that hospital's audit trail with the ticket and the grant.
 
 _ACCESS_REFUSALS: Dict[Union[int, str], Dict[str, Any]] = {
@@ -1627,6 +1649,107 @@ def support_access_errors(
     with _operator(token) as (access, op):
         rows = access.support_access_errors(op, ticket_id, days, limit)
     return SupportAccessErrorListOut(errors=[SupportAccessErrorOut(**r) for r in rows])
+
+
+# ── safe fixes (migration 0053): only while the hospital has allowed "read and fix" on THIS ticket. Each needs a FRESH authenticator code
+# (`totp_code`), is written to that hospital's audit trail and to the ticket, and emails the Administrator who raised it and GEPER support.
+# None of them can reach patient records, reports, samples or clinical sign-off, change a role, or show or set a password.
+
+_ACTION_REFUSALS: Dict[Union[int, str], Dict[str, Any]] = {
+    401: {"description": "Authentication failed"},
+    403: {
+        "description": "`support_access_not_granted` (no live grant) / `support_actions_not_allowed` (the grant is read only) / "
+        "`support_action_target_not_allowed` (an Administrator, the granting Administrator or a disabled account) / `step_up_failed`"
+    },
+    404: {"description": "No such ticket, or no such staff account at that hospital"},
+    409: {
+        "description": "`support_action_unchanged` (nothing to fix) / `organisation_not_active` / `support_reset_needs_mail` (mail or the "
+        "staff portal's reset page is not set up: the Administrator resets instead)"
+    },
+    422: {"description": "`field_not_editable` (not one of the allowed settings) / `field_patch_invalid` / a malformed body"},
+}
+
+
+class SupportActionStaffRequest(StepUp):
+    #: the staff account at the grant's hospital (`user_id` in the access/users read)
+    staff_account_id: uuid.UUID
+
+
+class SupportActionSettingRequest(StepUp):
+    #: one of address_line1, address_line2, city, region, postal_code, country (the hospital's postal address; nothing else)
+    setting: str = Field(min_length=1, max_length=64)
+    #: the new value (one line); null or empty clears it
+    value: Optional[str] = Field(default=None, max_length=500)
+
+
+class SupportActionOut(BaseModel):
+    action_id: uuid.UUID
+    action: str
+    target_user_id: Optional[uuid.UUID] = None
+    target_name: Optional[str] = None
+    #: reset only: the staff member's own address the link went to (the link itself is never shown), when it expires and how many sessions ended
+    sent_to: Optional[str] = None
+    link_expires_at: Optional[_dt.datetime] = None
+    sessions_ended: Optional[int] = None
+    setting: Optional[str] = None
+    old_value: Optional[str] = None
+    new_value: Optional[str] = None
+    created_at: _dt.datetime
+    ticket: SupportTicketOut
+
+
+def _support_action(result: Dict[str, Any]) -> SupportActionOut:
+    """After the commit: the emails (both sides), then the answer without the ticket's `notify_email`."""
+    ticket = dict(result["ticket"])
+    support_mail.notify(support_mail.GEPER_ACTION, {**ticket, "support_action": result.get("action")})
+    fields = {k: v for k, v in result.items() if k != "ticket"}
+    return SupportActionOut(**fields, ticket=_support_ticket(ticket))
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/actions/unlock",
+    response_model=SupportActionOut,
+    summary="Unlock a staff account at this hospital, while it allows read and fix on this ticket (step-up, audited)",
+    responses=_ACTION_REFUSALS,
+)
+def support_action_unlock(
+    ticket_id: uuid.UUID, payload: SupportActionStaffRequest, token: Optional[str] = Depends(_cookie)
+) -> SupportActionOut:
+    with _operator(token) as (access, op):
+        result = access.support_action_unlock(op, ticket_id, payload.staff_account_id, payload.totp_code)
+    return _support_action(result)
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/actions/reset-sign-in",
+    response_model=SupportActionOut,
+    summary="End a staff member's sessions and email THEM a link to set their own password (step-up, audited; never for an Administrator)",
+    responses=_ACTION_REFUSALS,
+)
+def support_action_reset_sign_in(
+    ticket_id: uuid.UUID, payload: SupportActionStaffRequest, token: Optional[str] = Depends(_cookie)
+) -> SupportActionOut:
+    from clinical import support_actions
+
+    with _operator(token) as (access, op):
+        result, link_token = access.support_action_reset_sign_in(op, ticket_id, payload.staff_account_id, payload.totp_code)
+    support_actions.send_reset_link(result, link_token, (result.get("ticket") or {}).get("organisation_name"))
+    del link_token
+    return _support_action(result)
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/actions/setting",
+    response_model=SupportActionOut,
+    summary="Change one allowed hospital setting (its postal address), while it allows read and fix on this ticket (step-up, audited)",
+    responses=_ACTION_REFUSALS,
+)
+def support_action_setting(
+    ticket_id: uuid.UUID, payload: SupportActionSettingRequest, token: Optional[str] = Depends(_cookie)
+) -> SupportActionOut:
+    with _operator(token) as (access, op):
+        result = access.support_action_set_setting(op, ticket_id, payload.setting, payload.value, payload.totp_code)
+    return _support_action(result)
 
 
 # ── tickets from hospitals on their own servers (clinical/support_exchange.py) ─────────────────────────────────────────────────────────

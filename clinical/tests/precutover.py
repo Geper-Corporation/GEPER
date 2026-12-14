@@ -34,6 +34,8 @@ ROLLBACK_0045 = ROLLBACK_0023.with_name("0045_record_provenance.rollback.sql")
 ROLLBACK_0049 = ROLLBACK_0023.with_name("0049_support_tickets.rollback.sql")
 # MIGRATION 0052 (staff requests) references `support_tickets`, so it is rolled back before 0049.
 ROLLBACK_0052 = ROLLBACK_0023.with_name("0052_staff_requests.rollback.sql")
+# MIGRATION 0053 (support actions) references `support_tickets` and `support_access_grants`, so it is rolled back before 0049 too.
+ROLLBACK_0053 = ROLLBACK_0023.with_name("0053_support_access_actions.rollback.sql")
 
 
 # MIGRATIONS 0029-0031 (guardian consent, request periods, breach ledger) are newer than the cutover, so the snapshot the 0023 rollback restores
@@ -66,7 +68,9 @@ $$;
 
 def sql() -> str:
     return (
-        ROLLBACK_0052.read_text(encoding="utf-8")
+        ROLLBACK_0053.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0052.read_text(encoding="utf-8")
         + "\n"
         + ROLLBACK_0049.read_text(encoding="utf-8")
         + "\n"

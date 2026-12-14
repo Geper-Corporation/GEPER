@@ -2647,6 +2647,8 @@ ORG_SCOPED_TABLES = (
     # Migration 0052 (asking an Administrator): every statement in this file against them binds `org_id = %s`.
     "staff_requests",
     "staff_request_messages",
+    # Migration 0053 (GEPER support's fixes): read here with `org_id = %s`; written only by the platform_support_action_* definer functions.
+    "support_access_actions",
 )
 
 
@@ -14945,6 +14947,11 @@ class DataAccess:
         status_ = row[5]
         changed = row[10]
         grant = self._support_live_grant(session, ticket_id)
+        actions = self._query(
+            "SELECT action_id, action, operator_name, target_user_id, target_name, setting, old_value, new_value, created_at "
+            "FROM support_access_actions WHERE org_id = %s AND ticket_id = %s ORDER BY created_at, action_id",
+            (session.org_id, ticket_id),
+        )
         reopen_until = changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS) if status_ in ("resolved", "closed") else None
         return {
             "ticket_id": row[0],
@@ -14982,18 +14989,43 @@ class DataAccess:
             "can_close": status_ != "closed",
             "can_reopen": reopen_until is not None and self._clock.now() <= reopen_until,
             "reopen_until": reopen_until,
-            # GEPER support's read access to this hospital's settings, users and error log on this ticket (never patient data), or None
+            # GEPER support's read access to this hospital's settings, users and error log on this ticket (never patient data), or None;
+            # `allows_actions` when the Administrator also allowed the few safe fixes (migration 0053)
             "support_access": (
-                {"grant_id": grant[0], "granted_by_name": grant[1], "granted_at": grant[2], "expires_at": grant[3]} if grant else None
+                {
+                    "grant_id": grant[0],
+                    "granted_by_name": grant[1],
+                    "granted_at": grant[2],
+                    "expires_at": grant[3],
+                    "allows_actions": bool(grant[4]),
+                }
+                if grant
+                else None
             ),
+            # every fix GEPER support made on this ticket under a "read and fix" grant, oldest first
+            "support_actions": [
+                {
+                    "action_id": a[0],
+                    "action": a[1],
+                    "by": label("geper", a[2]),
+                    "target_user_id": a[3],
+                    "target_name": a[4],
+                    "setting": a[5],
+                    "old_value": a[6],
+                    "new_value": a[7],
+                    "created_at": a[8],
+                }
+                for a in actions
+            ],
             "can_grant_access": grant is None and status_ in st.ACCESS_STATUSES and st.tickets_mode() == "on",
         }
 
     def _support_live_grant(self, session: Session, ticket_id: uuid.UUID) -> Optional[tuple]:
-        """The live grant of support access on one ticket (not ended, not expired): (grant_id, granted_by_name, granted_at, expires_at)."""
+        """The live grant of support access on one ticket (not ended, not expired): (grant_id, granted_by_name, granted_at, expires_at,
+        allows_actions)."""
         return self._query_one(
-            "SELECT grant_id, granted_by_name, granted_at, expires_at FROM support_access_grants WHERE org_id = %s AND ticket_id = %s "
-            "AND ended_at IS NULL AND expires_at > %s ORDER BY granted_at DESC LIMIT 1",
+            "SELECT grant_id, granted_by_name, granted_at, expires_at, allows_actions FROM support_access_grants WHERE org_id = %s "
+            "AND ticket_id = %s AND ended_at IS NULL AND expires_at > %s ORDER BY granted_at DESC LIMIT 1",
             (session.org_id, ticket_id, self._clock.now()),
         )
 
@@ -15244,16 +15276,25 @@ class DataAccess:
         resource_id_param="ticket_id",
         denied_on=(NotFoundError,),
         details_builder=lambda params, result: (
-            {"grant_id": str(result["support_access"]["grant_id"]), "hours": result.get("granted_hours")}
+            {
+                "grant_id": str(result["support_access"]["grant_id"]),
+                "hours": result.get("granted_hours"),
+                "allows_actions": bool(result["support_access"].get("allows_actions")),
+            }
             if result and result.get("support_access")
             else {}
         ),
     )
     @transactional
-    def grant_support_access(self, session: Session, ticket_id: Any, hours: Any = None) -> dict[str, Any]:
+    def grant_support_access(
+        self, session: Session, ticket_id: Any, hours: Any = None, allow_actions: Any = False
+    ) -> dict[str, Any]:
         """
         The hospital lets GEPER support READ its settings, staff accounts and error log while it works this ticket, for `hours` (default
         `CLINICAL_SUPPORT_ACCESS_HOURS`, 1 to 24). Never patient records, reports or samples (the platform functions cannot reach them).
+        With `allow_actions` (default False: read only) GEPER support may also make the few safe fixes of migration 0053 while the grant
+        lives: unlock a staff account, reset a non-Administrator's sign-in (the person is emailed their own link), change the postal address
+        (clinical/support_actions.py). The choice is fixed for the grant: end it and grant again to change it.
         Only on a ticket GEPER is still working (`support_access_ticket_not_open`), one grant at a time (`support_access_already_granted`).
         Administrator only.
         """
@@ -15265,6 +15306,8 @@ class DataAccess:
         if st.tickets_mode() != "on":
             # on the hospital's own servers GEPER cannot read this database at all, so a grant would promise access that does not exist
             raise SupportTicketError(st.ACCESS_NOT_SHARED)
+        if not isinstance(allow_actions, bool):
+            raise SupportTicketError(st.INVALID_ALLOW_ACTIONS)
         if hours is None:
             length = st.access_hours()
         elif isinstance(hours, int) and not isinstance(hours, bool) and 1 <= hours <= st.MAX_ACCESS_HOURS:
@@ -15279,9 +15322,17 @@ class DataAccess:
             raise SupportTicketError(st.ACCESS_ALREADY_GRANTED)
         now = self._clock.now()
         self._execute(
-            "INSERT INTO support_access_grants (org_id, ticket_id, granted_by, granted_by_name, granted_at, expires_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
-            (session.org_id, target, session.user_id, self._support_author_name(session), now, now + _datetime.timedelta(hours=length)),
+            "INSERT INTO support_access_grants (org_id, ticket_id, granted_by, granted_by_name, granted_at, expires_at, allows_actions) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (
+                session.org_id,
+                target,
+                session.user_id,
+                self._support_author_name(session),
+                now,
+                now + _datetime.timedelta(hours=length),
+                allow_actions,
+            ),
         )
         view = self._support_view_after_write(session, target)
         view["granted_hours"] = length

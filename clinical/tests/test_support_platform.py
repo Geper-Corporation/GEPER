@@ -478,7 +478,8 @@ class TestSoma:
 
         summary = op.client.post(f"/platform/support/tickets/{ticket}/soma/summary")
         assert summary.status_code == 200, summary.text
-        assert summary.json()["used_model"] is False and marker in summary.json()["summary"]
+        # the model is off: the summary is the ticket's own words, redacted (a random marker can look like a record number, so it is not checked)
+        assert summary.json()["used_model"] is False and summary.json()["summary"].startswith("The hospital asked: Nothing shows")
 
         similar = op.client.get(f"/platform/support/tickets/{ticket}/soma/similar")
         assert similar.status_code == 200, similar.text

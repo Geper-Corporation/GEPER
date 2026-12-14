@@ -1,6 +1,6 @@
 ---
 title: Adding staff, changing roles and disabling accounts
-status: draft
+status: approved
 ---
 
 # Adding staff, changing roles and disabling accounts

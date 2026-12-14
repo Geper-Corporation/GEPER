@@ -1,6 +1,6 @@
 ---
 title: Problems with Soma itself
-status: draft
+status: approved
 ---
 
 # Problems with Soma itself

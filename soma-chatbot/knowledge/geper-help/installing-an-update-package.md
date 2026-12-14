@@ -1,6 +1,6 @@
 ---
 title: Updates and the installed version
-status: draft
+status: approved
 ---
 
 # Updates and the installed version

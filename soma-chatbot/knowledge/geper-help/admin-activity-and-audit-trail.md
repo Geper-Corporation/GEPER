@@ -1,6 +1,6 @@
 ---
 title: Administration activity and the audit trail
-status: draft
+status: approved
 ---
 
 # Administration activity and the audit trail

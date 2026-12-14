@@ -8,6 +8,9 @@ It states what was checked and what was not. Where something is described as
 *verified*, it was run during the work that produced these files; where it is
 described as *unverified*, it was not, and you should not rely on it.
 
+**Deploying on AWS (Mumbai) for the synthetic investor demo:** follow [AWS_DEPLOYMENT.md](AWS_DEPLOYMENT.md), which uses this stack
+with the engine and the one-site proxy on one host.
+
 ## Not production-ready
 
 **This stack is not production-ready, and bringing it up does not make a

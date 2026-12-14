@@ -89,7 +89,9 @@ it. `update_package.py status` and the admin version page show `staff_portal_ver
 The staff network gate (`docs/HOSPITAL_NETWORK.md`) stays the API's own check. Its optional nginx `allow`/`deny` lines go in
 the `location /staff/` block of `deployment/staff-portal/templates/staff-portal.conf.template`.
 
-Soma (`/soma`) and the GEPER support console are separate services and are not served by this proxy.
+Soma (`/soma`) and the GEPER support console are separate services. The proxy serves Soma's paths only when an overlay mounts
+its routes into `/etc/nginx/extra/` (`docker-compose.aws.soma.yml`, docs/AWS_DEPLOYMENT.md); otherwise it serves neither. The support
+console is never behind this proxy.
 
 ## The API contract
 

@@ -83,6 +83,7 @@ Thumbs.db
 .env.clinical
 !.env.clinical.example
 !.env.processing.example
+!.env.aws.example
 config.yaml
 !config.yaml.example
 

@@ -87,6 +87,12 @@ def send_mail(to: str, code: str, purpose: str = "sign_in") -> None:
             "If you did not ask for this, do not share the code with anyone: someone may be signed in as you. "
             "Contact your hospital.\n"
         )
+    elif purpose == "password_reset":
+        message["Subject"] = f"{code} is your MY GE FILE code to choose a new password"
+        message.set_content(
+            f"Your code is {code}\n\nEnter it in MY GE FILE to choose a new password. It works for 10 minutes.\n\n"
+            "If you did not ask for this, ignore this e-mail: your password stays as it is. Do not share the code with anyone.\n"
+        )
     else:
         message["Subject"] = f"{code} is your MY GE FILE sign-in code"
         message.set_content(
@@ -125,7 +131,7 @@ def _hash(challenge: str, code: str) -> bytes:
     return hashlib.sha256(f"{challenge}:{code}".encode()).digest()
 
 
-def hold(session_value: str, account: str, email: str, phone: Optional[str] = None) -> str:
+def hold(session_value: str, account: str, email: str, phone: Optional[str] = None, purpose: str = "sign_in") -> str:
     """
     Sends a code and keeps the session until it comes back. Returns the challenge that names this wait.
 
@@ -157,9 +163,9 @@ def hold(session_value: str, account: str, email: str, phone: Optional[str] = No
                     raise
                 address = email.strip().lower()
                 by_text = False
-                send_mail(address, code)
+                send_mail(address, code, purpose)
         else:
-            send_mail(address, code)
+            send_mail(address, code, purpose)
     except Exception as failure:  # noqa: BLE001 -- the reason may name the mail account or the gateway; it is not passed on
         raise CodeNotSent("send") from failure
     with _lock:
@@ -179,8 +185,9 @@ def sent_to(challenge: str) -> Optional[str]:
         return f"{name[:2]}{'•' * 4}@{domain}"
 
 
-def redeem(challenge: str, code: str) -> tuple[str, str]:
-    """(session cookie value, account) for the right code, once."""
+def redeem(challenge: str, code: str, consume: bool = True) -> tuple[str, str]:
+    """(session cookie value, account) for the right code, once. With `consume=False` the code is checked (a wrong one still counts
+    toward MAX_TRIES) and stays waiting, so a step that can still fail after it (a new password the policy refuses) does not spend it."""
     with _lock:
         waiting = _waiting.get(challenge or "")
         if waiting is None or waiting.expires < time.time():
@@ -191,8 +198,15 @@ def redeem(challenge: str, code: str) -> tuple[str, str]:
                 del _waiting[challenge]
                 raise CodeSpent()
             raise CodeWrong()
-        del _waiting[challenge]
+        if consume:
+            del _waiting[challenge]
         return waiting.session_value, waiting.account
+
+
+def forget(challenge: str) -> None:
+    """Spends a waiting code without using it."""
+    with _lock:
+        _waiting.pop(challenge or "", None)
 
 
 # ─── "Trust this device" ─────────────────────────────────────────────────────

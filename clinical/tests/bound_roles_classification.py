@@ -28,6 +28,9 @@ AUTH_METHODS = frozenset(
         "complete_second_factor_enrolment",
         "change_own_password",
         "change_own_patient_password",
+        # the patient's own "forgot my password" (an e-mailed code, then a new password): the credential plane, like the change above
+        "patient_reset_accounts",
+        "reset_own_patient_password_by_code",
         "reset_user_password",
         "issue_mfa_enrolment_code",
         "request_mfa_recovery",

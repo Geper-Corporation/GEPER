@@ -321,6 +321,8 @@ class PortalOrderItem(BaseModel):
     # The two milestone times that are recorded as such (None until they exist): the first sample's arrival and the last QC verdict.
     sample_received_at: Optional[str] = None
     qc_recorded_at: Optional[str] = None
+    # A report released to the patient was later withdrawn and no current one has replaced it (the test must not read "in progress").
+    report_withdrawn: bool = False
 
 
 class PortalSummaryItem(BaseModel):
@@ -649,6 +651,7 @@ def list_my_tests(
             progress=PortalProgress(**o["progress"]),
             sample_received_at=o["sample_received_at"].isoformat() if o["sample_received_at"] else None,
             qc_recorded_at=o["qc_recorded_at"].isoformat() if o["qc_recorded_at"] else None,
+            report_withdrawn=o["report_withdrawn"],
         )
         for o in orders
     ]

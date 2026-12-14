@@ -50,6 +50,7 @@ ENDPOINT_MODULES = [
     "portal_endpoints",
     "review_endpoints",
     "staff_request_endpoints",  # migration 0052: staff asking their Administrator, and the Administrator's inbox
+    "staff_alert_endpoints",  # migration 0053: each member of staff's own alerts
     "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
     "staff_network_endpoints",  # migration 0051 (hospital network only): the Administrator's list of staff networks
     "workflow_endpoints",

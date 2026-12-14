@@ -2649,6 +2649,8 @@ ORG_SCOPED_TABLES = (
     "staff_request_messages",
     # Migration 0053 (GEPER support's fixes): read here with `org_id = %s`; written only by the platform_support_action_* definer functions.
     "support_access_actions",
+    # Migration 0054 (staff alerts): every statement in this file against it binds `org_id = %s`.
+    "staff_alerts",
 )
 
 
@@ -8540,6 +8542,9 @@ class DataAccess:
             "UPDATE orders SET state = %s, placed_at = %s WHERE order_id = %s AND org_id = %s AND state = 'draft'",
             ("placed", now, order_id, session.org_id),
         )
+        # Migration 0054: the laboratory hears about the new order (clinical/staff_alerts.py), but not the person who placed it; never
+        # fails the placement
+        self._raise_staff_alerts(session, "new_order", order_id, order_id=order_id, exclude_user_ids=(session.user_id,))
 
     @auditable(
         action="order_cancelled",
@@ -16093,6 +16098,174 @@ class DataAccess:
         view = self._request_view_after_write(session, target, administrator=True)
         return {"request": view, "ticket": ticket}
 
+    # ─── staff alerts (migration 0054, clinical/staff_alerts.py) ────────────────────────────────────────────────────────────────────────
+    # Raised INSIDE the act's own transaction (place_order, submit_for_review, record_analysis_request_outcome) under a savepoint: the act
+    # commits with its alerts or, if writing them fails for any reason, without them. Never the other way round. The email follows the commit.
+
+    def _raise_staff_alerts(
+        self,
+        session: Session,
+        kind: str,
+        subject_id: uuid.UUID,
+        *,
+        order_id: Optional[uuid.UUID] = None,
+        occurrence: int = 1,
+        also_user_ids: Sequence[Any] = (),
+        exclude_user_ids: Sequence[Any] = (),
+        geper_email: bool = False,
+    ) -> int:
+        """Write one `staff_alerts` row per recipient of `kind` (clinical/staff_alerts.py: the organisation's enabled, non-system accounts
+        holding a live recipient role, plus `also_user_ids`, minus `exclude_user_ids`) and queue their email for after the commit. A row
+        that exists already (the same person, kind, subject and occurrence) is not written again and not emailed again. Returns how many
+        rows were written. NEVER RAISES: a failure is rolled back to the savepoint, logged without content, and the act goes on."""
+        import logging
+
+        from clinical import staff_alerts as sa
+
+        log = logging.getLogger("clinical.staff_alerts")
+        if kind not in sa.KINDS or not sa.enabled():
+            return 0
+        if not hasattr(self.__connection, "cursor"):  # a test double that never reaches a database
+            return 0
+        try:
+            self._execute("SAVEPOINT staff_alerts")
+        except Exception:  # noqa: BLE001
+            log.warning("staff alerts not written (kind=%s): no savepoint", kind)
+            return 0
+        try:
+            rows = self._query(
+                "SELECT u.user_id, u.email FROM users u WHERE u.org_id = %s AND NOT u.disabled AND NOT u.is_system_account "
+                "AND (u.user_id = ANY(%s::uuid[]) OR EXISTS (SELECT 1 FROM role_assignments ra WHERE ra.org_id = u.org_id "
+                "AND ra.user_id = u.user_id AND ra.role = ANY(%s::text[]) AND ra.revoked_at IS NULL)) "
+                "AND NOT (u.user_id = ANY(%s::uuid[])) ORDER BY u.user_id LIMIT %s",
+                (
+                    session.org_id,
+                    [x for x in also_user_ids if x is not None],
+                    list(sa.RECIPIENT_ROLES[kind]),
+                    [x for x in exclude_user_ids if x is not None],
+                    sa.RECIPIENTS_MAX,
+                ),
+            )
+            now = self._clock.now()
+            told: List[str] = []
+            for user_id, email in rows:
+                made = self._query_one(
+                    "INSERT INTO staff_alerts (org_id, recipient_user_id, kind, subject_type, subject_id, order_id, occurrence, created_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                    "ON CONFLICT (org_id, recipient_user_id, kind, subject_id, occurrence) DO NOTHING RETURNING alert_id",
+                    (session.org_id, user_id, kind, sa.SUBJECT_TYPES[kind], subject_id, order_id, max(1, min(int(occurrence), 1000)), now),
+                )
+                if made is not None:
+                    told.append(email)
+            self._execute("RELEASE SAVEPOINT staff_alerts")
+        except Exception:  # noqa: BLE001 -- the act this follows must not fail because of its alerts
+            try:
+                self._execute("ROLLBACK TO SAVEPOINT staff_alerts")
+                self._execute("RELEASE SAVEPOINT staff_alerts")
+            except Exception:  # noqa: BLE001
+                pass
+            log.warning("staff alerts not written (kind=%s)", kind)
+            return 0
+        geper = sa.geper_failure_addresses() if geper_email else []
+        if (told or geper) and sa.emails_enabled():
+            organisation_name = None
+            try:
+                self._execute("SAVEPOINT staff_alert_names")
+                found = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+                self._execute("RELEASE SAVEPOINT staff_alert_names")
+                organisation_name = found[0] if found else None
+            except Exception:  # noqa: BLE001 -- the email says "your hospital" instead
+                try:
+                    self._execute("ROLLBACK TO SAVEPOINT staff_alert_names")
+                    self._execute("RELEASE SAVEPOINT staff_alert_names")
+                except Exception:  # noqa: BLE001
+                    pass
+            _defer_until_committed(self, lambda: sa.notify(kind, told, organisation_name, geper=geper))
+        return len(told)
+
+    @staticmethod
+    def _staff_alert_view(r: tuple) -> dict[str, Any]:
+        from clinical import staff_alerts as sa
+
+        return {
+            "alert_id": r[0],
+            "kind": r[1],
+            "title": sa.TITLES.get(r[1], r[1]),
+            "subject_type": r[2],
+            "subject_id": r[3],
+            "order_id": r[4],
+            "created_at": r[5],
+            "read_at": r[6],
+            "read": r[6] is not None,
+        }
+
+    @auditable(action="staff_alerts_listed", resource_type="staff_alert", requires_session=True)
+    @transactional
+    def list_my_staff_alerts(self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None) -> dict[str, Any]:
+        """The CALLER'S OWN alerts (migration 0053), newest first, with how many of them are unread. Any member of staff; nobody reads
+        another person's alerts. `unread_only=true` keeps the unread ones."""
+        from clinical import staff_alerts as sa
+
+        self._require_staff_member(session)
+        lim, off = self._staff_page(limit, offset)
+        lim = min(lim, sa.LIST_LIMIT_MAX)
+        unread = self._staff_bool_filter(unread_only, "unread_only")
+        where = "org_id = %s AND recipient_user_id = %s" + (" AND read_at IS NULL" if unread else "")
+        params: tuple[Any, ...] = (session.org_id, session.user_id)
+        total = self._query_one("SELECT count(*) FROM staff_alerts WHERE " + where, params)[0]
+        unread_count = self._query_one(
+            "SELECT count(*) FROM staff_alerts WHERE org_id = %s AND recipient_user_id = %s AND read_at IS NULL", params
+        )[0]
+        rows = self._query(
+            "SELECT alert_id, kind, subject_type, subject_id, order_id, created_at, read_at FROM staff_alerts WHERE "
+            + where
+            + " ORDER BY created_at DESC, alert_id LIMIT %s OFFSET %s",
+            params + (lim, off),
+        )
+        return {
+            "alerts": [self._staff_alert_view(r) for r in rows],
+            "total": int(total),
+            "unread": int(unread_count),
+            "limit": lim,
+            "offset": off,
+        }
+
+    @auditable(
+        action="staff_alert_marked_read",
+        resource_type="staff_alert",
+        requires_session=True,
+        resource_id_param="alert_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def mark_staff_alert_read(self, session: Session, alert_id: Any) -> dict[str, Any]:
+        """The caller marks one of THEIR alerts read (the first time counts; again changes nothing). Any member of staff. Another person's,
+        another organisation's, an unknown or a malformed id is NotFoundError (one answer)."""
+        self._require_staff_member(session)
+        try:
+            target = uuid.UUID(str(alert_id))
+        except ValueError:
+            raise NotFoundError("alert not found") from None
+        row = self._query_one(
+            "UPDATE staff_alerts SET read_at = COALESCE(read_at, %s) WHERE org_id = %s AND alert_id = %s AND recipient_user_id = %s "
+            "RETURNING alert_id, kind, subject_type, subject_id, order_id, created_at, read_at",
+            (self._clock.now(), session.org_id, target, session.user_id),
+        )
+        if row is None:
+            raise NotFoundError("alert not found")
+        return self._staff_alert_view(row)
+
+    @auditable(action="staff_alerts_marked_read", resource_type="staff_alert", requires_session=True)
+    @transactional
+    def mark_all_staff_alerts_read(self, session: Session) -> dict[str, Any]:
+        """The caller marks every one of THEIR unread alerts read. Any member of staff. Returns how many changed."""
+        self._require_staff_member(session)
+        changed = self._execute_rowcount(
+            "UPDATE staff_alerts SET read_at = %s WHERE org_id = %s AND recipient_user_id = %s AND read_at IS NULL",
+            (self._clock.now(), session.org_id, session.user_id),
+        )
+        return {"marked": int(changed)}
+
     # Read methods (org-isolated, non-auditable)
 
     @auditable(
@@ -16652,11 +16825,16 @@ class DataAccess:
         now = self._clock.now()
         due_sql = "a.status = 'queued' AND (a.next_attempt_at IS NULL OR a.next_attempt_at <= %s)"
         inactive_sql = "(o.state IN ('cancelled', 'closed') OR NOT " + self._CALLSET_CONSENT_OK_SQL + ")"
-        self._execute(
+        exhausted = self._query(
             "UPDATE analysis_requests a SET status = 'failed', last_error_code = 'attempts_exhausted', next_attempt_at = NULL, "
-            "updated_at = %s WHERE a.org_id = %s AND " + due_sql + " AND a.attempts >= %s",
+            "updated_at = %s WHERE a.org_id = %s AND " + due_sql + " AND a.attempts >= %s RETURNING a.request_id, a.requested_by, a.order_id",
             (now, session.org_id, now, ANALYSIS_REQUEST_MAX_ATTEMPTS),
         )
+        for failed_id, requested_by, failed_order in exhausted:
+            # Migration 0053: out of attempts is a failure for good; the laboratory and whoever asked hear it (see record_analysis_request_outcome)
+            self._raise_staff_alerts(
+                session, "analysis_failed", failed_id, order_id=failed_order, also_user_ids=(requested_by,), geper_email=True
+            )
         self._execute(
             "UPDATE analysis_requests a SET status = 'cancelled', next_attempt_at = NULL, updated_at = %s, last_error_code = "
             "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END "
@@ -16778,7 +16956,7 @@ class DataAccess:
             "submission_id = COALESCE(%s, submission_id), interpretation_id = COALESCE(%s, interpretation_id), "
             "last_error_code = CASE WHEN %s THEN %s ELSE last_error_code END, "
             "next_attempt_at = CASE WHEN %s THEN NULL ELSE next_attempt_at END "
-            "WHERE org_id = %s AND request_id = %s AND status = ANY(%s) RETURNING request_id",
+            "WHERE org_id = %s AND request_id = %s AND status = ANY(%s) RETURNING request_id, requested_by, order_id",
             (
                 new_status,
                 self._clock.now(),
@@ -16792,6 +16970,12 @@ class DataAccess:
                 list(allowed),
             ),
         )
+        if changed is not None and outcome == "failed":
+            # Migration 0053: a failed analysis is told to the laboratory and to whoever asked for it, and (by email, when set) to GEPER's
+            # own team. Once: the status compare-and-set above lets only one sender record the failure.
+            self._raise_staff_alerts(
+                session, "analysis_failed", request_id, order_id=changed[2], also_user_ids=(changed[1],), geper_email=True
+            )
         return changed is not None
 
     # ─── Soma's knowledge base (migration 0047, prototype) ──────────────────────────────────────────────────────────────────────────────
@@ -20091,6 +20275,15 @@ class DataAccess:
         self._execute(
             "UPDATE reports SET state = 'under_review' WHERE org_id = %s AND id = %s",
             (session.org_id, report_id),
+        )
+        # Migration 0053: the Approvers hear that a report waits for sign-off (never the Interpreter who submitted it). A report returned
+        # and submitted again is ready a second time: the occurrence counts its returns, so each submission alerts once.
+        returns = self._query_one(
+            "SELECT count(*) FROM report_returns WHERE org_id = %s AND report_id = %s AND tombstoned_at IS NULL",
+            (session.org_id, report_id),
+        )
+        self._raise_staff_alerts(
+            session, "report_ready", report_id, occurrence=1 + int(returns[0] if returns else 0), exclude_user_ids=(session.user_id,)
         )
 
     def _compute_report_content_hash(self, session: Session, report_id: uuid.UUID, cutoff: Any = None) -> str:

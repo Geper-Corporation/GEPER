@@ -442,6 +442,11 @@ class TestTheSurfaceIsMounted:
         requests the caller sent. It is not under `/admin/` because every
         staff role uses it; the Administrators' side of the same requests is
         `/admin/staff-requests/`. It holds no patient's record.
+
+        STAFF ALERTS ADDED THE TENTH FAMILY (migration 0054). `/alerts` is each
+        member of staff's own list of alerts (a failed analysis, a report ready
+        for sign-off, a new order): kinds and ids only, never a patient's
+        record, and only the caller's own. Every staff role has one.
         """
         from clinical.app import app
         from clinical.tests.test_w132_structural_guards import served_routes
@@ -453,7 +458,7 @@ class TestTheSurfaceIsMounted:
             path == "/"
             or path.startswith(
                 (
-                    "/auth/", "/portal/", "/exceptions/", "/lab/", "/clinic/", "/review/", "/knowledge/", "/help/", "/healthz", "/readyz",
+                    "/auth/", "/portal/", "/exceptions/", "/lab/", "/clinic/", "/review/", "/knowledge/", "/help/", "/alerts", "/healthz", "/readyz",
                 )
             )
             for path in non_admin

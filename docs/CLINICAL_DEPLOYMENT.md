@@ -1083,6 +1083,35 @@ above applies to them. They sit under `/help`, not `/staff`, because the staff c
   `staff_request_read_admin`, `staff_request_replied`, `staff_request_answered`, `staff_request_resolved`,
   `staff_request_resolved_admin`, `staff_request_escalated`. No subject, body or reply is written to the audit log.
 
+**Staff alerts (migration 0054; clinical/staff_alerts.py).** GEPER tells the right people when something needs them, on their screen and,
+where outgoing mail is set up, by email. The alert is written in the same transaction as the act, under a savepoint: if it cannot be written
+the act still succeeds, and a retried act never alerts twice.
+
+| What happened | Raised by | Who is told |
+|---|---|---|
+| `new_order`: an order was placed | `place_order` (`POST /clinic/orders/{order_id}/place`) | every Lab technician, except the person who placed it |
+| `report_ready`: a report was submitted for sign-off (a returned report submitted again counts again) | `submit_for_review` (`POST /review/reports/{report_id}/submission`) | every Approver, except the Interpreter who submitted it |
+| `analysis_failed`: the Bij AI service refused or failed a sample's analysis for good, or it ran out of attempts | the analysis sender (`geper/api/analysis_request_sender.py`) | every Lab technician and the person who asked for the analysis; by email only, `CLINICAL_ANALYSIS_FAILURE_EMAIL` if set |
+
+Recipients are the organisation's enabled accounts holding a live role; nobody in another organisation is ever told.
+
+| Method and path | Who | Answer |
+|---|---|---|
+| `GET /alerts?unread_only=&limit=&offset=` | any staff | `200 {alerts: [{alert_id, kind, title, subject_type, subject_id, order_id, created_at, read_at, read}], total, unread, limit, offset}`: the caller's own, newest first |
+| `POST /alerts/{alert_id}/read` | the recipient | `200` the alert (marking it again changes nothing) |
+| `POST /alerts/read-all` | any staff | `200 {marked}` |
+
+* An alert holds a kind and ids only (`subject_type` is `analysis_request`, `report` or `order`); the screen that opens the subject applies
+  its own role rules. `404 {"detail": "Not found."}` for someone else's alert or another organisation's.
+* The email uses the support emails' settings above (never on a hospital whose tickets travel as files). It names what kind of thing needs
+  the person, the hospital and the `CLINICAL_STAFF_CONSOLE_URL` link: never a patient, an order's indication, a result or an id.
+* `CLINICAL_STAFF_ALERTS`: `on` (default) alerts on screen and by email; `screen` on screen only; `off` none at all. Any other value is `on`.
+* `CLINICAL_ANALYSIS_FAILURE_EMAIL` (optional, empty by default): one or more addresses, comma-separated, of GEPER's own team, told by email
+  when an analysis fails. It must be set where the analysis sender runs, and the sender needs the mail settings (and must be able to read
+  the SMTP password file) to send any email; without them the failure is still on the staff's screens.
+* Audit: `staff_alerts_listed`, `staff_alert_marked_read`, `staff_alerts_marked_read`. Writing an alert is part of the act it follows
+  (`order_placed`, `report_submitted_for_review`, `analysis_request_outcome`), which is audited as before.
+
 *Verified* through a real disposable nginx 1.27 in front of the real stack (a
 throwaway Compose project on a network with a fixed subnet; the proxy had a fixed
 address, and `CLINICAL_FORWARDED_ALLOW_IPS` named exactly that one address; nginx

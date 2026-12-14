@@ -273,13 +273,13 @@ def reference(ticket_id: object) -> str:
 
 
 SOLVED = ("resolved", "closed")
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_ANY_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
 
 
 def _scrub(text: str) -> str:
     """Strip addresses and numbers a reply may carry; a person still checks the draft."""
-    return _PHONE.sub("[number removed]", _EMAIL.sub("[address removed]", text)).strip()
+    return _PHONE.sub("[number removed]", _ANY_EMAIL.sub("[address removed]", text)).strip()
 
 
 def help_note_draft(view: Mapping[str, object]) -> str:

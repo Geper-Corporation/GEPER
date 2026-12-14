@@ -995,7 +995,8 @@ _RESET_COOKIE = "geper_portal_reset"
 class PatientPasswordResetStartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    email: str = Field(min_length=3, max_length=320)
+    # one address-shaped string: no spaces or control characters (a NUL or junk is a 422 before anything else happens)
+    email: str = Field(min_length=3, max_length=320, pattern=r"^ *[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+ *$")
 
 
 class PatientPasswordResetCompleteRequest(BaseModel):

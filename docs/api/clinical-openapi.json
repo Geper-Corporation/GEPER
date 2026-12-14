@@ -4487,6 +4487,7 @@
           "email": {
             "maxLength": 320,
             "minLength": 3,
+            "pattern": "^ *[^\\s@\\x00-\\x1f\\x7f]+@[^\\s@\\x00-\\x1f\\x7f]+ *$",
             "title": "Email",
             "type": "string"
           }

@@ -64,6 +64,18 @@ def _send_all(messages: Sequence[Tuple[str, str, str]]) -> None:
             _log.warning("patient report notice not sent")
 
 
+def notify_report_ready_for(dao: Any, session: Any, report_id: Any) -> int:
+    """After a release has committed: look up where the notice goes (its own read, `patient_report_notice_targets`) and queue it. Kept out of the
+    release handler so the handler stays one domain call; the lookup runs only when the notice is switched on. Never raises."""
+    try:
+        if not enabled():
+            return 0
+        targets = dao.patient_report_notice_targets(session, report_id)
+        return notify_report_ready(targets["addresses"], targets["organisation_name"])
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def notify_report_ready(addresses: Sequence[Any], organisation_name: Any, *, background: Optional[bool] = None) -> int:
     """Queue the notice to each usable address. Returns how many were queued (0 when off or mail is not configured). Never raises."""
     try:

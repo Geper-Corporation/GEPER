@@ -15,7 +15,7 @@
 -- ROLLBACK: clinical/migrations_rollback/0051_staff_network_ranges.rollback.sql (refuses while any range is recorded).
 --
 -- MIGRATION-ASSERT: to_regclass('staff_network_ranges') IS NOT NULL
--- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'staff_network_ranges' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM unnest(ARRAY['clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth']) AS r(name), unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE']) AS p(priv) WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) AND has_table_privilege(r.name, 'public.staff_network_ranges', p.priv))
 -- MIGRATION-ASSERT: has_table_privilege('clinical_web', 'staff_network_ranges', 'INSERT')
 -- MIGRATION-ASSERT: has_column_privilege('clinical_auth', 'staff_network_ranges', 'cidr', 'SELECT') AND NOT has_column_privilege('clinical_auth', 'staff_network_ranges', 'label', 'SELECT')
 -- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'staff_network_ranges' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 1

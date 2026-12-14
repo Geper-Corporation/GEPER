@@ -9289,7 +9289,7 @@ GRANT EXECUTE ON FUNCTION public.platform_support_import(JSONB, JSONB) TO clinic
 -- ROLLBACK: clinical/migrations_rollback/0051_staff_network_ranges.rollback.sql (refuses while any range is recorded).
 --
 -- MIGRATION-ASSERT: to_regclass('staff_network_ranges') IS NOT NULL
--- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'staff_network_ranges' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth') AND privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE'))
+-- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM unnest(ARRAY['clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth']) AS r(name), unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE']) AS p(priv) WHERE EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.name) AND has_table_privilege(r.name, 'public.staff_network_ranges', p.priv))
 -- MIGRATION-ASSERT: has_table_privilege('clinical_web', 'staff_network_ranges', 'INSERT')
 -- MIGRATION-ASSERT: has_column_privilege('clinical_auth', 'staff_network_ranges', 'cidr', 'SELECT') AND NOT has_column_privilege('clinical_auth', 'staff_network_ranges', 'label', 'SELECT')
 -- MIGRATION-ASSERT: (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'staff_network_ranges' AND policyname = 'tenant_bound' AND 'clinical_web' = ANY (roles)) = 1
@@ -9430,4 +9430,4 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (48, 'patient_detail_changes', 'c9cd0959f3d8a66f1c7ed1a10cc356458df856d8371793f3203b3d8862c5205b'),
     (49, 'support_tickets', 'b84b09d798344e76ba48a1ba9f6744a1ea528c7385b4f286c8442707adf6a929'),
     (50, 'support_ticket_files', 'e09e77f0f90139a7f33126c0751ffed03681073e33045bec5da012575f04907b'),
-    (51, 'staff_network_ranges', 'dbc7977fee0ac8d5ba117767cc3d81229082208cdb6e6d2abdd142fd76b4eaed');
+    (51, 'staff_network_ranges', 'ddc3b779e2429d4047258e80210b5664e1cdce83ab0f713e31d94211e420c16d');

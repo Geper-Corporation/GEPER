@@ -50,6 +50,7 @@ The starter and the pipeline must see the **same files**:
 | `GEPER_FASTQ_ROOT` | Optional: where the sequencers write. Set it to have the starter run the FASTQ scanner. |
 | `CLINICAL_WORKER_DSN` (or `_FILE`) | The clinical database, as the other workers. |
 | `PIPELINE_STARTER_POLL_INTERVAL` | Seconds between passes (default 60). |
+| `PIPELINE_STARTER_MAX_STALL_HOURS` | Hours a run may go without moving before it is stopped as hung (default 48, between 1 and 336). |
 
 The starter refuses to start when any of these is missing or malformed, and names the variable, never its value.
 
@@ -59,7 +60,19 @@ A run the pipeline refuses (bad files, missing reference), a failed pipeline run
 longer knows ends as `failed` with a clinical exception (`pipeline_run_failed`, owned by the lab). An unreachable pipeline is retried
 (30 s, 2 min, 10 min, 30 min, then hourly; 8 tries). The sample page says why a run stopped; Start analysis can then be pressed again.
 
-## Not done yet
+## Hung runs
 
-- A run the pipeline accepts and never finishes is not timed out; it shows as running until someone looks.
-- The pipeline's QC result is not yet compared with the lab's own QC.
+A run "moves" when the pipeline reports a new stage or percentage. One that has not moved for
+`PIPELINE_STARTER_MAX_STALL_HOURS` (default 48), whether the pipeline still says "running" or has stopped answering, is stopped on
+the pipeline and ends as `failed` (`pipeline_no_progress`) with a clinical exception of the same name, owned by the lab. A run that
+moves on the pass that would have stopped it carries on, and its clock starts again. Progress is reported per stage, so the limit has
+to cover the longest single stage: a whole genome's alignment can take most of a day, hence 48 hours rather than less.
+
+## The pipeline's QC and the lab's QC
+
+Start analysis needs the lab's QC to have passed the sample. The pipeline then runs its own QC on the FASTQ files (read quality, N
+content, GC, adapters, duplicates, read count and length, against the thresholds in its configuration) and reports the verdict in its
+run status (`qc_passed`, `qc_failures`). When the pipeline's QC fails the files, whether it then stopped the run or finished it, the
+run ends as `failed` (`pipeline_qc_failed`) and nothing is sent on for interpretation: the lab gets a clinical exception
+(`pipeline_qc_failed`) that names the failed checks, compares them with its own QC, and either resequences or starts the analysis
+again. A pipeline that does not report a verdict (an older version, or a QC stage that errored) is treated as before: the run goes on.

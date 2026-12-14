@@ -66,6 +66,7 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 from pipeline.orchestration.runner import PipelineRunner
+from pipeline.qc.stage import QCThresholdError
 from pipeline.reporting.component_identity import COMPONENT_NAME, VERSION
 from shared.process_control import request_termination_async
 from api.run_store import RunStore
@@ -396,6 +397,11 @@ class RunStatusResponse(BaseModel):
     # The filtered VCF the variant-calling stage wrote, once the run is complete (GEPER Clinical's pipeline starter hands it on
     # for interpretation). None while the run is still going, after a failure, or for a run that never reached that stage.
     vcf_path: Optional[str] = None
+    # The QC stage's verdict on the FASTQ files: True passed every threshold, False failed one (qc_failures says which),
+    # None when QC has not run yet or errored. A completed run can carry False: the QC stage only stops the run when the
+    # configuration says so. GEPER Clinical refuses to interpret a run whose own QC failed.
+    qc_passed: Optional[bool] = None
+    qc_failures: list = []
 
 
 # ─── Stage-to-progress mapping ───────────────────────────────────────────────
@@ -472,6 +478,8 @@ def _run_pipeline_sync(run_id: str, req: PipelineStartRequest) -> None:
         vcf_file = vc.get("filtered_vcf_path") or str(work_dir / "variant_calling" / "filtered_variants.vcf")
         if vcf_file and Path(vcf_file).is_file():
             run["vcf_path"] = str(vcf_file)
+        run["qc_passed"] = result.qc_passed
+        run["qc_failures"] = list(result.qc_failures or [])
 
         _RUN_STORE.update(
             run_id,
@@ -483,6 +491,8 @@ def _run_pipeline_sync(run_id: str, req: PipelineStartRequest) -> None:
             report_json_path=run.get("report_json_path"),
             report_html_path=run.get("report_html_path"),
             vcf_path=run.get("vcf_path"),
+            qc_passed=run.get("qc_passed"),
+            qc_failures=run.get("qc_failures"),
         )
 
     except Exception as exc:
@@ -490,11 +500,18 @@ def _run_pipeline_sync(run_id: str, req: PipelineStartRequest) -> None:
         run["status"] = "failed"
         run["error"] = str(exc)
         run["stages_failed"].append(run.get("stage", "unknown"))
+        failed_fields: Dict[str, Any] = {}
+        if isinstance(exc, QCThresholdError):
+            # The QC stage stopped the run: report its verdict, not only the error text.
+            run["qc_passed"] = False
+            run["qc_failures"] = sorted(str(metric) for metric in (exc.violations or {}))
+            failed_fields = {"qc_passed": False, "qc_failures": run["qc_failures"]}
         _RUN_STORE.update(
             run_id,
             status="failed",
             error=str(exc),
             stages_failed=run["stages_failed"],
+            **failed_fields,
         )
     finally:
         run["finished_at"] = datetime.now(timezone.utc).isoformat()
@@ -898,6 +915,8 @@ async def start_pipeline(
         "report_json_path": None,
         "report_html_path": None,
         "vcf_path": None,
+        "qc_passed": None,
+        "qc_failures": [],
         "fastq_r1": req.fastq_r1_path,
         "fastq_r2": req.fastq_r2_path,
         "reference_fasta": req.reference_fasta_path,

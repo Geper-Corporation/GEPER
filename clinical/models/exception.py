@@ -149,6 +149,12 @@ class ExceptionReasonCode(str, enum.Enum):
     # Migration 0053: the FASTQ-to-VCF pipeline refused a run, the run failed, or its VCF could not be put in the organisation's VCF
     # directory. A person looks at the sequencing data or the pipeline; nothing retries it automatically.
     PIPELINE_RUN_FAILED = "pipeline_run_failed"
+    # The pipeline's own QC failed the FASTQ files although the lab's QC passed the sample: nothing is interpreted until a person has
+    # compared the two (resequence, or start the analysis again once the files are confirmed).
+    PIPELINE_QC_FAILED = "pipeline_qc_failed"
+    # A run made no progress (no new stage or percentage, or no answer from the pipeline) for PIPELINE_STARTER_MAX_STALL_HOURS and was
+    # stopped as hung. The sample can be started again.
+    PIPELINE_NO_PROGRESS = "pipeline_no_progress"
 
 
 # Reason code to owner mapping (immutable after creation)
@@ -195,6 +201,8 @@ REASON_CODE_TO_OWNER = {
     ExceptionReasonCode.VCF_PATH_NOT_A_VCF: "lab_operator",
     ExceptionReasonCode.VCF_PATH_NOT_A_FILE: "lab_operator",
     ExceptionReasonCode.PIPELINE_RUN_FAILED: "lab_operator",
+    ExceptionReasonCode.PIPELINE_QC_FAILED: "lab_operator",
+    ExceptionReasonCode.PIPELINE_NO_PROGRESS: "lab_operator",
 }
 
 # Reason code to category mapping (immutable after creation)
@@ -253,6 +261,8 @@ REASON_CODE_TO_CATEGORY = {
     ExceptionReasonCode.VCF_PATH_NOT_A_VCF: ExceptionCategory.VALIDATION_FAILURE,
     ExceptionReasonCode.VCF_PATH_NOT_A_FILE: ExceptionCategory.VALIDATION_FAILURE,
     ExceptionReasonCode.PIPELINE_RUN_FAILED: ExceptionCategory.INTERPRETATION_FAILURE,
+    ExceptionReasonCode.PIPELINE_QC_FAILED: ExceptionCategory.VALIDATION_FAILURE,
+    ExceptionReasonCode.PIPELINE_NO_PROGRESS: ExceptionCategory.INTERPRETATION_FAILURE,
 }
 
 

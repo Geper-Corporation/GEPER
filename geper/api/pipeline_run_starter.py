@@ -47,6 +47,9 @@ Configuration (nothing has a default that starts anything):
   GEPER_FASTQ_ROOT                     optional: where the sequencers write; set it to have this worker run the FASTQ scanner.
   CLINICAL_WORKER_DSN(_FILE)           the clinical database, as the other workers.
   PIPELINE_STARTER_POLL_INTERVAL       seconds between passes (default 60).
+  PIPELINE_STARTER_MAX_STALL_HOURS     hours a run may go without moving (no new stage or percentage, or no answer from the
+                                       pipeline) before it is stopped as hung (default 48; a whole genome's alignment stage alone
+                                       can take most of a day).
 """
 
 from __future__ import annotations
@@ -73,6 +76,8 @@ DATA_CLASS_ENV = "GEPER_PIPELINE_STARTER_DATA_CLASS"
 GEPER_HOSTS_ENV = "KIM_PIPELINE_GEPER_HOSTS"
 VCF_ROOT_ENV = "GEPER_VCF_ROOT"
 FASTQ_ROOT_ENV = "GEPER_FASTQ_ROOT"
+MAX_STALL_ENV = "PIPELINE_STARTER_MAX_STALL_HOURS"
+DEFAULT_MAX_STALL_HOURS = 48.0
 REFERENCE_ENVS = {"GRCh38": "GEPER_PIPELINE_REFERENCE_GRCH38", "GRCh37": "GEPER_PIPELINE_REFERENCE_GRCH37"}
 DATA_CLASSES = ("synthetic", "patient")
 EXCEPTION_KEY_PREFIX = "geper-pr-"
@@ -137,6 +142,7 @@ class PipelineRunStarter:
         fastq_root: Optional[Path | str] = None,
         transport: Transport = urllib_transport,
         scanner_factory: Optional[Callable[[Any, Path], Any]] = None,
+        max_stall_hours: float = DEFAULT_MAX_STALL_HOURS,
     ):
         self.data_access = data_access
         self.base_url = base_url.rstrip("/")
@@ -145,6 +151,7 @@ class PipelineRunStarter:
         self.vcf_root = Path(vcf_root)
         self.fastq_root = None if fastq_root is None else Path(fastq_root)
         self.transport = transport
+        self.max_stall_hours = float(max_stall_hours)
         self._scanner = None
         if self.fastq_root is not None:
             if scanner_factory is None:
@@ -206,7 +213,9 @@ class PipelineRunStarter:
                     counts[self._start(session, run)] += 1
                 after = None
                 for _ in range(_FOLLOW_MAX_PAGES):
-                    page = self.data_access.list_running_pipeline_runs(session, limit=_FOLLOW_PAGE, after=after)
+                    page = self.data_access.list_running_pipeline_runs(
+                        session, limit=_FOLLOW_PAGE, after=after, stalled_after_seconds=int(self.max_stall_hours * 3600)
+                    )
                     for run in page:
                         counts[self._follow(session, org_id, run)] += 1
                     if len(page) < _FOLLOW_PAGE:
@@ -285,17 +294,45 @@ class PipelineRunStarter:
             self._exception(session, run, "The pipeline no longer knows this run.")
             return "failed"
         if status != 200 or not isinstance(answer, dict):
+            if run.get("stalled"):
+                return self._stop_stalled(session, run, quoted, "the pipeline has not answered")
             return "running"  # no answer this pass; asked again next pass
         state = answer.get("status")
         if state in ("pending", "running"):
             pct = answer.get("progress_pct")
-            self.data_access.record_pipeline_run_progress(session, run_id, _stage(answer.get("stage")), pct)
+            moved = self.data_access.record_pipeline_run_progress(session, run_id, _stage(answer.get("stage")), pct)
+            if run.get("stalled") and not moved:
+                return self._stop_stalled(session, run, quoted, "the pipeline reports no new stage or progress")
             return "running"
+        if answer.get("qc_passed") is False:
+            # The pipeline's own QC failed the FASTQ files although the lab's QC passed them: nothing is interpreted until a person
+            # has looked at both. A run the QC stage stopped lands here too (status failed).
+            self._record(session, run_id, "failed", error_code="pipeline_qc_failed")
+            self._exception(session, run, _qc_message(answer.get("qc_failures")), reason_code="pipeline_qc_failed")
+            return "failed"
         if state == "completed":
             return self._complete(session, org_id, run, answer.get("vcf_path"))
         code = "pipeline_run_cancelled" if state == "cancelled" else "pipeline_run_failed"
         self._record(session, run_id, "failed", error_code=code)
         self._exception(session, run, "The pipeline run did not finish." if state == "cancelled" else "The pipeline run failed.")
+        return "failed"
+
+    def _stop_stalled(self, session, run: Dict[str, Any], quoted: str, why: str) -> str:
+        """A run that has not moved for max_stall_hours: stop it on the pipeline (best effort) and fail ours, so the sample can be
+        started again instead of showing "Running" for ever."""
+        run_id = run["run_id"]
+        stop_status, _ = self._call("DELETE", f"/api/v1/pipeline/{quoted}")
+        if stop_status not in (200, 404):
+            logger.error(f"Pipeline run {run_id}: the pipeline did not confirm the stop of a hung run ({stop_status})")
+        if self._record(session, run_id, "failed", error_code="pipeline_no_progress"):
+            hours = f"{self.max_stall_hours:g}"
+            self._exception(
+                session,
+                run,
+                f"The pipeline run made no progress for {hours} hours ({why}); it was stopped. Start the analysis again once the "
+                "pipeline is healthy.",
+                reason_code="pipeline_no_progress",
+            )
         return "failed"
 
     def _complete(self, session, org_id, run: Dict[str, Any], source: Any) -> str:
@@ -347,6 +384,12 @@ class PipelineRunStarter:
             )
         except Exception as exc:  # the run is already recorded; the exception is best effort and logged
             logger.error(f"Pipeline run {run['run_id']}: clinical exception not recorded ({type(exc).__name__})")
+
+
+def _qc_message(failures: Any) -> str:
+    checks = [str(f)[:120] for f in failures if isinstance(f, str) and f.strip()][:10] if isinstance(failures, list) else []
+    message = "The pipeline's own quality check failed the sequencing files, although the lab's QC passed the sample"
+    return message + (": " + "; ".join(checks) + "." if checks else ".") + " Nothing was sent on for interpretation."
 
 
 def _require_geper_host(base_url: str, geper_hosts: Optional[str]) -> None:
@@ -408,12 +451,20 @@ def load_config(environ=None) -> Dict[str, Any]:
     fastq_root = (env.get(FASTQ_ROOT_ENV) or "").strip() or None
     if fastq_root is not None and not os.path.isdir(fastq_root):
         raise StarterConfigError(f"{FASTQ_ROOT_ENV} must name an existing directory")
+    stall_raw = (env.get(MAX_STALL_ENV) or "").strip()
+    try:
+        max_stall_hours = float(stall_raw) if stall_raw else DEFAULT_MAX_STALL_HOURS
+    except ValueError:
+        raise StarterConfigError(f"{MAX_STALL_ENV} must be a number of hours") from None
+    if not (1 <= max_stall_hours <= 24 * 14):
+        raise StarterConfigError(f"{MAX_STALL_ENV} must be between 1 and 336 hours")
     return {
         "base_url": raw.rstrip("/"),
         "api_key": key,
         "references": references,
         "vcf_root": vcf_root,
         "fastq_root": fastq_root,
+        "max_stall_hours": max_stall_hours,
     }
 
 

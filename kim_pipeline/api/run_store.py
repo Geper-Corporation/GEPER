@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS runs (
     report_json_path    TEXT,
     report_html_path    TEXT,
     vcf_path            TEXT,
+    qc_passed           INTEGER,
+    qc_failures         TEXT,
     log_path            TEXT,
     fastq_r1            TEXT,
     fastq_r2            TEXT,
@@ -71,6 +73,8 @@ _COLUMNS = [
     "report_json_path",
     "report_html_path",
     "vcf_path",
+    "qc_passed",
+    "qc_failures",
     "log_path",
     "fastq_r1",
     "fastq_r2",
@@ -78,7 +82,7 @@ _COLUMNS = [
     "created_at",
 ]
 
-_JSON_COLS = {"stages_completed", "stages_failed"}
+_JSON_COLS = {"stages_completed", "stages_failed", "qc_failures"}
 
 
 def _encode(col: str, val) -> str | None:
@@ -137,11 +141,12 @@ class RunStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute(_CREATE_TABLE)
-        # A store created before `vcf_path` existed gains the column (empty for its old runs); CREATE TABLE IF NOT EXISTS
+        # A store created before `vcf_path` or the QC verdict existed gains the columns (empty for its old runs); CREATE TABLE IF NOT EXISTS
         # leaves an existing table as it was.
         existing = {row[1] for row in self._conn.execute("PRAGMA table_info(runs)").fetchall()}
-        if "vcf_path" not in existing:
-            self._conn.execute("ALTER TABLE runs ADD COLUMN vcf_path TEXT")
+        for column, kind in (("vcf_path", "TEXT"), ("qc_passed", "INTEGER"), ("qc_failures", "TEXT")):
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE runs ADD COLUMN {column} {kind}")
         self._conn.commit()
 
     def _execute(self, sql: str, params=()) -> sqlite3.Cursor:

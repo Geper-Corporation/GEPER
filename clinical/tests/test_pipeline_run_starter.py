@@ -35,6 +35,7 @@ class FakePipeline:
         self.calls = []
         self.runs = {}
         self.start_status = 202
+        self.status_down = False
         self.tmp = tmp_path
 
     def __call__(self, method, url, headers, body):
@@ -50,6 +51,8 @@ class FakePipeline:
             self.runs[run_id] = {"status": "running", "stage": "alignment", "progress_pct": 50.0, "sample": body["sample_id"]}
             return 202, {"run_id": run_id, "status": "pending"}
         run_id = path.split("/")[4]
+        if method == "GET" and self.status_down:
+            raise OSError("no answer")
         if run_id not in self.runs:
             return 404, {"detail": "not found"}
         if method == "DELETE":
@@ -166,6 +169,103 @@ def test_a_missing_reference_fails_without_calling_the_pipeline(dao, conn, setup
     assert pipeline.calls == [] and _row(conn, run["run_id"])[2] == "pipeline_reference_missing"
 
 
+def _exception_codes(conn, org, run):
+    with conn.cursor() as cur:
+        cur.execute("SELECT reason_code, error_message FROM exceptions WHERE org_id = %s AND order_id = %s", (org["org_id"], run["order_id"]))
+        return cur.fetchall()
+
+
+def _stall(conn, run, hours):
+    with conn.cursor() as cur:
+        cur.execute("UPDATE pipeline_runs SET updated_at = updated_at - make_interval(hours => %s) WHERE run_id = %s", (hours, run["run_id"]))
+    conn.commit()
+
+
+class TestHungRuns:
+    def test_a_run_that_has_not_moved_for_the_limit_is_stopped(self, dao, conn, setup):
+        org, pipeline, starter, _ = setup
+        run, sample_id, _ = _pressed(dao, org)
+        starter.run_once()
+        kim_id = dao.list_sample_pipeline_runs(org["staff"], sample_id)[0]["pipeline_run_ref"]
+        _stall(conn, run, 49)
+        assert starter.run_once()["failed"] == 1
+        assert pipeline.calls[-1][0] == "DELETE" and pipeline.runs[kim_id]["status"] == "cancelled"
+        assert _row(conn, run["run_id"])[:3] == ("failed", 1, "pipeline_no_progress")
+        [(code, message)] = _exception_codes(conn, org, run)
+        assert code == "pipeline_no_progress" and "48 hours" in message
+        # The sample can be started again.
+        assert dao.start_pipeline_run(org["staff"], sample_id)["status"] == "queued"
+
+    def test_a_run_that_moves_on_the_pass_is_not_stopped(self, dao, conn, setup):
+        org, pipeline, starter, _ = setup
+        run, sample_id, _ = _pressed(dao, org)
+        starter.run_once()
+        kim_id = dao.list_sample_pipeline_runs(org["staff"], sample_id)[0]["pipeline_run_ref"]
+        _stall(conn, run, 49)
+        pipeline.runs[kim_id].update(stage="variant_calling", progress_pct=70.0)
+        assert starter.run_once()["running"] == 1
+        assert _row(conn, run["run_id"])[0] == "running"
+        assert starter.run_once()["running"] == 1  # it moved: the clock starts again
+
+    def test_a_run_within_the_limit_or_a_silent_pipeline_within_it_keeps_running(self, dao, conn, setup):
+        org, pipeline, starter, _ = setup
+        run, _, _ = _pressed(dao, org)
+        starter.run_once()
+        _stall(conn, run, 47)
+        pipeline.status_down = True
+        assert starter.run_once()["running"] == 1
+        _stall(conn, run, 2)
+        assert starter.run_once()["failed"] == 1
+        assert _row(conn, run["run_id"])[2] == "pipeline_no_progress"
+        assert "has not answered" in _exception_codes(conn, org, run)[0][1]
+
+    def test_the_limit_is_configurable(self, dao, conn, setup):
+        org, pipeline, starter, _ = setup
+        starter.max_stall_hours = 6
+        run, _, _ = _pressed(dao, org)
+        starter.run_once()
+        _stall(conn, run, 7)
+        assert starter.run_once()["failed"] == 1
+        assert "6 hours" in _exception_codes(conn, org, run)[0][1]
+
+
+class TestPipelineQc:
+    def test_a_completed_run_whose_own_qc_failed_is_not_interpreted(self, dao, conn, setup):
+        org, pipeline, starter, vcf_root = setup
+        run, sample_id, _ = _pressed(dao, org)
+        starter.run_once()
+        kim_id = dao.list_sample_pipeline_runs(org["staff"], sample_id)[0]["pipeline_run_ref"]
+        pipeline.finish(kim_id)
+        pipeline.runs[kim_id].update(qc_passed=False, qc_failures=["R1: Mean quality 18.2 < 20"])
+        assert starter.run_once()["failed"] == 1
+        assert _row(conn, run["run_id"])[:3] == ("failed", 1, "pipeline_qc_failed")
+        assert dao.list_sample_analysis_requests(org["staff"], sample_id) == []
+        assert not (vcf_root / str(org["org_id"])).exists()
+        [(code, message)] = _exception_codes(conn, org, run)
+        assert code == "pipeline_qc_failed" and "Mean quality" in message and "lab's QC passed" in message
+
+    def test_a_run_the_qc_stage_stopped_says_qc_not_just_failed(self, dao, conn, setup):
+        org, pipeline, starter, _ = setup
+        run, sample_id, _ = _pressed(dao, org)
+        starter.run_once()
+        kim_id = dao.list_sample_pipeline_runs(org["staff"], sample_id)[0]["pipeline_run_ref"]
+        pipeline.runs[kim_id].update(status="failed", stage="qc", qc_passed=False, qc_failures=["Total reads"])
+        assert starter.run_once()["failed"] == 1
+        assert _row(conn, run["run_id"])[2] == "pipeline_qc_failed"
+
+    def test_a_passing_or_unknown_qc_goes_on(self, dao, conn, setup):
+        org, pipeline, starter, _ = setup
+        first, s1, _ = _pressed(dao, org)
+        second, s2, _ = _pressed(dao, org)
+        starter.run_once()
+        k1 = dao.list_sample_pipeline_runs(org["staff"], s1)[0]["pipeline_run_ref"]
+        k2 = dao.list_sample_pipeline_runs(org["staff"], s2)[0]["pipeline_run_ref"]
+        pipeline.finish(k1)
+        pipeline.runs[k1]["qc_passed"] = True
+        pipeline.finish(k2)  # an older pipeline that does not report QC: None
+        assert starter.run_once()["completed"] == 2
+
+
 class TestConfig:
     BASE = {
         "GEPER_PIPELINE_STARTER_DATA_CLASS": "synthetic",
@@ -177,6 +277,10 @@ class TestConfig:
     def test_a_complete_configuration(self, tmp_path):
         config = prs.load_config({**self.BASE, "GEPER_VCF_ROOT": str(tmp_path)})
         assert config["references"] == {"GRCh38": "/ref/GRCh38.fa"} and config["fastq_root"] is None
+        assert config["max_stall_hours"] == 48.0
+        assert prs.load_config({**self.BASE, "GEPER_VCF_ROOT": str(tmp_path), "PIPELINE_STARTER_MAX_STALL_HOURS": "12"})[
+            "max_stall_hours"
+        ] == 12.0
 
     @pytest.mark.parametrize(
         "change",
@@ -188,6 +292,8 @@ class TestConfig:
             {"GEPER_PIPELINE_REFERENCE_GRCH38": ""},
             {"GEPER_VCF_ROOT": "/does/not/exist"},
             {"GEPER_PIPELINE_STARTER_DATA_CLASS": "patient"},  # a public host for patient data
+            {"PIPELINE_STARTER_MAX_STALL_HOURS": "soon"},
+            {"PIPELINE_STARTER_MAX_STALL_HOURS": "0.5"},
         ],
     )
     def test_refusals(self, tmp_path, change):

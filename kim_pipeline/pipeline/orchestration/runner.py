@@ -423,6 +423,10 @@ class PipelineResult:
     # Per-stage results
     qc_r1: dict | None = None
     qc_r2: dict | None = None
+    # The QC stage's own verdict on the FASTQ files: True passed every threshold, False failed one or more (qc_failures
+    # names them), None when the QC stage did not run or errored. GEPER Clinical compares it with the lab's QC.
+    qc_passed: bool | None = None
+    qc_failures: list[str] = field(default_factory=list)
     alignment: dict | None = None
     variant_calling: dict | None = None
     # Stage 3c (pipeline/genomic_extensions): summary of the chrM pileup / idxstats / bcftools-stats
@@ -448,6 +452,15 @@ class PipelineResult:
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+def _qc_failure_lines(qc_r1: dict | None, qc_r2: dict | None) -> list[str]:
+    """The QC stage's failed checks, read by read ("R1: Mean quality ...")."""
+    lines: list[str] = []
+    for label, metrics in (("R1", qc_r1), ("R2", qc_r2)):
+        for failure in (metrics or {}).get("qc_failures") or []:
+            lines.append(f"{label}: {failure}")
+    return lines
 
 
 # ─── Runner ───────────────────────────────────────────────────────────────────
@@ -817,6 +830,9 @@ class PipelineRunner:
                     result.qc_r1 = qc_result.metrics_r1.to_dict()
                     if qc_result.metrics_r2:
                         result.qc_r2 = qc_result.metrics_r2.to_dict()
+                    result.qc_passed = bool(qc_result.qc_passed)
+                    result.qc_failures = _qc_failure_lines(result.qc_r1, result.qc_r2)
+                    checkpoint["qc_passed"] = result.qc_passed
                     completed_stages.add("qc")
                     checkpoint["completed_stages"] = list(completed_stages)
                     checkpoint["qc_r1"] = result.qc_r1
@@ -844,6 +860,8 @@ class PipelineRunner:
             else:
                 logger.info("[%s] Stage 1b/5: QC Analysis — SKIPPED (checkpoint)", sample_id)
                 result.stages_skipped.append("qc")
+                result.qc_passed = checkpoint.get("qc_passed")
+                result.qc_failures = _qc_failure_lines(checkpoint.get("qc_r1"), checkpoint.get("qc_r2"))
 
             # ── Stage 2: Alignment ────────────────────────────────────────
             align_out = str(work_dir / "alignment")

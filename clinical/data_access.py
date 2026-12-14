@@ -16987,23 +16987,33 @@ class DataAccess:
     )
     @transactional
     def list_running_pipeline_runs(
-        self, session: Session, limit: int = 50, after: Optional[tuple[Any, uuid.UUID]] = None
+        self,
+        session: Session,
+        limit: int = 50,
+        after: Optional[tuple[Any, uuid.UUID]] = None,
+        stalled_after_seconds: Optional[int] = None,
     ) -> list[dict[str, Any]]:
         """WORKER ONLY (system principal). The runs the pipeline has accepted and not yet finished, oldest first. `active` is false when
         the order has been cancelled or closed or the consent is no longer active (Policy C): the starter then stops the pipeline and
-        cancels the run. One page of at most `limit` rows; `after` is the `cursor` of the last row of the previous page."""
+        cancels the run. `stalled` is true when the run has not moved (no new stage or percentage) for `stalled_after_seconds`: the
+        starter then stops it as hung, unless it moves on this pass. One page of at most `limit` rows; `after` is the `cursor` of the
+        last row of the previous page."""
         self._require_role(session, "System")
         lim = max(1, min(int(limit), 500))
         after_at, after_id = after if after is not None else (None, None)
+        stalled_before = None
+        if stalled_after_seconds is not None:
+            stalled_before = self._clock.now() - _datetime.timedelta(seconds=max(1, int(stalled_after_seconds)))
         rows = self._query(
             "SELECT p.run_id, p.sample_id, p.order_id, p.pipeline_run_ref, p.pipeline_sample_ref, p.stage, p.progress_pct, "
             "(o.state NOT IN ('cancelled', 'closed') AND " + self._CALLSET_CONSENT_OK_SQL + "), "
-            "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END, p.requested_at "
+            "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END, p.requested_at, "
+            "(%s::timestamptz IS NOT NULL AND p.updated_at < %s::timestamptz) "
             "FROM pipeline_runs p JOIN orders o ON o.org_id = p.org_id AND o.order_id = p.order_id "
             "WHERE p.org_id = %s AND p.status = 'running' "
             "AND (%s::timestamptz IS NULL OR (p.requested_at, p.run_id) > (%s::timestamptz, %s::uuid)) "
             "ORDER BY p.requested_at, p.run_id LIMIT %s",
-            (session.org_id, after_at, after_at, after_id, lim),
+            (stalled_before, stalled_before, session.org_id, after_at, after_at, after_id, lim),
         )
         return [
             {
@@ -17016,6 +17026,7 @@ class DataAccess:
                 "progress_pct": None if r[6] is None else float(r[6]),
                 "active": bool(r[7]),
                 "inactive_reason": None if r[7] else r[8],
+                "stalled": bool(r[10]),
                 "cursor": (r[9], r[0]),
             }
             for r in rows

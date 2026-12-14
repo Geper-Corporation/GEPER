@@ -463,3 +463,41 @@ class TestThePlatformRole:
             ).fetchone()[0]
             is False
         )
+
+
+class TestSoma:
+    """Soma for support staff (clinical/support_soma.py): the three routes read the ticket through the operator's own session, write the
+    usual read audit row, never write a message, and need a signed-in operator. The model is off here (no SUPPORT_SOMA_OLLAMA_URL)."""
+
+    def test_summary_similar_and_draft_write_nothing(self, stack, cast, monkeypatch):
+        *_, op = cast
+        monkeypatch.delenv("SUPPORT_SOMA_OLLAMA_URL", raising=False)
+        org, ticket, marker = seed_ticket(stack.su)
+        _, solved, _ = seed_ticket(stack.su, org, status="resolved", marker=f"{marker}-old")
+        since = last_log_id(stack.su)
+
+        summary = op.client.post(f"/platform/support/tickets/{ticket}/soma/summary")
+        assert summary.status_code == 200, summary.text
+        assert summary.json()["used_model"] is False and marker in summary.json()["summary"]
+
+        similar = op.client.get(f"/platform/support/tickets/{ticket}/soma/similar")
+        assert similar.status_code == 200, similar.text
+        found = similar.json()["tickets"]
+        assert [t["ticket_id"] for t in found][:1] == [str(solved)] and found[0]["same_hospital"] is True
+        assert str(ticket) not in [t["ticket_id"] for t in found]
+
+        draft = op.client.post(f"/platform/support/tickets/{ticket}/soma/reply-draft")
+        assert draft.status_code == 200, draft.text
+        assert set(draft.json()) == {"draft", "sources", "used_model", "reason"}
+
+        assert stack.su.execute("SELECT count(*) FROM support_ticket_messages WHERE ticket_id = %s", (ticket,)).fetchone()[0] == 0
+        assert audit_for(stack.su, since=since)  # each read of the ticket is audited, as an ordinary open is
+
+    def test_needs_a_signed_in_operator_and_a_real_ticket(self, stack, cast):
+        *_, op = cast
+        _, ticket, _ = seed_ticket(stack.su)
+        anonymous = stack.new_client()
+        assert anonymous.post(f"/platform/support/tickets/{ticket}/soma/summary").status_code == 401
+        assert anonymous.get(f"/platform/support/tickets/{ticket}/soma/similar").status_code == 401
+        missing = op.client.post(f"/platform/support/tickets/{uuid.uuid4()}/soma/reply-draft")
+        assert missing.status_code == 404

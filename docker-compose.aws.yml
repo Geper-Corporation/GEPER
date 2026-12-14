@@ -74,11 +74,15 @@ services:
       # The inbox where ticket files delivered over an approved support link wait for an operator to import them. A named volume, so
       # it survives a container rebuild; the image creates the directory owned by the service user (clinical/Dockerfile.slim).
       CLINICAL_SUPPORT_LINK_INBOX: /var/lib/clinical/support-link
+      # GEPER's help notes from this checkout, read-only, for Soma's draft replies in the support console (clinical/support_soma.py).
+      # Only notes marked `status: approved` are ever used; a note is approved by editing it in the repository and redeploying.
+      SUPPORT_HELP_NOTES_DIR: /etc/geper/help-notes
     secrets:
       - clinical_smtp_password
       - clinical_support_exchange_master_key
     volumes:
       - clinical-support-link:/var/lib/clinical/support-link
+      - ./soma-chatbot/knowledge/geper-help:/etc/geper/help-notes:ro
 
   # ---------------------------------------------------------------------------
   # The engine's workers: on the clinical stack's database network as well as their own

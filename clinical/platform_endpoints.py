@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from clinical import support_mail, tenancy
+from clinical import support_mail, support_soma, tenancy
 from clinical import shared_throttle as _shared_throttle
 from clinical.auth_endpoints import _client_ip, _InProcessLoginThrottle, _int_env, _set_session_cookie, _throttle_source
 from clinical.data_access import ConfigurationError
@@ -1490,6 +1490,92 @@ def set_support_status(
     with _operator(token) as (access, op):
         row = access.set_support_status(op, ticket_id, payload.status)
     return _support_ticket(row, support_mail.GEPER_STATUS)
+
+
+# ── Soma for support staff (clinical/support_soma.py): a summary, similar solved tickets and a DRAFT reply from APPROVED help notes. Each
+# reads the ticket through the operator's own bound transaction (opening it writes the usual audit row), the transaction ends, and only then
+# is GEPER's own model asked. Nothing here writes a reply: the operator edits the draft and sends it on the ordinary reply route. Ticket text
+# is redacted (patient-like data, email addresses) before it reaches the model or the answer, and no hospital or person name is sent to it.
+
+
+class SupportSomaSummaryOut(BaseModel):
+    summary: str
+    #: false when Soma's model is off or did not answer: the summary was then put together from the ticket's own words
+    used_model: bool
+
+
+class SupportSomaSimilarTicketOut(BaseModel):
+    ticket_id: uuid.UUID
+    reference: str
+    subject: str
+    category: str
+    status: str
+    updated_at: _dt.datetime
+    #: the solved ticket came from the same hospital as this one
+    same_hospital: bool
+    shared_words: List[str]
+
+
+class SupportSomaSimilarOut(BaseModel):
+    tickets: List[SupportSomaSimilarTicketOut]
+
+
+class SupportSomaSourceOut(BaseModel):
+    title: str
+    heading: str
+    file: str
+
+
+class SupportSomaReplyDraftOut(BaseModel):
+    #: the DRAFT reply, or null when no approved help note fits (`reason` then says `no_approved_help_note`). It is never sent by this route
+    draft: Optional[str] = None
+    sources: List[SupportSomaSourceOut]
+    used_model: bool
+    reason: Optional[str] = None
+
+
+_SOMA_SOLVED_SCAN = 200
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/soma/summary",
+    response_model=SupportSomaSummaryOut,
+    summary="Soma: a short summary of the ticket for the operator (reads the ticket, audited; sends nothing)",
+    responses=_SUPPORT_REFUSALS,
+)
+def soma_support_summary(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportSomaSummaryOut:
+    with _operator(token) as (access, op):
+        view = dict(access.get_support_ticket(op, ticket_id))
+    return SupportSomaSummaryOut(**support_soma.summary(view))
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/soma/similar",
+    response_model=SupportSomaSimilarOut,
+    summary="Soma: solved tickets that look like this one (subjects only; sends nothing)",
+    responses=_SUPPORT_REFUSALS,
+)
+def soma_support_similar(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportSomaSimilarOut:
+    with _operator(token) as (access, op):
+        view = dict(access.get_support_ticket(op, ticket_id))
+        solved = [
+            {**r, "reference": _support_reference(r["ticket_id"])}
+            for state in ("resolved", "closed")
+            for r in access.list_support_tickets(op, state, None, None, False, _SOMA_SOLVED_SCAN, 0)
+        ]
+    return SupportSomaSimilarOut(tickets=[SupportSomaSimilarTicketOut(**t) for t in support_soma.similar(view, solved)])
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/soma/reply-draft",
+    response_model=SupportSomaReplyDraftOut,
+    summary="Soma: a DRAFT reply from GEPER's approved help notes, for the operator to edit and send themselves (sends nothing)",
+    responses=_SUPPORT_REFUSALS,
+)
+def soma_support_reply_draft(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportSomaReplyDraftOut:
+    with _operator(token) as (access, op):
+        view = dict(access.get_support_ticket(op, ticket_id))
+    return SupportSomaReplyDraftOut(**support_soma.reply_draft(view))
 
 
 # ── support access: what the hospital's Administrator has allowed on ONE ticket, for a few hours. READ ONLY; never patient records, reports

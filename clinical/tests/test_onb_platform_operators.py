@@ -78,7 +78,7 @@ class TestBootstrapCli:
             "SELECT status, role, bootstrap_origin, activation_code_hash FROM platform_operators WHERE operator_id = %s",
             (operator_id,),
         ).fetchone()
-        assert row[:3] == ("pending_activation", "operator_admin", True)
+        assert row[:3] == ("pending_activation", "support_admin", True)
         assert row[3].startswith("$2") and activation_code not in row[3]  # a bcrypt hash: the code is not stored
         audit = audit_for(su, "platform_operator_bootstrapped", since)
         assert len(audit) == 1 and audit[0][3] == "PlatformBootstrap" and audit[0][2] is None
@@ -134,7 +134,7 @@ class TestBootstrapCli:
                 "--operating-context",
                 "t",
                 "--role",
-                "operator",
+                "support_agent",
                 "--yes",
             )
         assert exit_info.value.code == 2  # the bootstrap creates operator_admins only
@@ -148,13 +148,13 @@ def cast(stack):
 class TestTwoPersonOperatorManagement:
     def test_the_operator_lifecycle_through_the_api(self, stack, cast):
         a1, a2 = cast
-        plain = stack.operator(a1, a2, "plain", role="operator")
+        plain = stack.operator(a1, a2, "plain", role="support_agent")
         listed = a1.client.get("/platform/operators")
         assert listed.status_code == 200
         rows = {r["email"]: r for r in listed.json()}
         assert (
             rows[plain.email]["status"] == "active"
-            and rows[plain.email]["role"] == "operator"
+            and rows[plain.email]["role"] == "support_agent"
             and rows[plain.email]["second_factor_enrolled"] is True
         )
         assert rows[plain.email]["approved_by"] == str(a2.operator_id) and rows[plain.email]["created_by"] == str(
@@ -177,11 +177,11 @@ class TestTwoPersonOperatorManagement:
 
     def test_a_plain_operator_is_refused_every_operator_admin_act(self, stack, cast):
         a1, a2 = cast
-        plain = stack.operator(a1, a2, "plain2", role="operator")
+        plain = stack.operator(a1, a2, "plain2", role="support_agent")
         target = a1.operator_id
         calls = [
             ("get", "/platform/operators", None),
-            ("post", "/platform/operators", {"email": "x@platform.test", "display_name": "X", "role": "operator"}),
+            ("post", "/platform/operators", {"email": "x@platform.test", "display_name": "X", "role": "support_agent"}),
             ("post", f"/platform/operators/{target}/approval", {}),
             ("post", f"/platform/operators/{target}/activation-code", {}),
             ("post", f"/platform/operators/{target}/disabled", {"disabled": True, "reason": "no"}),
@@ -199,7 +199,7 @@ class TestTwoPersonOperatorManagement:
         for verb, path, body in calls:
             kwargs = {} if body is None else {"json": plain.step(**body)}
             r = getattr(plain.client, verb)(path, **kwargs)
-            assert r.status_code == 403 and r.json() == {"detail": "forbidden"}, (path, r.text)
+            assert r.status_code == 403 and r.json() == {"detail": "role_not_permitted"}, (path, r.text)
         assert (
             stack.su.execute("SELECT status FROM platform_operators WHERE operator_id = %s", (target,)).fetchone()[0]
             == "active"
@@ -212,13 +212,13 @@ class TestTwoPersonOperatorManagement:
         from clinical.platform_access import PlatformAccess
 
         a1, a2 = cast
-        plain = stack.operator(a1, a2, "plain3", role="operator")
+        plain = stack.operator(a1, a2, "plain3", role="support_agent")
         monkeypatch.setattr(PlatformAccess, "_admin", lambda self, op: self._bound(op))
         n = stack.su.execute("SELECT count(*) FROM platform_operators").fetchone()[0]
         propose = plain.client.post(
-            "/platform/operators", json=plain.step(email="y@platform.test", display_name="Y", role="operator")
+            "/platform/operators", json=plain.step(email="y@platform.test", display_name="Y", role="support_agent")
         )
-        assert propose.status_code == 403 and propose.json() == {"detail": "forbidden"}
+        assert propose.status_code == 403 and propose.json() == {"detail": "role_not_permitted"}
         disable = plain.client.post(
             f"/platform/operators/{a1.operator_id}/disabled", json=plain.step(disabled=True, reason="takeover")
         )
@@ -237,7 +237,7 @@ class TestTwoPersonOperatorManagement:
         a1, a2 = cast
         r = a1.client.post(
             "/platform/operators",
-            json=a1.step(email=f"self-{uuid.uuid4().hex[:6]}@platform.test", display_name="S", role="operator"),
+            json=a1.step(email=f"self-{uuid.uuid4().hex[:6]}@platform.test", display_name="S", role="support_agent"),
         )
         operator_id = r.json()["operator_id"]
         own = a1.client.post(f"/platform/operators/{operator_id}/approval", json=a1.step())
@@ -261,7 +261,7 @@ class TestTwoPersonOperatorManagement:
     def test_duplicate_email_and_invalid_role_are_refused(self, stack, cast):
         a1, a2 = cast
         dup = a1.client.post(
-            "/platform/operators", json=a1.step(email=a2.email.upper(), display_name="Dup", role="operator")
+            "/platform/operators", json=a1.step(email=a2.email.upper(), display_name="Dup", role="support_agent")
         )
         assert dup.status_code == 409 and dup.json() == {"detail": "operator_email_in_use"}
         bad = a1.client.post(
@@ -269,7 +269,7 @@ class TestTwoPersonOperatorManagement:
         )
         assert bad.status_code == 422
         bad2 = a1.client.post(
-            "/platform/operators", json=a1.step(email="not-an-email", display_name="Z", role="operator")
+            "/platform/operators", json=a1.step(email="not-an-email", display_name="Z", role="support_agent")
         )
         assert bad2.status_code == 422 and bad2.json() == {"detail": "invalid_email"}
 
@@ -279,10 +279,10 @@ class TestFreshAuthenticatorCodeForSensitiveActs:
         a1, a2 = cast
         email = f"step-{uuid.uuid4().hex[:6]}@platform.test"
         n = stack.su.execute("SELECT count(*) FROM platform_operators").fetchone()[0]
-        missing = a1.client.post("/platform/operators", json={"email": email, "display_name": "S", "role": "operator"})
+        missing = a1.client.post("/platform/operators", json={"email": email, "display_name": "S", "role": "support_agent"})
         assert missing.status_code == 422  # the field is required
         wrong = a1.client.post(
-            "/platform/operators", json={"email": email, "display_name": "S", "role": "operator", "totp_code": "000000"}
+            "/platform/operators", json={"email": email, "display_name": "S", "role": "support_agent", "totp_code": "000000"}
         )
         assert wrong.status_code == 403 and wrong.json() == {"detail": "step_up_failed"}
         assert (
@@ -293,19 +293,19 @@ class TestFreshAuthenticatorCodeForSensitiveActs:
         )
         code = a1.code()
         ok = a1.client.post(
-            "/platform/operators", json={"email": email, "display_name": "S", "role": "operator", "totp_code": code}
+            "/platform/operators", json={"email": email, "display_name": "S", "role": "support_agent", "totp_code": code}
         )
         assert ok.status_code == 201
         replay = a1.client.post(
             "/platform/operators",
-            json={"email": email + "x", "display_name": "S", "role": "operator", "totp_code": code},
+            json={"email": email + "x", "display_name": "S", "role": "support_agent", "totp_code": code},
         )
         assert replay.status_code == 403 and replay.json() == {"detail": "step_up_failed"}
         assert stack.su.execute("SELECT count(*) FROM platform_operators").fetchone()[0] == n + 1
         # a backup code is NOT a step-up code
         backup = a1.client.post(
             "/platform/operators",
-            json={"email": email + "y", "display_name": "S", "role": "operator", "totp_code": a1.backup_codes[0]},
+            json={"email": email + "y", "display_name": "S", "role": "support_agent", "totp_code": a1.backup_codes[0]},
         )
         assert backup.status_code == 403
         # a successful login clears the counter: reset it for the other tests
@@ -313,11 +313,11 @@ class TestFreshAuthenticatorCodeForSensitiveActs:
 
     def test_five_wrong_step_up_codes_lock_the_step_up_and_the_login(self, stack, cast):
         a1, a2 = cast
-        victim = stack.operator(a1, a2, "stepper", role="operator_admin")
+        victim = stack.operator(a1, a2, "stepper", role="support_admin")
         for _ in range(5):
             r = victim.client.post(
                 "/platform/operators",
-                json={"email": "q@platform.test", "display_name": "Q", "role": "operator", "totp_code": "000000"},
+                json={"email": "q@platform.test", "display_name": "Q", "role": "support_agent", "totp_code": "000000"},
             )
             assert r.status_code == 403
         assert stack.su.execute(
@@ -325,7 +325,7 @@ class TestFreshAuthenticatorCodeForSensitiveActs:
         ).fetchone()[0]
         # locked: even a correct fresh code does not step up, and a new login is refused
         r = victim.client.post(
-            "/platform/operators", json=victim.step(email="q@platform.test", display_name="Q", role="operator")
+            "/platform/operators", json=victim.step(email="q@platform.test", display_name="Q", role="support_agent")
         )
         assert r.status_code == 403 and r.json() == {"detail": "step_up_failed"}
         assert (
@@ -345,7 +345,7 @@ class TestOperatorMfaRecovery:
 
     def test_two_distinct_custodians_replace_a_lost_authenticator(self, stack, cast):
         a1, a2 = cast
-        lost = stack.operator(a1, a2, "lost-phone", role="operator")
+        lost = stack.operator(a1, a2, "lost-phone", role="support_agent")
         old_secret = lost.secret
         since = last_log_id(stack.su)
         base = f"/platform/operators/{lost.operator_id}/mfa-recovery"
@@ -371,7 +371,7 @@ class TestOperatorMfaRecovery:
         )
         assert r.status_code == 403 and r.json() == {"detail": "second_factor_enrolment_required"}
         # finish with the one-time code: a NEW authenticator
-        new = stack.activate(lost.operator_id, lost.email, code, role="operator")
+        new = stack.activate(lost.operator_id, lost.email, code, role="support_agent")
         assert new.secret != old_secret and new.backup_codes != lost.backup_codes
         assert (
             stack.new_client()

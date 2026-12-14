@@ -125,6 +125,8 @@ INTERNAL_FUNCTIONS = {  # nobody holds EXECUTE: helpers, the maintenance purge, 
     "_support_lock(uuid)",  # 0049
     "_support_access_grant(uuid)",  # 0049
     "_support_action_grant(uuid)",  # 0053
+    "_platform_role_allows(text,text)",  # 0054: the support team permission table
+    "_platform_operator_may(text)",  # 0054: the role gate
 }
 NEW_FUNCTIONS = PLATFORM_FUNCTIONS | TENANT_FUNCTIONS | AUTH_FUNCTIONS | INTERNAL_FUNCTIONS
 
@@ -381,8 +383,8 @@ class TestTheNegativePrivilegesAsARealLogin:
             "UPDATE public.staff_invitations SET status = 'accepted'",
             "INSERT INTO public.audit_log (\"timestamp\", action) VALUES (now(), 'forged')",
             "DELETE FROM public.audit_log",
-            "INSERT INTO public.platform_operators (email, display_name, role) VALUES ('a@b.cc', 'x', 'operator_admin')",
-            "UPDATE public.platform_operators SET role = 'operator_admin'",
+            "INSERT INTO public.platform_operators (email, display_name, role) VALUES ('a@b.cc', 'x', 'support_admin')",
+            "UPDATE public.platform_operators SET role = 'support_admin'",
             "UPDATE public.platform_operators SET status = 'active'",
             "UPDATE public.platform_operators SET password_hash = 'x'",
             "DELETE FROM public.platform_operators",
@@ -440,7 +442,7 @@ class TestTheNegativePrivilegesAsARealLogin:
         finally:
             c.close()
         # `outcome` rolls back after every statement, so each bound statement carries its own bind (`platform_bind_session`, the database's binder)
-        operator = new_operator(conn, role="operator_admin", bootstrap=True)
+        operator = new_operator(conn, role="support_admin", bootstrap=True)
         bind = ("SELECT * FROM public.platform_bind_session(%s)", (sha(new_platform_session(conn, operator)),))
         c = login_as(PLATFORM)
         try:

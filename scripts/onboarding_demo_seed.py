@@ -10,7 +10,7 @@ file of the stack: the same calls a real operator and a real hospital administra
         --platform http://127.0.0.1:18101 --tenant http://127.0.0.1:18100 \\
         --operator-file operator.json  --out demo_credentials.json
 
-THE OPERATOR. One ACTIVE platform operator is needed (an `operator_admin` or `operator`; the two-custodian bootstrap and activation are documented in
+THE OPERATOR. One ACTIVE platform operator is needed (a `support_admin` or `support_agent`, the names since migration 0054; the two-custodian bootstrap and activation are documented in
 docs/onboarding/PLATFORM_OPERATOR_GUIDE.md). Give it as `--operator-file`, a JSON file {"email": ..., "password": ..., "totp_secret": ...} (the base32 secret of the
 operator's authenticator), or, for a stack that has just been bootstrapped, `--activate-from bootstrap_material.json` (the activation code printed by
 `python -m clinical.platform_bootstrap`), in which case the script activates the FIRST operator itself with a random password and authenticator and writes

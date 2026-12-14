@@ -240,6 +240,12 @@ class TestTheCensusOfBothApps:
             ("/platform/support/tickets/{ticket_id}/soma/reply-draft", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/soma/similar", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/soma/summary", ("POST",)),
+            # the support desk (migration 0057): internal notes, metrics, response-time targets, the help notes for review
+            ("/platform/support/tickets/{ticket_id}/notes", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/notes", ("POST",)),
+            ("/platform/support/metrics", ("GET",)),
+            ("/platform/support/sla-targets", ("GET",)),
+            ("/platform/support/help-notes", ("GET",)),
             # offline hospitals' approved outbound link (signature-checked, no session)
             ("/support-link/v1/deliver", ("POST",)),
             ("/support-link/v1/replies", ("POST",)),

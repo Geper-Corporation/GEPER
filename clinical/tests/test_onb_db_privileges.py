@@ -85,6 +85,10 @@ PLATFORM_FUNCTIONS = {
     "platform_support_action_unlock(uuid,uuid)",  # 0053: safe fixes, only under the hospital's live "read and fix" grant
     "platform_support_action_reset_sign_in(uuid,uuid,bytea)",
     "platform_support_action_set_setting(uuid,text,text)",
+    "platform_support_search(text,uuid,uuid,boolean,text,text,jsonb,integer,integer)",  # 0057: the support desk (search, notes, metrics)
+    "platform_support_notes(uuid)",
+    "platform_support_note_add(uuid,text)",
+    "platform_support_metrics(integer,jsonb)",
     "platform_organisation_request_reactivation(uuid,text)",
     "platform_set_organisation_status(uuid,text,text)",
     "platform_invite_initial_administrator(uuid,text,bytea,timestamp with time zone)",
@@ -127,6 +131,7 @@ INTERNAL_FUNCTIONS = {  # nobody holds EXECUTE: helpers, the maintenance purge, 
     "_support_action_grant(uuid)",  # 0053
     "_platform_role_allows(text,text)",  # 0054: the support team permission table
     "_platform_operator_may(text)",  # 0054: the role gate
+    "_support_sla(support_tickets,jsonb,timestamp with time zone)",  # 0057: a ticket's response-time clock
 }
 NEW_FUNCTIONS = PLATFORM_FUNCTIONS | TENANT_FUNCTIONS | AUTH_FUNCTIONS | INTERNAL_FUNCTIONS
 
@@ -213,6 +218,7 @@ def _normalise(sig: str) -> str:
             "bigint",
             "boolean",
             "jsonb",
+            "support_tickets",  # 0057: `_support_sla` takes a ticket row
         ):
             if part.endswith(known):
                 types.append(known)
@@ -553,10 +559,10 @@ class TestTheNewFunctionsHaveExactlyTheDesignedExecuteGrants:
         new = created_here - existing_before_0024
         assert new == NEW_FUNCTIONS, new ^ NEW_FUNCTIONS
         assert (
-            len(PLATFORM_FUNCTIONS) == 50  # +3 safe fixes (0053); +1 platform_support_import (offline ticket files); +9 GEPER support (0049: six for tickets, three support-access reads); +5 directory listing (0044); +1 for 0037 (platform_set_organisation_timezone); 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
+            len(PLATFORM_FUNCTIONS) == 54  # +4 support desk (0057: search, notes, add a note, metrics); +3 safe fixes (0053); +1 platform_support_import (offline ticket files); +9 GEPER support (0049: six for tickets, three support-access reads); +5 directory listing (0044); +1 for 0037 (platform_set_organisation_timezone); 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
             and len(TENANT_FUNCTIONS) == 5
             and len(AUTH_FUNCTIONS) == 3
-            and len(INTERNAL_FUNCTIONS) == 23  # +2 the support team permission table and its gate (0054); +1 the fix gate (0053); +3 GEPER support helpers (0049)
+            and len(INTERNAL_FUNCTIONS) == 24  # +1 the response-time clock (0057); +2 the support team permission table and its gate (0054); +1 the fix gate (0053); +3 GEPER support helpers (0049)
         )
 
     def test_each_new_function_is_executable_by_exactly_its_designed_role_and_public_holds_none(self, world):

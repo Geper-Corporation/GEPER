@@ -93,11 +93,13 @@ class TestNoTenantTable:
                 f"SELECT count(*) FROM public.{table}",
                 f"INSERT INTO public.{table} DEFAULT VALUES",
                 f"UPDATE public.{table} SET org_id = NULL"
-                if table not in ("platform_sessions", "audit_anchor_batches", "audit_anchor_receipts", "audit_anchor_events", "rate_limit_windows")
+                if table not in ("platform_sessions", "audit_anchor_batches", "audit_anchor_receipts", "audit_anchor_events", "rate_limit_windows", "support_ticket_notes")
                 else f"UPDATE public.{table} SET operator_id = NULL"
                 if table == "platform_sessions"
                 else f"UPDATE public.{table} SET attempts = 0"
                 if table == "rate_limit_windows"  # 0032 (BE-008): counters for callers who belong to no organisation; the platform role has NO privilege on the table
+                else f"UPDATE public.{table} SET body = 'x'"
+                if table == "support_ticket_notes"  # 0057: GEPER's internal notes carry no org_id; the platform role reaches them only through definer functions
                 else f"UPDATE public.{table} SET seq = NULL",  # 0028 ledger tables carry no org_id (exempt, see TABLES_EXEMPT_FROM_ORG_SCOPING)
                 f"DELETE FROM public.{table}",
                 f"TRUNCATE public.{table}",
@@ -207,7 +209,8 @@ class TestNoTenantFunction:
         # 37 since 0044 (five hospital directory listing functions); 32 since 0037 (platform_set_organisation_timezone); 31 since 0025: the 22 of WP1b plus the 8 ONB-41 credential-verifier functions plus the ONB-51 read
         # 46 since 0049 (six GEPER support ticket functions and three support-access reads)
         # 47 with platform_support_import (offline ticket files)
-        assert len(platform) == 50 and len(others) >= 40, (len(platform), len(others))
+        # 54 with migration 0057 (support desk: search, notes, add a note, metrics)
+        assert len(platform) == 54 and len(others) >= 40, (len(platform), len(others))
         for _name, ident, _args in platform:
             assert conn.execute(
                 "SELECT has_function_privilege(current_user, %s::regprocedure, 'EXECUTE')", (ident,)

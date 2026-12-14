@@ -22,6 +22,12 @@ OFFLINE INSTALLS. `CLINICAL_SUPPORT_TICKETS` is one of:
     (`CLINICAL_SUPPORT_LINK_URL`) and fetches the replies.
   * `off`: no tickets at all; the contact route still shows the support address and raising a ticket is refused with `support_tickets_off`.
 
+RESPONSE-TIME TARGETS (migration 0057). Each priority has two targets, in minutes from the moment a ticket is raised: GEPER's first reply
+and the ticket being solved (resolved or closed). `CLINICAL_SUPPORT_SLA_TARGETS` sets them as `priority=first/resolution` pairs, for example
+`urgent=60/480,high=240/1440,normal=480/4320,low=1440/7200` (the defaults: 1 hour / 8 hours, 4 hours / 1 day, 8 hours / 3 days, 1 day / 5 days,
+on the clock, every day). A priority left out keeps its default. They are GEPER's own working targets for its support team, not a
+promise to a hospital; a ticket waiting on the hospital is shown as paused. An invalid value refuses to start the service.
+
 PATIENT DATA. A ticket is a message to GEPER's staff, who are not the hospital's clinical team: the contact and the create answers carry
 `PATIENT_DATA_WARNING`. The repository defines no MRN format that a server-side check could match without refusing ordinary text, so the
 text is not scanned; it is never written to a log or an audit row either.
@@ -31,7 +37,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import List, Mapping, Optional
+from typing import Dict, List, Mapping, Optional
 
 SUPPORT_EMAIL_ENV = "CLINICAL_SUPPORT_EMAIL"
 DEFAULT_SUPPORT_EMAIL = "support@geper.in"
@@ -39,6 +45,16 @@ ACCESS_HOURS_ENV = "CLINICAL_SUPPORT_ACCESS_HOURS"
 DEFAULT_ACCESS_HOURS = 4
 MAX_ACCESS_HOURS = 24  # the database refuses a longer grant too (support_access_grants_window)
 TICKETS_ENV = "CLINICAL_SUPPORT_TICKETS"
+
+SLA_TARGETS_ENV = "CLINICAL_SUPPORT_SLA_TARGETS"
+#: minutes to GEPER's first reply and to the ticket being solved, per priority (see the module docstring)
+DEFAULT_SLA_TARGETS = {
+    "urgent": {"first_response_minutes": 60, "resolution_minutes": 8 * 60},
+    "high": {"first_response_minutes": 4 * 60, "resolution_minutes": 24 * 60},
+    "normal": {"first_response_minutes": 8 * 60, "resolution_minutes": 3 * 24 * 60},
+    "low": {"first_response_minutes": 24 * 60, "resolution_minutes": 5 * 24 * 60},
+}
+SLA_MAX_MINUTES = 90 * 24 * 60
 
 PATIENT_DATA_WARNING = "Do not include patient names, MRNs, dates of birth or report contents."
 
@@ -209,7 +225,41 @@ def configuration_problems(environ: Optional[Mapping[str, str]] = None) -> List[
     tickets = (env.get(TICKETS_ENV) or "").strip().lower()
     if tickets and tickets not in _ON_WORDS + _OFF_WORDS + ("offline", "link"):
         found.append(f"{TICKETS_ENV} is not on, offline, link or off")
+    try:
+        sla_targets(env)
+    except ValueError:
+        found.append(
+            f"{SLA_TARGETS_ENV} is not a list of priority=first/resolution minutes (for example urgent=60/480,high=240/1440), "
+            f"each from 1 to {SLA_MAX_MINUTES} with the first no later than the resolution"
+        )
     return found
+
+
+def sla_targets(environ: Optional[Mapping[str, str]] = None) -> Dict[str, Dict[str, int]]:
+    """The response-time targets per priority (migration 0057): the defaults, with `CLINICAL_SUPPORT_SLA_TARGETS` on top. ValueError when
+    the setting is malformed (`configuration_problems` names it, and the service refuses to start)."""
+    env = os.environ if environ is None else environ
+    out = {p: dict(t) for p, t in DEFAULT_SLA_TARGETS.items()}
+    raw = (env.get(SLA_TARGETS_ENV) or "").strip()
+    if not raw:
+        return out
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        priority, sep, value = part.partition("=")
+        priority = priority.strip().lower()
+        first, slash, resolution = value.partition("/")
+        if not sep or not slash or priority not in PRIORITIES:
+            raise ValueError(part)
+        first, resolution = first.strip(), resolution.strip()
+        if not (first.isdigit() and resolution.isdigit()):
+            raise ValueError(part)
+        f, r = int(first), int(resolution)
+        if not (1 <= f <= SLA_MAX_MINUTES and 1 <= r <= SLA_MAX_MINUTES and f <= r):
+            raise ValueError(part)
+        out[priority] = {"first_response_minutes": f, "resolution_minutes": r}
+    return out
 
 
 def require_valid_configuration(environ: Optional[Mapping[str, str]] = None) -> None:

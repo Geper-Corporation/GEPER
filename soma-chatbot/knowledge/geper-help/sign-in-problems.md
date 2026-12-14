@@ -13,9 +13,9 @@ in GEPER.
 
 ## Forgotten password
 
-A hospital Administrator can reset a staff member's password in GEPER. The
-reset ends that person's sessions, and they must change the password the next
-time they sign in. GEPER does not send password reset emails.
+A hospital Administrator can reset a staff member's password in GEPER. GEPER
+gives the Administrator a one-time token for that person, who uses it to choose
+a new password; their sessions end. GEPER does not send password reset emails.
 
 ## Authenticator code
 

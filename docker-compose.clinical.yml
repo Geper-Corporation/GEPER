@@ -216,7 +216,11 @@ services:
       # How long the Administrator's grant of support access lasts by default (whole hours, 1 to 24; unset = 4), and `off` for an installation
       # with no link to GEPER (an offline hospital): the support address is still shown, raising a ticket is refused. Unset = on.
       CLINICAL_SUPPORT_ACCESS_HOURS: ${CLINICAL_SUPPORT_ACCESS_HOURS:-}
+      # on (GEPER's shared servers) | offline (a hospital's own servers: tickets go to GEPER as signed files the Administrator emails)
+      # | link (the same files over one approved https connection, CLINICAL_SUPPORT_LINK_URL) | off. The signing key and the SMTP password
+      # are secrets: on a deployment that uses them they are mounted from the secret store by that deployment's override, never set here.
       CLINICAL_SUPPORT_TICKETS: ${CLINICAL_SUPPORT_TICKETS:-}
+      CLINICAL_SUPPORT_LINK_URL: ${CLINICAL_SUPPORT_LINK_URL:-}
       # QA audit BE-005: a remote database DSN must carry sslmode=verify-full or the service refuses to start (clinical/db_transport.py). `off` is the ONE
       # named way out, for a local development stack whose database is another container; it is never a default and is logged at start-up.
       CLINICAL_DB_TLS: ${CLINICAL_DB_TLS:-}
@@ -380,6 +384,8 @@ services:
       CLINICAL_SUPPORT_MAIL_FROM: ${CLINICAL_SUPPORT_MAIL_FROM:-}
       CLINICAL_SUPPORT_CONSOLE_URL: ${CLINICAL_SUPPORT_CONSOLE_URL:-}
       CLINICAL_STAFF_CONSOLE_URL: ${CLINICAL_STAFF_CONSOLE_URL:-}
+      # The hospitals allowed to use the approved support link (comma-separated ids); empty = none (offline hospitals email files instead).
+      CLINICAL_SUPPORT_LINK_ORGS: ${CLINICAL_SUPPORT_LINK_ORGS:-}
     secrets:
       - clinical_platform_dsn
       - clinical_totp_key_share_a

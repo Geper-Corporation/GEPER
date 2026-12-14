@@ -227,6 +227,14 @@ class TestTheCensusOfBothApps:
             ("/platform/support/tickets/{ticket_id}/attachment", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/replies", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/status", ("POST",)),
+            ("/platform/support/import", ("POST",)),
+            ("/platform/support/inbox", ("GET",)),
+            ("/platform/support/inbox/import", ("POST",)),
+            ("/platform/support/tickets/{ticket_id}/reply-file", ("GET",)),
+            ("/platform/support/tickets/{ticket_id}/help-note-draft", ("GET",)),
+            # offline hospitals' approved outbound link (signature-checked, no session)
+            ("/support-link/v1/deliver", ("POST",)),
+            ("/support-link/v1/replies", ("POST",)),
         ]
     )
 

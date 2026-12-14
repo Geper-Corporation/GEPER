@@ -81,6 +81,7 @@ PLATFORM_FUNCTIONS = {
     "platform_support_access_settings(uuid)",  # support access: read only, only under the hospital's live grant
     "platform_support_access_users(uuid)",
     "platform_support_access_errors(uuid,integer,integer)",
+    "platform_support_import(jsonb,jsonb)",  # offline hospitals' signed ticket files
     "platform_organisation_request_reactivation(uuid,text)",
     "platform_set_organisation_status(uuid,text,text)",
     "platform_invite_initial_administrator(uuid,text,bytea,timestamp with time zone)",
@@ -546,7 +547,7 @@ class TestTheNewFunctionsHaveExactlyTheDesignedExecuteGrants:
         new = created_here - existing_before_0024
         assert new == NEW_FUNCTIONS, new ^ NEW_FUNCTIONS
         assert (
-            len(PLATFORM_FUNCTIONS) == 46  # +9 GEPER support (0049: six for tickets, three support-access reads); +5 directory listing (0044); +1 for 0037 (platform_set_organisation_timezone); 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
+            len(PLATFORM_FUNCTIONS) == 47  # +1 platform_support_import (offline ticket files); +9 GEPER support (0049: six for tickets, three support-access reads); +5 directory listing (0044); +1 for 0037 (platform_set_organisation_timezone); 21 + the WP1b read-policy predicate + the 8 ONB-41 credential functions + the ONB-51 read (0025)
             and len(TENANT_FUNCTIONS) == 5
             and len(AUTH_FUNCTIONS) == 3
             and len(INTERNAL_FUNCTIONS) == 20  # +3 GEPER support helpers (0049)

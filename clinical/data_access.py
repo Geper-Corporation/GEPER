@@ -14918,7 +14918,7 @@ class DataAccess:
             "support_access": (
                 {"grant_id": grant[0], "granted_by_name": grant[1], "granted_at": grant[2], "expires_at": grant[3]} if grant else None
             ),
-            "can_grant_access": grant is None and status_ in st.ACCESS_STATUSES and st.tickets_enabled(),
+            "can_grant_access": grant is None and status_ in st.ACCESS_STATUSES and st.tickets_mode() == "on",
         }
 
     def _support_live_grant(self, session: Session, ticket_id: uuid.UUID) -> Optional[tuple]:
@@ -15194,6 +15194,9 @@ class DataAccess:
         self._require_role(session, "Administrator")
         if not st.tickets_enabled():
             raise SupportTicketError(st.TICKETS_OFF)
+        if st.tickets_mode() != "on":
+            # on the hospital's own servers GEPER cannot read this database at all, so a grant would promise access that does not exist
+            raise SupportTicketError(st.ACCESS_NOT_SHARED)
         if hours is None:
             length = st.access_hours()
         elif isinstance(hours, int) and not isinstance(hours, bool) and 1 <= hours <= st.MAX_ACCESS_HOURS:
@@ -15265,6 +15268,121 @@ class DataAccess:
             raise SupportTicketError(st.REOPEN_WINDOW_PASSED)
         self._support_status_change(session, target, current, "open", now)
         return self._support_view_after_write(session, target)
+
+    # ── tickets on an installation without a live link to GEPER (CLINICAL_SUPPORT_TICKETS=offline or link; clinical/support_exchange.py) ──
+
+    def _support_exchange_key(self) -> bytes:
+        from clinical import support_exchange as sx
+        from clinical import support_tickets as st
+
+        if not st.exchanges_files():
+            raise SupportTicketError(st.NOT_FILE_MODE)
+        key = sx.hospital_key()
+        if key is None:
+            raise SupportTicketError(st.NOT_SET_UP)
+        return key
+
+    def _support_export(self, session: Session, ticket_id: uuid.UUID, key: bytes) -> dict[str, Any]:
+        from clinical import support_exchange as sx
+
+        view = self._support_view(session, ticket_id)
+        org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+        return sx.ticket_file(session.org_id, org[0] if org else None, view, key)
+
+    @auditable(
+        action="support_ticket_exported",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_param="ticket_id",
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def export_support_ticket(self, session: Session, ticket_id: Any) -> dict[str, Any]:
+        """
+        The ticket as a signed file for GEPER support (the hospital's own messages; never the attachment, which the Administrator emails
+        separately if GEPER needs it). Administrator only, on an installation in `offline` or `link` mode with its key set up.
+        """
+        self._require_role(session, "Administrator")
+        key = self._support_exchange_key()
+        return self._support_export(session, self._support_target(ticket_id), key)
+
+    @auditable(action="support_tickets_exported", resource_type="support_ticket", requires_session=True,
+               details_builder=lambda params, result: {"tickets": len(result)} if result is not None else {})
+    @transactional
+    def export_open_support_tickets(self, session: Session) -> List[dict[str, Any]]:
+        """Every ticket GEPER is still working, as signed files, for the approved link (`link` mode). Administrator only."""
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        key = self._support_exchange_key()
+        rows = self._query(
+            "SELECT ticket_id FROM support_tickets WHERE org_id = %s AND status <> 'closed' ORDER BY updated_at DESC LIMIT %s",
+            (session.org_id, st.LIST_LIMIT_MAX),
+        )
+        return [self._support_export(session, r[0], key) for r in rows]
+
+    @auditable(
+        action="support_reply_imported",
+        resource_type="support_ticket",
+        requires_session=True,
+        resource_id_from_result=lambda result: result["ticket_id"] if result else None,
+        details_builder=lambda params, result: (
+            {"messages_added": result.get("import_messages_added"), "status": result["status"]} if result else {}
+        ),
+    )
+    @transactional
+    def import_support_reply(self, session: Session, file: Any) -> dict[str, Any]:
+        """
+        GEPER's signed reply file: adds GEPER's replies this installation does not have yet, and takes GEPER's status when GEPER changed it
+        later than the hospital did. Refused, with nothing written, when the file is not a reply file, is changed, was signed for another
+        hospital, or names a ticket this hospital does not have. Administrator only, `offline` or `link` mode. Returns the ticket.
+        """
+        from clinical import support_exchange as sx
+        from clinical import support_tickets as st
+
+        self._require_role(session, "Administrator")
+        key = self._support_exchange_key()
+        try:
+            data = sx.parse(file)
+            sx.verify(data, key, sx.TO_HOSPITAL)
+            if data["org_id"] != str(session.org_id):
+                raise sx.SupportExchangeError(sx.WRONG_HOSPITAL)
+            try:
+                target = uuid.UUID(str((data.get("ticket") or {}).get("ticket_id")))
+            except ValueError:
+                raise sx.SupportExchangeError(sx.INVALID_FILE) from None
+            status_, changed_text = sx.checked_status(data)
+            messages = sx.checked_messages(data)
+        except sx.SupportExchangeError as exc:
+            raise SupportTicketError(exc.code) from None
+        try:
+            current, changed, _assignee = self._support_lock(session, target)
+        except NotFoundError:
+            raise SupportTicketError(st.WRONG_HOSPITAL) from None
+        added = 0
+        for m in messages:
+            row = self._query_one(
+                "INSERT INTO support_ticket_messages (org_id, message_id, ticket_id, kind, body, from_status, to_status, author_kind, "
+                "author_name, created_at, imported) VALUES (%s, %s, %s, %s, %s, %s, %s, 'geper', %s, %s, true) "
+                "ON CONFLICT (message_id) DO NOTHING RETURNING message_id",
+                (session.org_id, m["message_id"], target, m["kind"], m["body"], m["from_status"], m["to_status"], m["author_name"],
+                 m["created_at"]),
+            )
+            added += 1 if row else 0
+        now = self._clock.now()
+        file_changed = _datetime.datetime.fromisoformat(changed_text)
+        if status_ != current and file_changed > changed:
+            if status_ in ("resolved", "closed") or current in ("resolved", "closed"):
+                self._support_end_access(session, target, "ticket_closed", now)
+            self._execute(
+                "UPDATE support_tickets SET status = %s, status_changed_at = %s, updated_at = %s WHERE org_id = %s AND ticket_id = %s",
+                (status_, file_changed, now, session.org_id, target),
+            )
+        elif added:
+            self._execute("UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s", (now, session.org_id, target))
+        view = self._support_view_after_write(session, target)
+        view["import_messages_added"] = added
+        return view
 
     # Read methods (org-isolated, non-auditable)
 

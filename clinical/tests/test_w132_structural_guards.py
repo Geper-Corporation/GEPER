@@ -838,6 +838,9 @@ class TestTheRouteCensus:
             ("/admin/support/tickets/{ticket_id}/reopen", ("POST",)),
             ("/admin/support/tickets/{ticket_id}/access", ("POST",)),
             ("/admin/support/tickets/{ticket_id}/access/revoke", ("POST",)),
+            ("/admin/support/tickets/{ticket_id}/export", ("GET",)),
+            ("/admin/support/import-reply", ("POST",)),
+            ("/admin/support/sync", ("POST",)),
         }
     )
 
@@ -896,7 +899,8 @@ class TestTheRouteCensus:
         # 182: 179 + the corrected-report route (`POST /review/reports/{report_id}/amendment`) + the two notice routes (D8).
         # 184: 182 + 2 for the owner's permission before a change of the sign-in phone (`POST /portal/phone/authorise` and its `/confirm`).
         # 194: 184 + 10 for GEPER support (migration 0049: the `/admin/support` routes, two of them granting and ending support access).
-        assert len(census) == 194, census
+        # 197: + the three offline ticket file routes (export, import-reply, sync).
+        assert len(census) == 197, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

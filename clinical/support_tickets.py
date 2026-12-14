@@ -12,9 +12,14 @@ SUPPORT ACCESS. On one open ticket an Administrator may let GEPER support READ t
 few hours (`CLINICAL_SUPPORT_ACCESS_HOURS`, default 4, at most 24), and end it at any time; closing the ticket ends it too. Patient records,
 reports and samples are never reachable this way (migration 0049, `platform_support_access_*`).
 
-OFFLINE INSTALLS. A hospital that runs GEPER on its own servers without a link to GEPER sets `CLINICAL_SUPPORT_TICKETS=off`: the contact
-route still shows the support address, and raising a ticket is refused with `support_tickets_off` instead of storing a ticket nobody at
-GEPER can read. The default is `on`.
+OFFLINE INSTALLS. `CLINICAL_SUPPORT_TICKETS` is one of:
+  * `on` (the default): tickets live on GEPER's shared servers, where GEPER support works them directly.
+  * `offline`: a hospital on its own servers with no link to GEPER. Tickets are raised and kept there; the Administrator exports a signed
+    file for each and emails it to support@geper.in, and imports GEPER's signed reply file (clinical/support_exchange.py). No ticket email
+    is sent from the hospital's servers.
+  * `link`: as `offline`, but the Administrator's "Sync with GEPER" sends the files over the one approved outbound connection
+    (`CLINICAL_SUPPORT_LINK_URL`) and fetches the replies.
+  * `off`: no tickets at all; the contact route still shows the support address and raising a ticket is refused with `support_tickets_off`.
 
 PATIENT DATA. A ticket is a message to GEPER's staff, who are not the hospital's clinical team: the contact and the create answers carry
 `PATIENT_DATA_WARNING`. The repository defines no MRN format that a server-side check could match without refusing ordinary text, so the
@@ -75,6 +80,15 @@ ACCESS_ALREADY_GRANTED = "support_access_already_granted"
 ACCESS_NOT_ACTIVE = "support_access_not_active"
 ACCESS_TICKET_NOT_OPEN = "support_access_ticket_not_open"
 TICKETS_OFF = "support_tickets_off"
+NOT_FILE_MODE = "support_exchange_not_offline"
+ACCESS_NOT_SHARED = "support_access_needs_shared_servers"
+INVALID_FILE = "invalid_support_file"
+BAD_SIGNATURE = "support_file_signature_invalid"
+WRONG_HOSPITAL = "support_file_wrong_hospital"
+WRONG_DIRECTION = "support_file_wrong_direction"
+NOT_SET_UP = "support_exchange_not_set_up"
+LINK_UNAVAILABLE = "support_link_unavailable"
+NOT_LINKED = "support_link_not_set_up"
 
 MESSAGES = {
     INVALID_SUBJECT: f"A subject of 1 to {SUBJECT_MAX} characters is required.",
@@ -95,6 +109,15 @@ MESSAGES = {
     ACCESS_NOT_ACTIVE: "GEPER support has no access on this ticket to end.",
     ACCESS_TICKET_NOT_OPEN: "Support access can be granted only while the ticket is open with GEPER.",
     TICKETS_OFF: "Tickets are turned off on this installation. Email GEPER support at the address shown instead.",
+    ACCESS_NOT_SHARED: "GEPER support can read this installation only on GEPER's shared servers. Attach what they need to the ticket instead.",
+    NOT_FILE_MODE: "Ticket files are used only on an installation without a live link to GEPER (CLINICAL_SUPPORT_TICKETS=offline or link).",
+    INVALID_FILE: "This is not a GEPER support file, or it is damaged or too large.",
+    BAD_SIGNATURE: "This file's signature does not match. It was changed after it was made, or it was made for another hospital.",
+    WRONG_HOSPITAL: "This file belongs to another hospital or another ticket.",
+    WRONG_DIRECTION: "This is a ticket file for GEPER, not a reply file from GEPER.",
+    NOT_SET_UP: "The signing key for GEPER support files is not set up on this installation (CLINICAL_SUPPORT_EXCHANGE_KEY_FILE).",
+    LINK_UNAVAILABLE: "GEPER support could not be reached over the approved link. Export the ticket and email it instead.",
+    NOT_LINKED: "The approved link to GEPER support is not set up (CLINICAL_SUPPORT_TICKETS=link and CLINICAL_SUPPORT_LINK_URL).",
 }
 # the codes answered 400 (the request itself is wrong); the others are 409 (the ticket's state refuses it)
 BAD_REQUEST_CODES = frozenset(
@@ -109,6 +132,10 @@ BAD_REQUEST_CODES = frozenset(
         ATTACHMENT_TOO_LARGE,
         ATTACHMENT_TYPE_REFUSED,
         INVALID_ACCESS_HOURS,
+        INVALID_FILE,
+        BAD_SIGNATURE,
+        WRONG_HOSPITAL,
+        WRONG_DIRECTION,
     }
 )
 
@@ -142,7 +169,28 @@ def access_hours(environ: Optional[Mapping[str, str]] = None) -> int:
 def tickets_enabled(environ: Optional[Mapping[str, str]] = None) -> bool:
     """False on an installation that has turned tickets off (`CLINICAL_SUPPORT_TICKETS=off`, for a hospital with no link to GEPER)."""
     env = os.environ if environ is None else environ
-    return (env.get(TICKETS_ENV) or "").strip().lower() not in ("off", "false", "0", "no")
+    return tickets_mode(env) != "off"
+
+
+MODES = ("on", "offline", "link", "off")
+_OFF_WORDS = ("off", "false", "0", "no")
+_ON_WORDS = ("on", "true", "1", "yes", "")
+
+
+def tickets_mode(environ: Optional[Mapping[str, str]] = None) -> str:
+    """`on`, `offline`, `link` or `off` (`CLINICAL_SUPPORT_TICKETS`; an unknown value is refused at start-up, and read here as `off`)."""
+    env = os.environ if environ is None else environ
+    raw = (env.get(TICKETS_ENV) or "").strip().lower()
+    if raw in _ON_WORDS:
+        return "on"
+    if raw in ("offline", "link"):
+        return raw
+    return "off"
+
+
+def exchanges_files(environ: Optional[Mapping[str, str]] = None) -> bool:
+    """True where tickets travel to GEPER as signed files (`offline` or `link`), not by GEPER reading the shared database."""
+    return tickets_mode(environ) in ("offline", "link")
 
 
 def configuration_problems(environ: Optional[Mapping[str, str]] = None) -> List[str]:
@@ -155,8 +203,8 @@ def configuration_problems(environ: Optional[Mapping[str, str]] = None) -> List[
     if hours and not (hours.isdigit() and 1 <= int(hours) <= MAX_ACCESS_HOURS):
         found.append(f"{ACCESS_HOURS_ENV} is not a whole number of hours from 1 to {MAX_ACCESS_HOURS}")
     tickets = (env.get(TICKETS_ENV) or "").strip().lower()
-    if tickets and tickets not in ("on", "off", "true", "false", "1", "0", "yes", "no"):
-        found.append(f"{TICKETS_ENV} is not on or off")
+    if tickets and tickets not in _ON_WORDS + _OFF_WORDS + ("offline", "link"):
+        found.append(f"{TICKETS_ENV} is not on, offline, link or off")
     return found
 
 
@@ -180,6 +228,8 @@ def contact(environ: Optional[Mapping[str, str]] = None) -> dict:
         "attachment_types": list(ATTACHMENT_TYPES),
         "patient_data_warning": PATIENT_DATA_WARNING,
         "tickets_enabled": tickets_enabled(environ),
+        # on | offline | link | off: in offline and link mode a ticket goes to GEPER as a signed file (clinical/support_exchange.py)
+        "tickets_mode": tickets_mode(environ),
         "support_access_default_hours": access_hours(environ),
         "support_access_max_hours": MAX_ACCESS_HOURS,
     }
@@ -220,3 +270,42 @@ def attachment_problem(content_type: str, content: bytes) -> Optional[str]:
 def reference(ticket_id: object) -> str:
     """A short reference for a ticket, for people to quote (`GS-1A2B3C4D`): the first eight hex digits of its id."""
     return "GS-" + str(ticket_id).replace("-", "")[:8].upper()
+
+
+SOLVED = ("resolved", "closed")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_PHONE = re.compile(r"\+?\d[\d\s().-]{7,}\d")
+
+
+def _scrub(text: str) -> str:
+    """Strip addresses and numbers a reply may carry; a person still checks the draft."""
+    return _PHONE.sub("[number removed]", _EMAIL.sub("[address removed]", text)).strip()
+
+
+def help_note_draft(view: Mapping[str, object]) -> str:
+    """A DRAFT help note for Soma built from a solved ticket.
+
+    Only GEPER's own replies go in, never the hospital's messages, names or the
+    hospital itself, so the draft carries no patient or hospital detail. It is
+    marked `status: draft`: Soma never uses it until GEPER edits it, saves it in
+    soma-chatbot/knowledge/geper-help/ and changes the status to approved.
+    """
+    subject = clean_text(view.get("subject"), 200) or "A support question"
+    subject = _scrub(subject).replace("\n", " ")
+    category = clean_text(view.get("category"), 60) or "other"
+    replies = [
+        _scrub(str(m.get("body") or ""))
+        for m in (view.get("messages") or [])
+        if isinstance(m, Mapping) and m.get("kind") == "reply" and m.get("author_kind") == "geper" and m.get("body")
+    ]
+    answer = "\n\n".join(r for r in replies if r) or "Write the answer here."
+    return (
+        "---\n"
+        f"title: {subject}\n"
+        f"category: {category}\n"
+        "status: draft\n"
+        "---\n\n"
+        "<!-- Drafted from a solved support ticket. Rewrite it as general steps, check that\n"
+        "nothing names a hospital, a person or a patient, then change status to approved. -->\n\n"
+        f"## {subject}\n\n{answer}\n"
+    )

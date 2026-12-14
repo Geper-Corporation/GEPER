@@ -1818,7 +1818,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 182: 179 + the corrected-report route + the two corrected-report notice routes (D8).
         # 184: 182 + 2 for the owner's permission a change of the sign-in phone needs (`POST /portal/phone/authorise` and its `/confirm`).
         # 194: 184 + the ten GEPER support routes (migration 0049, `/admin/support`).
-        assert len(served_routes(app)) == 194, served_routes(app)
+        # 197: + the three offline ticket file routes (export, import-reply, sync).
+        assert len(served_routes(app)) == 197, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

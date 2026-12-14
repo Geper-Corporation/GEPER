@@ -131,7 +131,8 @@ class TestStructure:
         # 153: 150 + the corrected-report route (`create_amendment`) + the two notice routes on `clinic_endpoints.py` (D8).
         # 161: 153 + the eight handlers of `support_endpoints.py` (migration 0049: contact, list, create, read, attachment, reply, close, reopen).
         # 163: 161 + granting and ending GEPER support's read access on a ticket (migration 0049).
-        assert count == 163, f"the census of route handlers changed: {count} (was 163)"
+        # 166: 163 + the three offline ticket file handlers (export, import a reply file, sync over the approved link).
+        assert count == 166, f"the census of route handlers changed: {count} (was 166)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

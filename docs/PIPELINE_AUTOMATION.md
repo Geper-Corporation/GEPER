@@ -1,6 +1,6 @@
 # From sequencer files to a draft report
 
-How a sample's FASTQ files become a draft report without anyone typing a file path. Migration 0055 (`pipeline_runs`).
+How a sample's FASTQ files become a draft report without anyone typing a file path. Migration 0056 (`pipeline_runs`).
 
 ## The flow
 

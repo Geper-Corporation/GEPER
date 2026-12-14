@@ -129,7 +129,7 @@ ANALYSIS_REQUEST_SAMPLE_REF_MAX = 256
 # each attempt (the last value repeats). The wait also bounds how soon a request whose sender crashed mid-attempt is tried again.
 ANALYSIS_REQUEST_MAX_ATTEMPTS = 8
 ANALYSIS_REQUEST_BACKOFF_SECONDS = (30, 120, 600, 1800, 3600)
-# Migration 0055 (pipeline runs, FASTQ to VCF): the same people who may ask for an analysis may start the pipeline, and the same people
+# Migration 0056 (pipeline runs, FASTQ to VCF): the same people who may ask for an analysis may start the pipeline, and the same people
 # may read what it is doing. A start the pipeline refuses for a transient reason is retried on the same back-off.
 PIPELINE_RUN_ROLES = ANALYSIS_REQUEST_ROLES
 PIPELINE_RUN_READ_ROLES = ANALYSIS_REQUEST_READ_ROLES
@@ -953,7 +953,7 @@ class AnalysisRequestRefusedError(ValueError):
 
 
 class PipelineRunRefusedError(ValueError):
-    """Migration 0055: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
+    """Migration 0056: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
     is fixed and echoes nothing the caller sent."""
 
     CODES = (
@@ -1227,7 +1227,7 @@ class StaffNetworkRefusedError(AuthenticationError):
 
 class StaffComputerRefusedError(StaffNetworkRefusedError):
     """
-    HOSPITAL COMPUTERS ONLY (migration 0056, clinical/staff_computers.py): the credentials were right and the address is on the hospital
+    HOSPITAL COMPUTERS ONLY (migration 0057, clinical/staff_computers.py): the credentials were right and the address is on the hospital
     network, but the browser holds no key of a registered computer of the organisation (`computer_not_registered`), or the organisation has
     no registered computer yet and the session is not an Administrator's (`computers_not_set_up`). A `StaffNetworkRefusedError`, so every
     path that lets the network refusal through (the sign-in handlers' uniform refusal, the transaction commit of the `login_failed` row)
@@ -1243,7 +1243,7 @@ class StaffComputerRefusedError(StaffNetworkRefusedError):
 
 
 class StaffComputerError(ValueError):
-    """Migration 0056: a change to the organisation's computers, or a registration with a code, was refused. `code` is one of
+    """Migration 0057: a change to the organisation's computers, or a registration with a code, was refused. `code` is one of
     `staff_computers`' closed set (`invalid_computer_name`, `invalid_computer_code`, `computer_already_registered`, `computer_lockout`)."""
 
     def __init__(self, code: str) -> None:
@@ -1515,7 +1515,7 @@ STEP_UP_PURPOSES = (
 #: "default">`, so the ticket is bound to the exact values it confirms and cannot be reused for another value).
 #: Migration 0051 (hospital network only) appends `network_range_change`: adding a range to, or removing one from, the organisation's list of
 #: networks its staff may work from (target = `add:<normalised cidr>` or `remove:<range id>`), so a ticket confirms that one change only.
-#: Migration 0056 (hospital computers only) appends `computer_change`: adding a computer (target = `add:<name>`), registering the Administrator's own
+#: Migration 0057 (hospital computers only) appends `computer_change`: adding a computer (target = `add:<name>`), registering the Administrator's own
 #: current computer (`this:<name>`) or withdrawing one (`remove:<computer id>`).
 #: WP9: the audit actions of the step-up. `admin_step_up_verified` is written by the act, in the act's own transaction, AFTER it succeeded (so it exists
 #: iff the act committed); `admin_step_up_refused` records a refusal (a code that was not accepted, or a ticket that was missing / wrong / expired /
@@ -1591,7 +1591,7 @@ ADMIN_ACTIVITY_ACTIONS = (
     # migration 0051 (hospital network only): a range added to, or removed from, the organisation's list of staff networks
     "staff_network_range_added",
     "staff_network_range_removed",
-    # migration 0056 (hospital computers only): a computer added (waiting for its code), registered, or withdrawn
+    # migration 0057 (hospital computers only): a computer added (waiting for its code), registered, or withdrawn
     "staff_computer_added",
     "staff_computer_registered",
     "staff_computer_removed",
@@ -2716,7 +2716,7 @@ ORG_SCOPED_TABLES = (
     # Migration 0051 (hospital network only): every statement binds `org_id = %s` except the sign-in pre-check, which reads every
     # organisation's list on the authenticator connection and groups by `org_id` (it returns two booleans, no organisation).
     "staff_network_ranges",
-    # Migration 0056 (hospital computers only): every statement binds `org_id = %s` except the two the authenticator runs before anyone is
+    # Migration 0057 (hospital computers only): every statement binds `org_id = %s` except the two the authenticator runs before anyone is
     # signed in (is this key a registered computer, and the registration with a one-time code), which look a row up by its key or code hash.
     "staff_computers",
     # Migration 0052 (asking an Administrator): every statement in this file against them binds `org_id = %s`.
@@ -2724,7 +2724,7 @@ ORG_SCOPED_TABLES = (
     "staff_request_messages",
     # Migration 0053 (GEPER support's fixes): read here with `org_id = %s`; written only by the platform_support_action_* definer functions.
     "support_access_actions",
-    # Migration 0055 (sequencer files to a draft report): every statement against it binds `org_id = %s`.
+    # Migration 0056 (sequencer files to a draft report): every statement against it binds `org_id = %s`.
     "pipeline_runs",
 )
 
@@ -15632,7 +15632,7 @@ class DataAccess:
             if code is not None:
                 self.log_failed_login(email if isinstance(email, str) else "", org_id, ip_address, reason=code)
                 raise StaffNetworkRefusedError(code)
-        # Migration 0056: the same moment, the same four sign-in paths, for the organisation's registered computers.
+        # Migration 0057: the same moment, the same four sign-in paths, for the organisation's registered computers.
         self._refuse_unregistered_computer(email, org_id, ip_address)
 
     @auditable(
@@ -15797,7 +15797,7 @@ class DataAccess:
         )
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
         return self._network_list_view(session, current_address)
-    # ── HOSPITAL COMPUTERS ONLY (migration 0056, clinical/staff_computers.py) ─────────────────────────────────────────────────────────
+    # ── HOSPITAL COMPUTERS ONLY (migration 0057, clinical/staff_computers.py) ─────────────────────────────────────────────────────────
 
     def _computer_match(self, org_id: uuid.UUID, key: Optional[str]) -> tuple[bool, bool]:
         """(the key names one of the organisation's registered, not withdrawn computers; the organisation has at least one)."""
@@ -17169,7 +17169,7 @@ class DataAccess:
         )
         return changed is not None
 
-    # ─── pipeline runs: FASTQ to VCF (migration 0055) ───────────────────────────────────────────────────────────────────────────
+    # ─── pipeline runs: FASTQ to VCF (migration 0056) ───────────────────────────────────────────────────────────────────────────
     #
     # A Lab technician or Interpreter presses Start analysis on a QC-passed sample that has a FASTQ set (recorded by the FASTQ scanner,
     # clinical/ingestion.py); geper/api/pipeline_run_starter.py (a background worker, system principal) runs the FASTQ-to-VCF pipeline on

@@ -235,13 +235,13 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", {"vcf_path": "/x.vcf", "assembly": "GRCh38", "sample_ref": "S"}),  # staff UI route 4
     ("GET", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", None),  # staff UI route 4 (read-only)
     ("GET", f"/lab/analysis-requests/{_UNKNOWN_UUID}", None),  # staff UI route 4 (read-only)
-    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", {}),  # migration 0055: Start analysis
-    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", None),  # migration 0055 (read-only)
-    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/fastq-sets", None),  # migration 0055 (read-only)
-    ("GET", "/admin/computers", None),  # migration 0056 (Administrator)
-    ("POST", "/admin/computers", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0056
-    ("POST", "/admin/computers/this", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0056
-    ("POST", f"/admin/computers/{_UNKNOWN_UUID}/remove", None),  # migration 0056 (no code: an unknown computer is the 404 before any code)
+    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", {}),  # migration 0056: Start analysis
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", None),  # migration 0056 (read-only)
+    ("GET", f"/lab/samples/{_UNKNOWN_UUID}/fastq-sets", None),  # migration 0056 (read-only)
+    ("GET", "/admin/computers", None),  # migration 0057 (Administrator)
+    ("POST", "/admin/computers", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0057
+    ("POST", "/admin/computers/this", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0057
+    ("POST", f"/admin/computers/{_UNKNOWN_UUID}/remove", None),  # migration 0057 (no code: an unknown computer is the 404 before any code)
     # Genome Analysis, Phase 1: the two read-only staff genome routes.
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes", None),
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes/{_UNKNOWN_UUID}", None),
@@ -2041,7 +2041,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("POST", "/admin/support/import-reply"): 409,
                 ("POST", "/admin/support/sync"): 409,
                 ("GET", "/admin/network-ranges"): 200,  # migration 0051: the organisation's own list (no target)
-                ("GET", "/admin/computers"): 200,  # migration 0056: the organisation's own computers (no target)
+                ("GET", "/admin/computers"): 200,  # migration 0057: the organisation's own computers (no target)
                 ("GET", "/admin/staff-requests"): 200,  # migration 0052: the organisation's staff requests (no target)
             }
             if (method, path) in own_shape:
@@ -2051,7 +2051,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 continue
             if (method, path) in (("POST", "/admin/network-ranges"), ("POST", "/admin/computers"), ("POST", "/admin/computers/this")):
                 # Migration 0051. Adding a staff network needs a fresh code, which this Administrator (no enrolled authenticator) cannot give.
-                # Migration 0056: so does adding a computer, or registering this one; neither names a target.
+                # Migration 0057: so does adding a computer, or registering this one; neither names a target.
                 needs_code = _call(client, method, path, credential, body)
                 assert (needs_code.status_code, needs_code.content) != THE_REFUSAL, needs_code.text
                 assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), needs_code.text

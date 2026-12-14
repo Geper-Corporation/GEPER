@@ -48,14 +48,14 @@ GEPER's own staff hold one of four roles. Before migration 0054 there were two: 
 | Reply to a ticket; move it between open, in progress, waiting on the hospital and resolved; import a ticket file; reply file; help-note draft | yes | yes | yes | no |
 | Pick up a ticket nobody holds; hand back their own | yes | yes | yes | no |
 | Read a hospital's settings, staff and error log through its live support-access grant | yes | yes | yes | no |
-| Register, edit, publish the listing of, invite the first Administrator of, suspend and reactivate a hospital (fresh code where marked in section 7) | yes | yes | yes | no |
+| Register, edit, publish the listing of, invite the first Administrator of, suspend and reactivate a hospital (fresh code where marked in section 7; reactivation by a different support admin than the requester) | yes | no | no | no |
 | Assign any ticket to anyone (an agent, lead or admin; never a viewer) | yes | yes | no | no |
 | Close a ticket, or reopen a closed one | yes | yes | no | no |
 | Take a safe fix the hospital allowed: unlock, reset sign-in, change an allowed setting (section 13.0a; fresh code) | yes | yes | no | no |
 | List team members; propose, approve, issue an activation code for, disable or re-enable one; MFA recovery | yes (each with a fresh code; approval and recovery approval by a **different** support admin) | no | no | no |
 
 A support admin may propose a member in any of the four roles. The first two support admins come from the two-custodian bootstrap (section 4).
-Hospital setup stays with agents because plain operators did it before 0054; moving it to leads and admins only is one line in each table.
+Hospital setup is the support admin's alone: inviting a hospital's first Administrator hands that person the whole hospital, so it stays with the same people who approve new team members. A former plain operator, now a support agent, no longer sets up hospitals.
 
 "Fresh code" is a **step-up**: the request body carries `totp_code`, a current authenticator code that has not been used before. The login itself uses up one
 code. After a login or any step-up, **wait for the authenticator to show the next code before the next step-up** (a code is single use per 30-second step).
@@ -290,7 +290,7 @@ JSON
 
 ## 7. Registering a hospital and inviting its first administrator
 
-### 7.1 Register (a support admin, lead or agent; no step-up)
+### 7.1 Register (a support admin; no step-up)
 
 ```sh
 curl -sS -b "$JAR" -X POST "$PLATFORM_URL/platform/organisations" -H 'Content-Type: application/json' -d @- <<'JSON'

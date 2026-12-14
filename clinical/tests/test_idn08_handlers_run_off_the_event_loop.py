@@ -52,7 +52,7 @@ ENDPOINT_MODULES = [
     "staff_request_endpoints",  # migration 0052: staff asking their Administrator, and the Administrator's inbox
     "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
     "staff_network_endpoints",  # migration 0051 (hospital network only): the Administrator's list of staff networks
-    "staff_computer_endpoints",  # migration 0056 (hospital computers only): the Administrator's list of hospital computers
+    "staff_computer_endpoints",  # migration 0057 (hospital computers only): the Administrator's list of hospital computers
     "workflow_endpoints",
 ]
 # The coroutine endpoints that are allowed to remain: they read nothing and write nothing.
@@ -138,8 +138,8 @@ class TestStructure:
         # 170: 166 + 4 for the hospital network (migration 0051): `staff_network_status` and the three `staff_network_endpoints.py` handlers.
         # Still 170 with migration 0052: `staff_request_endpoints.py` joins ENDPOINT_MODULES (so the no-await check above covers it), but its
         # handlers sit on `staff_router` and `admin_router`, which this decorator census does not count; the route census counts them.
-        # 173: 170 + 3 for pipeline runs (migration 0055: `start_pipeline_run`, `list_sample_pipeline_runs`, `list_sample_fastq_sets`).
-        # 179: 173 + 6 for hospital computers (migration 0056: two sign-in-page routes and four Administrator routes).
+        # 173: 170 + 3 for pipeline runs (migration 0056: `start_pipeline_run`, `list_sample_pipeline_runs`, `list_sample_fastq_sets`).
+        # 179: 173 + 6 for hospital computers (migration 0057: two sign-in-page routes and four Administrator routes).
         assert count == 179, f"the census of route handlers changed: {count} (was 179)"
 
 

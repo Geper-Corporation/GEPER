@@ -677,7 +677,7 @@ class TestTheAuditRowsAndTheActivityView:
             "privileged_invitation_resend",
             "retention_policy_change",  # ONB-53 appended
             "network_range_change",  # migration 0051 (hospital network only) appended
-            "computer_change",  # migration 0056 (hospital computers only) appended the last
+            "computer_change",  # migration 0057 (hospital computers only) appended the last
         )
         assert da.role_grant_step_up_purpose("Administrator") == "administrator_grant"
         assert da.role_grant_step_up_purpose("Approver") == da.role_grant_step_up_purpose("Orderer") == "approver_grant"

@@ -1,4 +1,4 @@
--- clinical/migrations/0055_pipeline_runs.sql
+-- clinical/migrations/0056_pipeline_runs.sql
 --
 -- FROM SEQUENCER FILES TO A DRAFT REPORT. The FASTQ scanner (clinical/ingestion.py) records each complete pair of sequencer files it
 -- finds as a `fastq_sets` row; until now nothing ran the pipeline on them, and a lab had to type a VCF's path into an analysis request
@@ -20,7 +20,7 @@
 -- FASTQ set, assembly, the pipeline's sample name, requester, time) can never be changed, and no row can be deleted. Only the system
 -- principal changes a status (DataAccess).
 --
--- ROLLBACK: clinical/migrations_rollback/0055_pipeline_runs.rollback.sql (refuses while any run exists).
+-- ROLLBACK: clinical/migrations_rollback/0056_pipeline_runs.rollback.sql (refuses while any run exists).
 --
 -- MIGRATION-ASSERT: to_regclass('pipeline_runs') IS NOT NULL
 -- MIGRATION-ASSERT: to_regclass('pipeline_runs_one_active') IS NOT NULL

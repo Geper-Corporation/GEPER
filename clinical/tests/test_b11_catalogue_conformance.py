@@ -234,7 +234,7 @@ class TestEveryStatementIsExplainedByTheDocumentedPartition:
         if where.startswith(("clinical/retention.py", "clinical/maintenance.py")):
             return "retention library (clinical_retention) / DBA maintenance: roles of their own"
         if low.startswith("update staff_computers set key_hash"):
-            return "0055: redeeming a registration code (the key and its hash are written) is the authenticator's, before anyone is signed in; web and worker may only update the withdrawal columns"
+            return "0058: redeeming a registration code (the key and its hash are written) is the authenticator's, before anyone is signed in; web and worker may only update the withdrawal columns"
         for table in CREDENTIAL_PLANE:
             if re.search(rf"\b(?:from|into|update|join)\s+(?:public\.)?{table}\b", low):
                 return f"credential plane ({table}): the authenticator's table, closed to web and worker"

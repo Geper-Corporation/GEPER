@@ -151,6 +151,10 @@ class PatientLoginRequest(BaseModel):
     # organisations that answer named, and is never trusted without the password proof.
     org_id: Optional[uuid.UUID] = None
     password: str = Field(max_length=1024)
+    # INDIA PRIVACY (migration 0059): OPTIONAL, sent only to answer 409 `organisation_choice_required` when the password opened several
+    # ACCOUNTS (for example the person's own and a guardian's login for a child): the chosen entry's `account_id`. Never trusted
+    # without the password proof.
+    account_id: Optional[uuid.UUID] = None
 
 
 # ─── the in-process login throttle ───────────────────────────────────────────
@@ -847,8 +851,9 @@ _portal_login_router = APIRouter(route_class=PrivateRoute)
         401: {"description": "Authentication failed"},
         503: {"description": "`code_not_sent`"},
         409: {
-            "description": "`organisation_choice_required` (body also carries `organisations`): the password opened accounts in several "
-            "organisations; send `org_id` of one of them. Raised only after the password was proven"
+            "description": "`organisation_choice_required` (body also carries `organisations`, each with `org_id`, `name`, `account_id` "
+            "and `label`): the password opened several accounts (in several organisations, or the person's own and a guardian's login "
+            "for a child); send `account_id` (or `org_id`) of one of them. Raised only after the password was proven"
         },
         429: {"description": "Too many login attempts from this source"},
     },
@@ -884,6 +889,7 @@ def patient_login(
                 payload.org_id,
                 ip_address=_client_ip(request),
                 user_agent=request.headers.get("user-agent"),
+                account_id=payload.account_id,
             )
         )
     except OrganisationChoiceRequiredError as choice:
@@ -891,7 +897,10 @@ def patient_login(
             status_code=status.HTTP_409_CONFLICT,
             content={
                 "detail": "organisation_choice_required",
-                "organisations": [{"org_id": str(o["org_id"]), "name": o["name"]} for o in choice.organisations],
+                "organisations": [
+                    {"org_id": str(o["org_id"]), "name": o["name"], "account_id": str(o["account_id"]), "label": o["label"]}
+                    for o in choice.organisations
+                ],
             },
         )
     try:

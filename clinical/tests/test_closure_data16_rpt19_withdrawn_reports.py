@@ -393,6 +393,12 @@ class TestData16NoPortalRouteCanEmitAWithdrawnReportOrAnArtefact:
             # The owner's permission for that change: a code to the CURRENT number or e-mail address, and its return.
             "/portal/phone/authorise",
             "/portal/phone/authorise/confirm",
+            # INDIA PRIVACY (migration 0059): the data contact, the privacy notice, the patient's erasure and their breach notices. Policy text
+            # and the patient's own notices only: no report, no artefact (test_india_privacy_defaults.py).
+            "/portal/me/data-contact",
+            "/portal/me/consent-notice",
+            "/portal/me/erasure",
+            "/portal/me/breach-notices",
         }, (
             f"a patient route this file does not cover: {sorted(every - self.ROUTES)}"
         )

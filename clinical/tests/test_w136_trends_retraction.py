@@ -626,6 +626,9 @@ class TestTheHeldTrendsWorkIsNotServedHere:
             # binds `org_id` from the session, is audited, and answers another organisation's patient as not found.
             # Tests: `test_india_guardian_consent.py`, `test_india_audit_coverage.py`, `test_india_api_security.py`.
             "/clinic/patients/{patient_id}/guardians",
+            # INDIA PRIVACY (migration 0059, Rule 10): an Administrator gives a VERIFIED guardian a portal login for a child; a staff route behind
+            # `_get_session`, the guardian resolved inside `Session.org_id` (test_india_privacy_defaults.py)
+            "/clinic/patients/{patient_id}/guardians/{guardian_id}/portal-login",
             "/clinic/patients/{patient_id}/guardian-authorisations",
         }
         served = {path for path, _ in leaves}

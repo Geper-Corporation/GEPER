@@ -59,6 +59,8 @@ _PATIENT_OF = {
     "guardian": "SELECT patient_id FROM guardians WHERE org_id = %(o)s AND guardian_id = %(i)s",
     "guardian_authorisation": "SELECT patient_id FROM guardian_authorisations WHERE org_id = %(o)s AND authorisation_id = %(i)s",
     "patient_login": "SELECT patient_id FROM patient_logins WHERE org_id = %(o)s AND patient_login_id = %(i)s",
+    # migration 0059 (India privacy): an approved erasure names one patient
+    "patient_erasure": "SELECT patient_id FROM patient_erasures WHERE org_id = %(o)s AND erasure_id = %(i)s",
 }
 # Resource types naming ONE staff account.
 _STAFF = {"user", "role_assignment", "staff_invitation"}
@@ -67,8 +69,10 @@ _NO_PERSON = {
     "organisation", "retention_policy", "test", "database", "caller_approval", "session", "totp", "role", "none", "submission",
     "fastq_set", "notification", "retraction_notification", "retraction", "legal_hold", "patient_session", "guardian_policy", "breach_incident", "breach_report",
     "system_update", "knowledge_document", "support_ticket", "staff_network_range", "staff_request", "staff_computer",
-    "staff_alert",
+    "staff_alert", "data_contact",
 }  # fmt: skip
+# data_contact: the business contact a hospital publishes for questions about patients' data (migration 0059, Rule 9): a member of staff's
+# published work contact, not a patient, and its audit rows carry no contact details.
 # staff_alert: a member of staff's own reminder that something needs them (migration 0053); it names a kind and ids, never a patient.
 # staff_request: a member of staff's question to their own Administrators (migration 0052) is about using the service, not a patient; the
 # sender is told not to put patient data in it, and its audit rows carry ids, the category and statuses only.
@@ -84,7 +88,7 @@ _NO_PERSON = {
 # Resource types whose read, with no specific id, returns MANY people (a list, a worklist, a trail of identifiers).
 _BULK_PATIENT = {
     "patient", "order", "sample", "consent", "report", "interpretation", "interpretations", "exception", "data_principal_request",
-    "legal_hold", "retraction", "retraction_notification", "audit_log", "sequencing_run", "call_set", "vcf",
+    "legal_hold", "retraction", "retraction_notification", "audit_log", "sequencing_run", "call_set", "vcf", "patient_erasure",
 }  # fmt: skip
 _BULK_STAFF = {"user", "audit_log", "staff_invitation", "role_assignment"}
 

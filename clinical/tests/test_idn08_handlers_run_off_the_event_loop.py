@@ -51,6 +51,7 @@ ENDPOINT_MODULES = [
     "review_endpoints",
     "staff_request_endpoints",  # migration 0052: staff asking their Administrator, and the Administrator's inbox
     "staff_alert_endpoints",  # migration 0053: each member of staff's own alerts
+    "privacy_endpoints",  # migration 0059: the data contact and erasure (India privacy defaults)
     "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
     "staff_network_endpoints",  # migration 0051 (hospital network only): the Administrator's list of staff networks
     "staff_computer_endpoints",  # migration 0058 (hospital computers only): the Administrator's list of hospital computers
@@ -143,7 +144,10 @@ class TestStructure:
         # 176: 173 + 3 for pipeline runs (migration 0057: `start_pipeline_run`, `list_sample_pipeline_runs`, `list_sample_fastq_sets`).
         # 182: 176 + 6 for hospital computers (migration 0058: two sign-in-page routes and four Administrator routes).
         # 183: 182 + the patient's downloadable report (`get_my_report_document` on `portal_endpoints.py`, the sealed summary as a PDF).
-        assert count == 183, f"the census of route handlers changed: {count} (was 183)"
+        # 196: 183 + 13 for the India privacy defaults (migration 0059): four portal reads on `portal_endpoints.py`, the guardian login on
+        # `clinic_endpoints.py`, the breach draft and the send to affected patients on `review_endpoints.py`, and the six handlers of the new
+        # `privacy_endpoints.py` (on `router`).
+        assert count == 196, f"the census of route handlers changed: {count} (was 196)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

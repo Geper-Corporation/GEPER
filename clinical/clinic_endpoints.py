@@ -248,6 +248,7 @@ from clinical.data_access import (
     GuardianConsentRequired,
     NotFoundError,
     PatientMrnInUseError,
+    PatientRestrictedError,
     PossibleDuplicatePatientError,
     Session,
 )
@@ -723,6 +724,7 @@ def list_tests(
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Patient, active test or active consent not found"},
+        409: {"model": ErrorResponse, "description": "The patient's record is restricted by an approved erasure"},
     },
 )
 def create_order(
@@ -749,6 +751,8 @@ def create_order(
         raise _forbidden()
     except NotFoundError:
         raise _not_found()
+    except PatientRestrictedError as exc:  # migration 0059: an approved erasure restricts the record
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return OrderCreated(order_id=str(order_id))
@@ -845,6 +849,8 @@ class PatientView(BaseModel):
     created_at: str
     disabled: bool
     mrn: Optional[str] = None  # the hospital's own record number, when one is recorded
+    # INDIA PRIVACY (migration 0059): `erasure_scheduled` or `erased` while an approved erasure is in force: no new order (the banner)
+    restriction: Optional[str] = None
 
 
 class PatientMrnBody(BaseModel):
@@ -947,6 +953,7 @@ def _patient_view(row):
         created_at=_iso(row["created_at"]),
         disabled=bool(row["disabled"]),
         mrn=row.get("mrn"),
+        restriction=row.get("restriction"),
     )
 
 
@@ -1441,6 +1448,33 @@ def withdraw_guardian_authorisation(
 ) -> Any:
     try:
         return jsonable_encoder(dao.withdraw_guardian_authorisation(session, _target(authorisation_id), body.reason))
+    except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
+        raise _guardian_refusal(exc)
+
+
+class GuardianPortalLoginBody(BaseModel):
+    """INDIA PRIVACY (migration 0059; Rule 10): the address the guardian signs in with. It may also be their own patient login."""
+
+    model_config = ConfigDict(extra="forbid")
+    email: str
+
+
+@router.post(
+    "/patients/{patient_id}/guardians/{guardian_id}/portal-login",
+    status_code=status.HTTP_201_CREATED,
+    summary="Give a verified guardian a portal login for a child under 18 (Administrator)",
+)
+def create_guardian_portal_login(
+    patient_id: str,
+    guardian_id: str,
+    body: GuardianPortalLoginBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> Any:
+    """`DataAccess.create_guardian_portal_login`, and nothing else. Only for a guardian with a verified, unwithdrawn authorisation and a
+    patient under 18; the login stops working on the 18th birthday or when the authorisation is withdrawn. 400 when either is not so."""
+    try:
+        return jsonable_encoder(dao.create_guardian_portal_login(session, _target(patient_id), _target(guardian_id), body.email))
     except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
         raise _guardian_refusal(exc)
 

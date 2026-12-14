@@ -240,6 +240,10 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "pipeline_runs": {"pipeline_sample_ref": "GEPER-seed"},
     # MIGRATION 0058 (hospital computers): a seeded computer is a WAITING one, with its 32-byte code hash (unique) and the code's expiry
     "staff_computers": {"code_hash": lambda: hashlib.sha256(uuid.uuid4().bytes).digest(), "code_expires_at": "2026-08-01T12:15:00+00"},
+    # MIGRATION 0059 (India privacy): the contact's address has the shape of one; an erasure's deletion time is at least 48 hours after approval
+    "data_contact_versions": {"email": "seed-contact@org.test"},
+    # (a seeded erasure is SCHEDULED far ahead, so `POST /admin/erasures/run-due` never acts on a seeded row whose foreign keys are random)
+    "patient_erasures": {"approved_at": "2026-08-01T12:00:00+00", "delete_after": "2099-08-03T12:00:00+00"},
     "call_sets": {
         "source_vcf": b"x",
         "source_content_hash": hashlib.sha256(b"x").hexdigest(),

@@ -208,6 +208,9 @@ docker run --rm -u "$(id -u):$(id -g)" -v /srv/geper/secrets:/out:ro --entrypoin
 ( umask 077; read -rs -p "SMTP app password (or off): " p && printf '%s\n' "$p" > /srv/geper/secrets/clinical_smtp_password; echo )
 # The engine keys file starts empty-but-valid; deployment/aws/demo-setup.sh fills it.
 ( umask 077; printf '\n' > /srv/geper/secrets/analysis_sender_api_keys )
+# GEPER support's signing key for ticket files from hospitals on their own servers (64 random hex characters). Made ONCE: changing it
+# later changes every hospital's key. It goes to Secrets Manager with the push below and is never copied anywhere else.
+( umask 077; set -C; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /srv/geper/secrets/clinical_support_exchange_master_key; echo >> /srv/geper/secrets/clinical_support_exchange_master_key )
 # The two files the engine's containers (uid 10002) read.
 sudo chown 10002:10002 /srv/geper/secrets/clinical_worker_dsn /srv/geper/secrets/analysis_sender_api_keys
 ```
@@ -306,6 +309,7 @@ python3 -I scripts/aws_smoke_test.py --public-host demo.geper.in --credentials /
 | `containers.*` | every long-running container is running and healthy |
 | `signin.*` | the demo Administrator signs in with password and authenticator code, `/auth/me` answers, sign-out works |
 | `mail` | the SMTP account connects, verifies TLS and logs in (no message unless `--mail-to`); WARN if mail is off |
+| `support` | the platform service has GEPER support's signing key (not printed) and can write its inbox volume; WARN if the key file holds `off` |
 | `s3` | the instance role can write, read back, extend retention and place/release a legal hold on the report bucket (the store contract, retention 1 day). **Writes undeletable objects until they expire**: demo bucket only |
 | `analysis` | the engine runs to completion on the synthetic test VCF inside the worker container |
 
@@ -341,6 +345,14 @@ and use `http://localhost:8001` (its cookie is `Secure`, which browsers allow on
 in this repository yet; the API behind them is (tickets, replies, hospital-granted access). Give it its own host name
 (`support.geper.in`) and its own TLS proxy, restricted to GEPER's addresses, when the screens are ready.
 
+What the support backend has on this host: the support emails (the `CLINICAL_SMTP_*` settings and `clinical_smtp_password`, item 5),
+the signing key for hospitals' ticket files (`clinical_support_exchange_master_key`, step 6) and the inbox volume
+`clinical-support-link`. A hospital on its own servers gets its own key from it, on this host:
+`deployment/aws/geper-compose.sh exec clinical-platform python -m clinical.support_exchange hospital-key <hospital id>`; hand that
+key to the hospital's installer over a channel you would trust with a password, never by plain email. The support link
+(`CLINICAL_SUPPORT_LINK_ORGS`) stays empty until the platform service has its own public host name; until then those hospitals email
+their ticket files to support@geper.in.
+
 ## Before real patients
 
 This deployment is a demo. These stay open and are not settled by anything here:
@@ -361,7 +373,8 @@ This deployment is a demo. These stay open and are not settled by anything here:
 
 | File | Purpose |
 |---|---|
-| `docker-compose.aws.yml` | The one-host overlay: engine workers on the database network, the analysis sender, mail and environment settings |
+| `docker-compose.aws.yml` | The one-host overlay: engine workers on the database network, the analysis sender, mail and environment settings, GEPER support's signing key and inbox volume |
+| `docker-compose.clinical.support-onsite.yml` | Not used here: the overlay for a hospital's own servers (its ticket mode and its own signing key) |
 | `docker-compose.aws.soma.yml`, `deployment/aws/nginx-soma/` | Soma's routes on GEPER's host name |
 | `.env.aws.example` | Every non-secret setting, with placeholders |
 | `deployment/aws/geper-compose.sh` | The one Compose command line |

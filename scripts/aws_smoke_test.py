@@ -19,6 +19,8 @@ THE CHECKS, in order (each PASS / WARN / FAIL / SKIP):
               reads /auth/me, signs out. SKIP without the file
   mail        python -m clinical.smtp_check inside the API container: connect, verified STARTTLS, log in, NOOP; NO message unless --mail-to,
               which sends exactly one plain test message to that address. Mail switched off is a WARN, not a FAIL
+  support     python -m clinical.support_exchange check inside the platform service: GEPER support's signing key for hospitals' ticket
+              files is set up (never printed) and the support inbox volume is writable. A key switched off is a WARN, not a FAIL
   s3          with --s3-write: scripts/run_artifact_store_contract.py `contract` against the report bucket with the host's own role, in the
               bucket's lock mode, retention 1 day. It WRITES about 25 small throw-away objects under <prefix>/final/contract-<uuid>/ that
               nobody can delete until they expire, so it is opt-in and meant for the DEMO bucket. Without --s3-write: SKIP
@@ -202,6 +204,18 @@ def check_mail(run: Runner, mail_to: Optional[str]) -> List[Result]:
     return [("mail", FAIL, detail)]
 
 
+def check_support(run: Runner) -> List[Result]:
+    argv = COMPOSE + ["exec", "-T", "clinical-platform", "python", "-m", "clinical.support_exchange", "check"]
+    code, text = run(argv, 60)
+    lines = [ln for ln in text.splitlines() if ln[:5] in ("PASS ", "FAIL ", "OFF  ")]
+    detail = "; ".join(ln.strip() for ln in lines[-2:]) or f"exit {code}"
+    if code == 0:
+        return [("support", PASS, detail)]
+    if code == 2:
+        return [("support", WARN, "the support signing key is off: offline hospitals' ticket files cannot be imported (" + detail + ")")]
+    return [("support", FAIL, detail)]
+
+
 def check_s3(run: Runner, env: Dict[str, str], enabled: bool) -> List[Result]:
     if not enabled:
         return [("s3", SKIP, "pass --s3-write to write throw-away locked objects to the DEMO report bucket")]
@@ -265,6 +279,7 @@ def run_all(args: argparse.Namespace, fetch: Fetch = http_fetch, run: Runner = r
     results += check_containers(run)
     results += check_signin(args.credentials)
     results += check_mail(run, args.mail_to)
+    results += check_support(run)
     results += check_s3(run, env, args.s3_write)
     results += check_analysis(run, args.analysis, args.analysis_timeout)
     return results

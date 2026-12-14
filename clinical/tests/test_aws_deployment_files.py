@@ -70,7 +70,41 @@ def test_the_overlay_publishes_no_port_and_passes_mail_as_a_file_secret():
         assert spec["environment"]["CLINICAL_SMTP_PASSWORD_FILE"] == "/run/secrets/clinical_smtp_password"
         assert "CLINICAL_SMTP_PASSWORD" not in spec["environment"]
         assert ":?" in spec["environment"]["CLINICAL_DEPLOYMENT_ENVIRONMENT"]
-    assert set(compose["secrets"]) == {"clinical_smtp_password", "analysis_sender_api_keys"}
+    assert set(compose["secrets"]) == {"clinical_smtp_password", "analysis_sender_api_keys", "clinical_support_exchange_master_key"}
+
+
+def test_the_platform_service_gets_the_support_signing_key_as_a_file_and_a_writable_inbox_volume():
+    compose = _load("docker-compose.aws.yml")
+    platform = compose["services"]["clinical-platform"]
+    env = platform["environment"]
+    assert env["CLINICAL_SUPPORT_EXCHANGE_MASTER_KEY_FILE"] == "/run/secrets/clinical_support_exchange_master_key"
+    assert "CLINICAL_SUPPORT_EXCHANGE_MASTER_KEY" not in env, "the master key is a file secret only"
+    assert "clinical_support_exchange_master_key" in platform["secrets"]
+    assert env["CLINICAL_SUPPORT_LINK_INBOX"] == "/var/lib/clinical/support-link"
+    assert "clinical-support-link:/var/lib/clinical/support-link" in platform["volumes"]
+    assert "clinical-support-link" in compose["volumes"]
+    # The hospitals' side key never sits on GEPER's servers, and the API (hospital acts) needs no master key.
+    api = compose["services"]["clinical-api"]
+    assert not any("SUPPORT_EXCHANGE" in k for k in api["environment"])
+    assert "clinical_support_exchange_master_key" not in api["secrets"]
+
+
+def test_the_image_creates_the_support_inbox_owned_by_the_service_user():
+    dockerfile = (REPO / "clinical" / "Dockerfile.slim").read_text(encoding="utf-8")
+    assert "install -d -m 0750 -o 10001 -g 10001 /var/lib/clinical /var/lib/clinical/support-link" in dockerfile
+
+
+def test_the_hospital_site_overlay_needs_a_stated_mode_and_carries_only_the_hospital_key():
+    compose = _load("docker-compose.clinical.support-onsite.yml")
+    assert set(compose["services"]) == {"clinical-api"}
+    api = compose["services"]["clinical-api"]
+    env = api["environment"]
+    assert ":?" in env["CLINICAL_SUPPORT_TICKETS"], "a hospital site must state offline, link or off; it never falls back to on"
+    assert env["CLINICAL_SUPPORT_EXCHANGE_KEY_FILE"] == "/run/secrets/clinical_support_exchange_key"
+    assert api["secrets"] == ["clinical_support_exchange_key"]
+    assert set(compose["secrets"]) == {"clinical_support_exchange_key"}
+    assert not any("SMTP" in k or "MASTER" in k for k in env), "a hospital site holds no mail login and no master key"
+    assert "ports" not in api and "volumes" not in api
 
 
 def test_the_sender_health_check_reads_the_file_the_sender_writes():
@@ -286,6 +320,19 @@ def test_failures_are_reported_by_name(tmp_path):
     results = {n: (s, d) for n, s, d in smoke.run_all(_args(tmp_path), fetch=fetch, run=run)}
     assert results["ready.engine_api"][0] == smoke.FAIL and "disk_low" in results["ready.engine_api"][1]
     assert results["mail"][0] == smoke.WARN
+
+
+def test_the_support_check_runs_in_the_running_platform_service_and_an_off_key_is_a_warning(tmp_path):
+    run = make_runner()
+    results = {n: s for n, s, _ in smoke.run_all(_args(tmp_path), fetch=good_fetch, run=run)}
+    assert results["support"] == smoke.PASS
+    check = next(c for c in run.calls if "clinical.support_exchange" in c)
+    assert check[check.index("exec") + 2] == "clinical-platform" and check[-1] == "check"
+    off = {n: s for n, s, _ in smoke.run_all(_args(tmp_path), fetch=good_fetch,
+                                              run=make_runner({"clinical.support_exchange": (2, "OFF  the support signing key is not set up")}))}
+    assert off["support"] == smoke.WARN
+    broken = smoke.check_support(make_runner({"clinical.support_exchange": (1, "FAIL the support inbox /x cannot be written")}))
+    assert broken[0][1] == smoke.FAIL and "cannot be written" in broken[0][2]
 
 
 def test_s3_write_is_opt_in_runs_the_contract_in_the_clinical_image_and_refuses_compliance(tmp_path):

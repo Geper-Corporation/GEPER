@@ -467,10 +467,47 @@ def outbox_for(org_id: Any, environ: Optional[Mapping[str, str]] = None) -> List
     return found
 
 
+def deployment_check(environ: Optional[Mapping[str, str]] = None) -> int:
+    """GEPER's side, after a deploy (scripts/aws_smoke_test.py): is the master key set up and is the link inbox writable? Never prints a key.
+
+    Exit 0 both fine; 2 the key is `off` or not set (file exchange refused, nothing else affected); 1 a broken key setting or an inbox
+    that cannot be written."""
+    env = os.environ if environ is None else environ
+    code = 0
+    try:
+        raw = secret_files.read(MASTER_KEY_ENV, env)
+    except secret_files.SecretFileError:
+        print(f"FAIL {MASTER_KEY_ENV}_FILE is set but cannot be read")
+        raw, code = None, 1
+    if code == 0:
+        if _read_key(MASTER_KEY_ENV, env) is not None:
+            print("PASS the support signing key is set up")
+        elif raw is not None and raw.strip().lower() != OFF:
+            print("FAIL the support signing key is shorter than 32 characters")
+            code = 1
+        else:
+            print("OFF  the support signing key is not set up: hospitals' ticket files cannot be imported or answered")
+            code = 2
+    folder = link_inbox(env)
+    try:
+        inbox = _safe_dir(folder, "inbox")
+        probe = os.path.join(inbox, f".write-check-{uuid.uuid4().hex}")
+        with open(probe, "wb") as handle:
+            handle.write(b"ok")
+        os.remove(probe)
+        print(f"PASS the support inbox {folder} is writable")
+    except OSError:
+        print(f"FAIL the support inbox {folder} cannot be written (mount a writable volume there)")
+        code = 1
+    return code
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["check"]:
+        return deployment_check()
     if len(args) != 2 or args[0] != "hospital-key":
-        print("usage: python -m clinical.support_exchange hospital-key ORG_ID", file=sys.stderr)
+        print("usage: python -m clinical.support_exchange hospital-key ORG_ID | check", file=sys.stderr)
         return 2
     master = _read_key(MASTER_KEY_ENV, None)
     if master is None:

@@ -129,7 +129,7 @@ ANALYSIS_REQUEST_SAMPLE_REF_MAX = 256
 # each attempt (the last value repeats). The wait also bounds how soon a request whose sender crashed mid-attempt is tried again.
 ANALYSIS_REQUEST_MAX_ATTEMPTS = 8
 ANALYSIS_REQUEST_BACKOFF_SECONDS = (30, 120, 600, 1800, 3600)
-# Migration 0053 (pipeline runs, FASTQ to VCF): the same people who may ask for an analysis may start the pipeline, and the same people
+# Migration 0054 (pipeline runs, FASTQ to VCF): the same people who may ask for an analysis may start the pipeline, and the same people
 # may read what it is doing. A start the pipeline refuses for a transient reason is retried on the same back-off.
 PIPELINE_RUN_ROLES = ANALYSIS_REQUEST_ROLES
 PIPELINE_RUN_READ_ROLES = ANALYSIS_REQUEST_READ_ROLES
@@ -953,7 +953,7 @@ class AnalysisRequestRefusedError(ValueError):
 
 
 class PipelineRunRefusedError(ValueError):
-    """Migration 0053: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
+    """Migration 0054: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
     is fixed and echoes nothing the caller sent."""
 
     CODES = (
@@ -1227,7 +1227,7 @@ class StaffNetworkRefusedError(AuthenticationError):
 
 class StaffComputerRefusedError(StaffNetworkRefusedError):
     """
-    HOSPITAL COMPUTERS ONLY (migration 0054, clinical/staff_computers.py): the credentials were right and the address is on the hospital
+    HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py): the credentials were right and the address is on the hospital
     network, but the browser holds no key of a registered computer of the organisation (`computer_not_registered`), or the organisation has
     no registered computer yet and the session is not an Administrator's (`computers_not_set_up`). A `StaffNetworkRefusedError`, so every
     path that lets the network refusal through (the sign-in handlers' uniform refusal, the transaction commit of the `login_failed` row)
@@ -1243,7 +1243,7 @@ class StaffComputerRefusedError(StaffNetworkRefusedError):
 
 
 class StaffComputerError(ValueError):
-    """Migration 0054: a change to the organisation's computers, or a registration with a code, was refused. `code` is one of
+    """Migration 0055: a change to the organisation's computers, or a registration with a code, was refused. `code` is one of
     `staff_computers`' closed set (`invalid_computer_name`, `invalid_computer_code`, `computer_already_registered`, `computer_lockout`)."""
 
     def __init__(self, code: str) -> None:
@@ -1515,7 +1515,7 @@ STEP_UP_PURPOSES = (
 #: "default">`, so the ticket is bound to the exact values it confirms and cannot be reused for another value).
 #: Migration 0051 (hospital network only) appends `network_range_change`: adding a range to, or removing one from, the organisation's list of
 #: networks its staff may work from (target = `add:<normalised cidr>` or `remove:<range id>`), so a ticket confirms that one change only.
-#: Migration 0054 (hospital computers only) appends `computer_change`: adding a computer (target = `add:<name>`), registering the Administrator's own
+#: Migration 0055 (hospital computers only) appends `computer_change`: adding a computer (target = `add:<name>`), registering the Administrator's own
 #: current computer (`this:<name>`) or withdrawing one (`remove:<computer id>`).
 #: WP9: the audit actions of the step-up. `admin_step_up_verified` is written by the act, in the act's own transaction, AFTER it succeeded (so it exists
 #: iff the act committed); `admin_step_up_refused` records a refusal (a code that was not accepted, or a ticket that was missing / wrong / expired /
@@ -1591,7 +1591,7 @@ ADMIN_ACTIVITY_ACTIONS = (
     # migration 0051 (hospital network only): a range added to, or removed from, the organisation's list of staff networks
     "staff_network_range_added",
     "staff_network_range_removed",
-    # migration 0054 (hospital computers only): a computer added (waiting for its code), registered, or withdrawn
+    # migration 0055 (hospital computers only): a computer added (waiting for its code), registered, or withdrawn
     "staff_computer_added",
     "staff_computer_registered",
     "staff_computer_removed",
@@ -2716,13 +2716,15 @@ ORG_SCOPED_TABLES = (
     # Migration 0051 (hospital network only): every statement binds `org_id = %s` except the sign-in pre-check, which reads every
     # organisation's list on the authenticator connection and groups by `org_id` (it returns two booleans, no organisation).
     "staff_network_ranges",
-    # Migration 0054 (hospital computers only): every statement binds `org_id = %s` except the two the authenticator runs before anyone is
+    # Migration 0055 (hospital computers only): every statement binds `org_id = %s` except the two the authenticator runs before anyone is
     # signed in (is this key a registered computer, and the registration with a one-time code), which look a row up by its key or code hash.
     "staff_computers",
     # Migration 0052 (asking an Administrator): every statement in this file against them binds `org_id = %s`.
     "staff_requests",
     "staff_request_messages",
-    # Migration 0053 (sequencer files to a draft report): every statement against it binds `org_id = %s`.
+    # Migration 0053 (GEPER support's fixes): read here with `org_id = %s`; written only by the platform_support_action_* definer functions.
+    "support_access_actions",
+    # Migration 0054 (sequencer files to a draft report): every statement against it binds `org_id = %s`.
     "pipeline_runs",
 )
 
@@ -15022,6 +15024,11 @@ class DataAccess:
         status_ = row[5]
         changed = row[10]
         grant = self._support_live_grant(session, ticket_id)
+        actions = self._query(
+            "SELECT action_id, action, operator_name, target_user_id, target_name, setting, old_value, new_value, created_at "
+            "FROM support_access_actions WHERE org_id = %s AND ticket_id = %s ORDER BY created_at, action_id",
+            (session.org_id, ticket_id),
+        )
         reopen_until = changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS) if status_ in ("resolved", "closed") else None
         return {
             "ticket_id": row[0],
@@ -15059,18 +15066,43 @@ class DataAccess:
             "can_close": status_ != "closed",
             "can_reopen": reopen_until is not None and self._clock.now() <= reopen_until,
             "reopen_until": reopen_until,
-            # GEPER support's read access to this hospital's settings, users and error log on this ticket (never patient data), or None
+            # GEPER support's read access to this hospital's settings, users and error log on this ticket (never patient data), or None;
+            # `allows_actions` when the Administrator also allowed the few safe fixes (migration 0053)
             "support_access": (
-                {"grant_id": grant[0], "granted_by_name": grant[1], "granted_at": grant[2], "expires_at": grant[3]} if grant else None
+                {
+                    "grant_id": grant[0],
+                    "granted_by_name": grant[1],
+                    "granted_at": grant[2],
+                    "expires_at": grant[3],
+                    "allows_actions": bool(grant[4]),
+                }
+                if grant
+                else None
             ),
+            # every fix GEPER support made on this ticket under a "read and fix" grant, oldest first
+            "support_actions": [
+                {
+                    "action_id": a[0],
+                    "action": a[1],
+                    "by": label("geper", a[2]),
+                    "target_user_id": a[3],
+                    "target_name": a[4],
+                    "setting": a[5],
+                    "old_value": a[6],
+                    "new_value": a[7],
+                    "created_at": a[8],
+                }
+                for a in actions
+            ],
             "can_grant_access": grant is None and status_ in st.ACCESS_STATUSES and st.tickets_mode() == "on",
         }
 
     def _support_live_grant(self, session: Session, ticket_id: uuid.UUID) -> Optional[tuple]:
-        """The live grant of support access on one ticket (not ended, not expired): (grant_id, granted_by_name, granted_at, expires_at)."""
+        """The live grant of support access on one ticket (not ended, not expired): (grant_id, granted_by_name, granted_at, expires_at,
+        allows_actions)."""
         return self._query_one(
-            "SELECT grant_id, granted_by_name, granted_at, expires_at FROM support_access_grants WHERE org_id = %s AND ticket_id = %s "
-            "AND ended_at IS NULL AND expires_at > %s ORDER BY granted_at DESC LIMIT 1",
+            "SELECT grant_id, granted_by_name, granted_at, expires_at, allows_actions FROM support_access_grants WHERE org_id = %s "
+            "AND ticket_id = %s AND ended_at IS NULL AND expires_at > %s ORDER BY granted_at DESC LIMIT 1",
             (session.org_id, ticket_id, self._clock.now()),
         )
 
@@ -15321,16 +15353,25 @@ class DataAccess:
         resource_id_param="ticket_id",
         denied_on=(NotFoundError,),
         details_builder=lambda params, result: (
-            {"grant_id": str(result["support_access"]["grant_id"]), "hours": result.get("granted_hours")}
+            {
+                "grant_id": str(result["support_access"]["grant_id"]),
+                "hours": result.get("granted_hours"),
+                "allows_actions": bool(result["support_access"].get("allows_actions")),
+            }
             if result and result.get("support_access")
             else {}
         ),
     )
     @transactional
-    def grant_support_access(self, session: Session, ticket_id: Any, hours: Any = None) -> dict[str, Any]:
+    def grant_support_access(
+        self, session: Session, ticket_id: Any, hours: Any = None, allow_actions: Any = False
+    ) -> dict[str, Any]:
         """
         The hospital lets GEPER support READ its settings, staff accounts and error log while it works this ticket, for `hours` (default
         `CLINICAL_SUPPORT_ACCESS_HOURS`, 1 to 24). Never patient records, reports or samples (the platform functions cannot reach them).
+        With `allow_actions` (default False: read only) GEPER support may also make the few safe fixes of migration 0053 while the grant
+        lives: unlock a staff account, reset a non-Administrator's sign-in (the person is emailed their own link), change the postal address
+        (clinical/support_actions.py). The choice is fixed for the grant: end it and grant again to change it.
         Only on a ticket GEPER is still working (`support_access_ticket_not_open`), one grant at a time (`support_access_already_granted`).
         Administrator only.
         """
@@ -15342,6 +15383,8 @@ class DataAccess:
         if st.tickets_mode() != "on":
             # on the hospital's own servers GEPER cannot read this database at all, so a grant would promise access that does not exist
             raise SupportTicketError(st.ACCESS_NOT_SHARED)
+        if not isinstance(allow_actions, bool):
+            raise SupportTicketError(st.INVALID_ALLOW_ACTIONS)
         if hours is None:
             length = st.access_hours()
         elif isinstance(hours, int) and not isinstance(hours, bool) and 1 <= hours <= st.MAX_ACCESS_HOURS:
@@ -15356,9 +15399,17 @@ class DataAccess:
             raise SupportTicketError(st.ACCESS_ALREADY_GRANTED)
         now = self._clock.now()
         self._execute(
-            "INSERT INTO support_access_grants (org_id, ticket_id, granted_by, granted_by_name, granted_at, expires_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
-            (session.org_id, target, session.user_id, self._support_author_name(session), now, now + _datetime.timedelta(hours=length)),
+            "INSERT INTO support_access_grants (org_id, ticket_id, granted_by, granted_by_name, granted_at, expires_at, allows_actions) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (
+                session.org_id,
+                target,
+                session.user_id,
+                self._support_author_name(session),
+                now,
+                now + _datetime.timedelta(hours=length),
+                allow_actions,
+            ),
         )
         view = self._support_view_after_write(session, target)
         view["granted_hours"] = length
@@ -15581,7 +15632,7 @@ class DataAccess:
             if code is not None:
                 self.log_failed_login(email if isinstance(email, str) else "", org_id, ip_address, reason=code)
                 raise StaffNetworkRefusedError(code)
-        # Migration 0054: the same moment, the same four sign-in paths, for the organisation's registered computers.
+        # Migration 0055: the same moment, the same four sign-in paths, for the organisation's registered computers.
         self._refuse_unregistered_computer(email, org_id, ip_address)
 
     @auditable(
@@ -15746,7 +15797,7 @@ class DataAccess:
         )
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
         return self._network_list_view(session, current_address)
-    # ── HOSPITAL COMPUTERS ONLY (migration 0054, clinical/staff_computers.py) ─────────────────────────────────────────────────────────
+    # ── HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py) ─────────────────────────────────────────────────────────
 
     def _computer_match(self, org_id: uuid.UUID, key: Optional[str]) -> tuple[bool, bool]:
         """(the key names one of the organisation's registered, not withdrawn computers; the organisation has at least one)."""
@@ -17118,7 +17169,7 @@ class DataAccess:
         )
         return changed is not None
 
-    # ─── pipeline runs: FASTQ to VCF (migration 0053) ───────────────────────────────────────────────────────────────────────────
+    # ─── pipeline runs: FASTQ to VCF (migration 0054) ───────────────────────────────────────────────────────────────────────────
     #
     # A Lab technician or Interpreter presses Start analysis on a QC-passed sample that has a FASTQ set (recorded by the FASTQ scanner,
     # clinical/ingestion.py); geper/api/pipeline_run_starter.py (a background worker, system principal) runs the FASTQ-to-VCF pipeline on

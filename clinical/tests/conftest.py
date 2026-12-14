@@ -517,7 +517,7 @@ def _staff_network_gate_pin_for_module_scoped_fixtures():
 
 @pytest.fixture(scope="session", autouse=True)
 def _staff_computer_gate_pin_for_module_scoped_fixtures():
-    """Migration 0054 (see `_staff_computer_gate_is_off_unless_asked`): the SESSION-wide half of the pin, for module-scoped fixtures that sign
+    """Migration 0055 (see `_staff_computer_gate_is_off_unless_asked`): the SESSION-wide half of the pin, for module-scoped fixtures that sign
     staff in over HTTP before any function-scoped fixture runs. ITS OWN MonkeyPatch, undone at the end of the session."""
     import clinical.staff_computers as staff_computers_module
 
@@ -532,7 +532,7 @@ def _staff_computer_gate_pin_for_module_scoped_fixtures():
 @pytest.fixture(autouse=True)
 def _staff_computer_gate_is_off_unless_asked(request, _staff_computer_gate_pin_for_module_scoped_fixtures):
     """
-    HOSPITAL COMPUTERS ONLY (migration 0054). Production code refuses every staff sign-in and request from a browser that holds no key of
+    HOSPITAL COMPUTERS ONLY (migration 0055). Production code refuses every staff sign-in and request from a browser that holds no key of
     one of the organisation's registered computers (`clinical.staff_computers.STAFF_COMPUTER_GATE_ENFORCED`, True, readable by no
     environment variable). Thousands of older tests sign in from no registered computer and are about something else; for them the gate is
     switched OFF here, per test. A test carrying `@pytest.mark.staff_computer_gate` runs with it ON; `test_staff_computer_gate.py` proves

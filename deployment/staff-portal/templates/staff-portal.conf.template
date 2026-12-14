@@ -63,6 +63,10 @@ server {
         return 404;
     }
 
+    # ── optional extra routes, mounted by an overlay as plain files in /etc/nginx/extra/ (for example Soma's, docker-compose.aws.soma.yml and
+    # deployment/aws/nginx-soma/soma-locations.inc). Nothing is mounted there by default, and a pattern that matches no file is not an error.
+    include /etc/nginx/extra/*.inc;
+
     # ── everything else is the clinical API, unchanged (patient portal, probes and all staff routes)
     location / {
         include /etc/nginx/conf.d/security-headers.inc;

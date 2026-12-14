@@ -473,7 +473,8 @@ access" on that one ticket (`POST /admin/support/tickets/{ticket_id}/access`, wi
 
 * Patient records, reports, samples, orders and results are never reachable this way. The functions behind these three reads cannot
   name those tables, and the platform role holds no privilege on them; tests pin both.
-* Nothing here changes the hospital. To change a setting or an account, tell the Administrator what to do in a reply.
+* These three reads change nothing. The few fixes you may make when the hospital allows "read and fix" are in section 13.0a; for
+  anything else, tell the Administrator what to do in a reply.
 * Without a live grant each read is `403 support_access_not_granted`. The grant ends at its expiry, when the Administrator presses "End
   access" (`POST /admin/support/tickets/{ticket_id}/access/revoke`), or when the ticket is closed by either side. The ticket shows the
   live grant as `support_access` (who granted it, when, until when).
@@ -483,6 +484,40 @@ access" on that one ticket (`POST /admin/support/tickets/{ticket_id}/access`, wi
   `support_access_revoked` rows record who allowed and ended it.
 * The onboarding powers operators already had (registering hospitals, suspending, MFA recovery of operators) are unchanged by this;
   support access adds read-only views and nothing else.
+
+### 13.0a Safe fixes, when the hospital allows "read and fix" (migration 0053)
+
+When granting access the Administrator chooses **read only** (the default, everything above) or **read and fix**
+(`{"allow_actions": true}` on the same grant request). The ticket shows the choice as `support_access.allows_actions`. With read and fix,
+and only while that grant is live, you may make three fixes on THAT hospital. Each needs a fresh authenticator code in the body
+(`totp_code`, as for the other sensitive acts in section 6):
+
+| Request | Body | What it does |
+|---|---|---|
+| `POST /platform/support/tickets/{ticket_id}/actions/unlock` | `{"staff_account_id", "totp_code"}` | clears a staff account's failed sign-ins and lock; its password, sessions, roles and second factor are untouched |
+| `POST /platform/support/tickets/{ticket_id}/actions/reset-sign-in` | `{"staff_account_id", "totp_code"}` | ends every session of that person, clears the lock, and emails THEM a one-time link (24 hours) to set their own password; you see only the address it went to |
+| `POST /platform/support/tickets/{ticket_id}/actions/setting` | `{"setting", "value", "totp_code"}` | changes one of `address_line1`, `address_line2`, `city`, `region`, `postal_code`, `country`; `null` clears it |
+
+* You never see or set a password, and you never see the reset link: it goes only to the person's own address on file, and the
+  database keeps only its SHA-256. Their authenticator is unchanged, so they still need it to sign in.
+* A reset is refused for an account holding the Administrator role, the Administrator who granted the access, a disabled account and a
+  system account (`403 support_action_target_not_allowed`). Administrators reset each other.
+* A reset needs outgoing mail (the SMTP settings) and `CLINICAL_STAFF_SIGN_IN_RESET_URL` (the staff portal's page that finishes a reset)
+  on the platform service; without them it is `409 support_reset_needs_mail` and nothing changes. Ask the Administrator to reset instead.
+* No other setting can be changed: not the name, code, status, contact phone or email, the authorised contact, deployment fields,
+  second-factor rules, the staff network allow-list or retention (`422 field_not_editable`). No role, no account creation or
+  disabling, and nothing clinical: patients, orders, samples, reports and sign-off are not reachable, and tests pin that the functions
+  behind these routes cannot name those tables.
+* Refusals: `403 support_access_not_granted` (no live grant), `403 support_actions_not_allowed` (the grant is read only),
+  `403 step_up_failed` (missing, wrong or reused code), `404` (no such ticket, or no such staff account at that hospital),
+  `409 support_action_unchanged` (nothing to fix: the account is not locked, or the setting already has that value),
+  `409 organisation_not_active`.
+* The fixes stop the moment the grant ends: at its expiry, on "End access", or when the ticket is closed. To change read only to read
+  and fix, the Administrator ends the grant and grants again; nobody can widen a grant after it was made.
+* Every fix writes `support_action_staff_unlocked`, `support_action_sign_in_reset` or `support_action_setting_changed` to THAT hospital's
+  trail with the ticket, the grant and you as the actor, and shows on the ticket's `support_actions` list (the hospital sees it as
+  "GEPER support (your display name)"). The Administrator who raised the ticket and GEPER support are both emailed.
+* Hospitals on their own servers cannot grant support access, so these fixes exist only on GEPER's shared servers.
 
 ### 13.1 The first support staff, the sender address and the console's address
 

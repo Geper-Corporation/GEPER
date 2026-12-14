@@ -218,7 +218,8 @@ services:
       CLINICAL_SUPPORT_ACCESS_HOURS: ${CLINICAL_SUPPORT_ACCESS_HOURS:-}
       # on (GEPER's shared servers) | offline (a hospital's own servers: tickets go to GEPER as signed files the Administrator emails)
       # | link (the same files over one approved https connection, CLINICAL_SUPPORT_LINK_URL) | off. The signing key and the SMTP password
-      # are secrets: on a deployment that uses them they are mounted from the secret store by that deployment's override, never set here.
+      # are secrets: on a deployment that uses them they are mounted from the secret store by that deployment's override, never set here
+      # (GEPER's servers: docker-compose.aws.yml; a hospital's own servers: docker-compose.clinical.support-onsite.yml).
       CLINICAL_SUPPORT_TICKETS: ${CLINICAL_SUPPORT_TICKETS:-}
       CLINICAL_SUPPORT_LINK_URL: ${CLINICAL_SUPPORT_LINK_URL:-}
       # Staff network gate (migration 0051; docs/HOSPITAL_NETWORK.md): staff sign-in and every staff route answer
@@ -390,6 +391,9 @@ services:
       CLINICAL_SUPPORT_MAIL_FROM: ${CLINICAL_SUPPORT_MAIL_FROM:-}
       CLINICAL_SUPPORT_CONSOLE_URL: ${CLINICAL_SUPPORT_CONSOLE_URL:-}
       CLINICAL_STAFF_CONSOLE_URL: ${CLINICAL_STAFF_CONSOLE_URL:-}
+      # Migration 0053: the staff portal's https:// page that finishes a password reset. A sign-in reset by GEPER support emails the staff
+      # member a link to it (`#token=...`); unset, such a reset is refused (the hospital's Administrator resets instead).
+      CLINICAL_STAFF_SIGN_IN_RESET_URL: ${CLINICAL_STAFF_SIGN_IN_RESET_URL:-}
       # The hospitals allowed to use the approved support link (comma-separated ids); empty = none (offline hospitals email files instead).
       CLINICAL_SUPPORT_LINK_ORGS: ${CLINICAL_SUPPORT_LINK_ORGS:-}
     secrets:

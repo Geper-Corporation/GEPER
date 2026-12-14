@@ -223,6 +223,10 @@ class TestTheCensusOfBothApps:
             ("/platform/support/tickets/{ticket_id}/access/errors", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/access/settings", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/access/users", ("GET",)),
+            # migration 0053: the three safe fixes under a "read and fix" grant (each with a step-up code)
+            ("/platform/support/tickets/{ticket_id}/actions/reset-sign-in", ("POST",)),
+            ("/platform/support/tickets/{ticket_id}/actions/setting", ("POST",)),
+            ("/platform/support/tickets/{ticket_id}/actions/unlock", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/assignment", ("POST",)),
             ("/platform/support/tickets/{ticket_id}/attachment", ("GET",)),
             ("/platform/support/tickets/{ticket_id}/replies", ("POST",)),

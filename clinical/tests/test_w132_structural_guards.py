@@ -306,7 +306,7 @@ class TestCookiePolicyLivesInExactlyOneModule:
             if direct:
                 # The Google / Microsoft sign-in's ten-minute state cookie is not a session and cannot be `strict`.
                 # So are the two of the e-mailed sign-in code (the waiting code, the trusted device).
-                # Migration 0054: a registered hospital computer's key must outlive every session, so it has a max_age and its own helper.
+                # Migration 0055: a registered hospital computer's key must outlive every session, so it has a max_age and its own helper.
                 assert node.name in ("_set_session_cookie", "_set_sign_in_state_cookie", "_set_second_step_cookie", "_set_computer_cookie"), (
                     f"{node.name} sets a cookie directly instead of going through "
                     "_set_session_cookie -- that is how two cookie policies begin"
@@ -662,15 +662,15 @@ class TestTheRouteCensus:
             ("/lab/samples/{sample_id}/analysis-requests", ("POST",)),  # staff UI route 4: ask for a sample to be analysed (migration 0044)
             ("/lab/samples/{sample_id}/analysis-requests", ("GET",)),  # staff UI route 4: a sample's analysis requests (read-only)
             ("/lab/analysis-requests/{request_id}", ("GET",)),  # staff UI route 4: one analysis request (read-only)
-            ("/lab/samples/{sample_id}/pipeline-runs", ("POST",)),  # migration 0053: Start analysis on a sample's FASTQ files
-            ("/lab/samples/{sample_id}/pipeline-runs", ("GET",)),  # migration 0053: a sample's pipeline runs (read-only)
-            ("/lab/samples/{sample_id}/fastq-sets", ("GET",)),  # migration 0053: the FASTQ files found for a sample, by name (read-only)
-            ("/auth/computer", ("GET",)),  # migration 0054: is this browser a registered hospital computer (before sign-in, one boolean)
-            ("/auth/computer/register", ("POST",)),  # migration 0054: register this browser with an Administrator's one-time code
-            ("/admin/computers", ("GET",)),  # migration 0054: the organisation's hospital computers (Administrator)
-            ("/admin/computers", ("POST",)),  # migration 0054: add a computer and issue its registration code (Administrator, step-up)
-            ("/admin/computers/this", ("POST",)),  # migration 0054: register the Administrator's own computer (step-up)
-            ("/admin/computers/{computer_id}/remove", ("POST",)),  # migration 0054: withdraw a computer (Administrator, step-up)
+            ("/lab/samples/{sample_id}/pipeline-runs", ("POST",)),  # migration 0054: Start analysis on a sample's FASTQ files
+            ("/lab/samples/{sample_id}/pipeline-runs", ("GET",)),  # migration 0054: a sample's pipeline runs (read-only)
+            ("/lab/samples/{sample_id}/fastq-sets", ("GET",)),  # migration 0054: the FASTQ files found for a sample, by name (read-only)
+            ("/auth/computer", ("GET",)),  # migration 0055: is this browser a registered hospital computer (before sign-in, one boolean)
+            ("/auth/computer/register", ("POST",)),  # migration 0055: register this browser with an Administrator's one-time code
+            ("/admin/computers", ("GET",)),  # migration 0055: the organisation's hospital computers (Administrator)
+            ("/admin/computers", ("POST",)),  # migration 0055: add a computer and issue its registration code (Administrator, step-up)
+            ("/admin/computers/this", ("POST",)),  # migration 0055: register the Administrator's own computer (step-up)
+            ("/admin/computers/{computer_id}/remove", ("POST",)),  # migration 0055: withdraw a computer (Administrator, step-up)
             # QA-BUG-002. The clinician's two decisions after a possible-duplicate 409 (register anyway / use the existing patient).
             ("/clinic/patients/duplicate-registration", ("POST",)),
             ("/clinic/patients/duplicate-resolution", ("POST",)),
@@ -930,8 +930,8 @@ class TestTheRouteCensus:
         # 197: + the three offline ticket file routes (export, import-reply, sync).
         # 201: + the four hospital-network routes (migration 0051: `GET /auth/staff-network`, the three `/admin/network-ranges`).
         # 212: 201 + 11 for staff requests (migration 0052: six /help routes and five /admin/staff-requests routes).
-        # 215: 212 + 3 for pipeline runs (migration 0053: start and list a sample's runs, and its FASTQ sets).
-        # 221: 215 + 6 for hospital computers (migration 0054).
+        # 215: 212 + 3 for pipeline runs (migration 0054: start and list a sample's runs, and its FASTQ sets).
+        # 221: 215 + 6 for hospital computers (migration 0055).
         assert len(census) == 221, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census

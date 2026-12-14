@@ -525,7 +525,7 @@ def _refuse_outside_staff_network(request: Request, session: Session, dao: DataA
 
 def _refuse_unregistered_computer(request: Request, session: Session, dao: DataAccess) -> None:
     """
-    HOSPITAL COMPUTERS ONLY (migration 0054, clinical/staff_computers.py). A VALID staff session used from a browser that holds no key of its
+    HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py). A VALID staff session used from a browser that holds no key of its
     organisation's registered computers (its `geper_computer` cookie), or, while the organisation has none, a session that is not an
     Administrator's, is refused with 403 `{"detail": ..., "code": "computer_not_registered" | "computers_not_set_up"}` and the route body
     never runs. Next to the network gate, in the one dependency every staff session passes through, so a session cookie copied to a phone

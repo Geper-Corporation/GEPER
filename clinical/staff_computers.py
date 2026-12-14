@@ -1,7 +1,7 @@
 """
 clinical/staff_computers.py
 ───────────────────────────
-HOSPITAL COMPUTERS ONLY (migration 0054): on top of the hospital network (clinical/staff_network.py), the staff side answers only a browser
+HOSPITAL COMPUTERS ONLY (migration 0055): on top of the hospital network (clinical/staff_network.py), the staff side answers only a browser
 that holds the key of one of its organisation's REGISTERED computers. A phone or a personal laptop on the hospital Wi-Fi has no key, so
 it is refused even though its address is inside the network.
 

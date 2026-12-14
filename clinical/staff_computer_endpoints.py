@@ -1,7 +1,7 @@
 """
 clinical/staff_computer_endpoints.py
 ────────────────────────────────────
-HOSPITAL COMPUTERS ONLY (migration 0054, clinical/staff_computers.py): the Administrator's list of the computers the organisation's staff
+HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py): the Administrator's list of the computers the organisation's staff
 may use the staff side from. Four routes, each a TRANSLATION: HTTP in, one DataAccess method, HTTP out. No SQL here.
 
   GET  /admin/computers                         Administrator: the computers (registered, waiting for their code, code expired), whether

@@ -107,7 +107,11 @@ COPY geper/utils/__init__.py geper/utils/auto_install.py geper/utils/clinvar_rec
 COPY geper/assets/logo.png /app/geper/assets/logo.png
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh \
  && chmod -R go-w,a+rX /app \
- && python -m compileall -q /app/clinical /app/geper
+ && python -m compileall -q /app/clinical /app/geper \
+ && install -d -m 0750 -o 10001 -g 10001 /var/lib/clinical /var/lib/clinical/support-link
+# /var/lib/clinical/support-link: the GEPER support inbox (clinical/support_exchange.py, CLINICAL_SUPPORT_LINK_INBOX). It exists in the
+# image, owned by the service user, so an EMPTY named volume mounted there (docker-compose.aws.yml) starts with that owner and stays
+# writable under the read-only root. Nothing else in the image is writable.
 
 USER 10001:10001
 EXPOSE 8000

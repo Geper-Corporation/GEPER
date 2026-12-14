@@ -2,7 +2,7 @@
 geper/api/pipeline_run_starter.py
 ─────────────────────────────────
 
-From sequencer files to a draft report (clinical table `pipeline_runs`, migration 0053). A Lab technician or Interpreter presses
+From sequencer files to a draft report (clinical table `pipeline_runs`, migration 0054). A Lab technician or Interpreter presses
 Start analysis on a QC-passed sample that has a FASTQ set; this worker runs the FASTQ-to-VCF pipeline (kim_pipeline,
 `POST /api/v1/pipeline/start`) on it, follows it (`GET /api/v1/pipeline/{run_id}/status`), and when it has finished copies its VCF
 into the organisation's approved VCF directory and records the analysis request (migration 0046) in the name of the person who

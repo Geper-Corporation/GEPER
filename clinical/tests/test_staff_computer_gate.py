@@ -1,5 +1,5 @@
 """
-HOSPITAL COMPUTERS ONLY (migration 0054, clinical/staff_computers.py, docs/HOSPITAL_NETWORK.md).
+HOSPITAL COMPUTERS ONLY (migration 0055, clinical/staff_computers.py, docs/HOSPITAL_NETWORK.md).
 
 Part A (no database): the pin is ON in production and only the conftests and the journey demo server turn it off; the pure decision; the
 registration code and key helpers; the sign-in arming.

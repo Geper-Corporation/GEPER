@@ -295,6 +295,65 @@
         "title": "ActivityPage",
         "type": "object"
       },
+      "Administrator": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "name",
+          "email"
+        ],
+        "title": "Administrator",
+        "type": "object"
+      },
+      "Administrators": {
+        "properties": {
+          "administrators": {
+            "items": {
+              "$ref": "#/components/schemas/Administrator"
+            },
+            "title": "Administrators",
+            "type": "array"
+          },
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/Category"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "patient_data_warning": {
+            "title": "Patient Data Warning",
+            "type": "string"
+          },
+          "you_are_administrator": {
+            "title": "You Are Administrator",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "administrators",
+          "you_are_administrator",
+          "categories",
+          "patient_data_warning"
+        ],
+        "title": "Administrators",
+        "type": "object"
+      },
       "AmendmentCreated": {
         "properties": {
           "amendment_report_id": {
@@ -992,6 +1051,24 @@
           }
         },
         "title": "CancelOrderRequest",
+        "type": "object"
+      },
+      "Category": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "Category",
         "type": "object"
       },
       "ClaimRecorded": {
@@ -1857,6 +1934,42 @@
           "expires_at"
         ],
         "title": "EnrolmentCodeIssued",
+        "type": "object"
+      },
+      "Escalation": {
+        "additionalProperties": false,
+        "description": "The support ticket's fields, in the Administrator's words (the same rules as `POST /admin/support/tickets`, no attachment).",
+        "properties": {
+          "category": {
+            "title": "Category"
+          },
+          "description": {
+            "title": "Description"
+          },
+          "priority": {
+            "title": "Priority"
+          },
+          "subject": {
+            "title": "Subject"
+          }
+        },
+        "title": "Escalation",
+        "type": "object"
+      },
+      "EscalationView": {
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/RequestView"
+          },
+          "ticket": {
+            "$ref": "#/components/schemas/TicketView"
+          }
+        },
+        "required": [
+          "request",
+          "ticket"
+        ],
+        "title": "EscalationView",
         "type": "object"
       },
       "ExceptionDetail": {
@@ -2853,6 +2966,29 @@
           "reason"
         ],
         "title": "LegalHoldReviewRequest",
+        "type": "object"
+      },
+      "LinkedTicket": {
+        "properties": {
+          "escalated_at": {
+            "title": "Escalated At",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "ticket_id": {
+            "title": "Ticket Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "reference",
+          "escalated_at"
+        ],
+        "title": "LinkedTicket",
         "type": "object"
       },
       "MessageView": {
@@ -5415,6 +5551,309 @@
         "title": "ReportStatus",
         "type": "object"
       },
+      "RequestCreate": {
+        "additionalProperties": false,
+        "description": "`extra=\"forbid\"`: no organisation, no author, no status. Do not include patient names, MRNs, dates of birth or report contents.",
+        "properties": {
+          "body": {
+            "title": "Body"
+          },
+          "category": {
+            "title": "Category"
+          },
+          "subject": {
+            "title": "Subject"
+          }
+        },
+        "title": "RequestCreate",
+        "type": "object"
+      },
+      "RequestList": {
+        "properties": {
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RequestSummary"
+            },
+            "title": "Requests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests"
+        ],
+        "title": "RequestList",
+        "type": "object"
+      },
+      "RequestMessage": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "author_side": {
+            "title": "Author Side",
+            "type": "string"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "from_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Status"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "to_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Status"
+          }
+        },
+        "required": [
+          "message_id",
+          "kind",
+          "body",
+          "from_status",
+          "to_status",
+          "author_side",
+          "author",
+          "created_at"
+        ],
+        "title": "RequestMessage",
+        "type": "object"
+      },
+      "RequestReply": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "title": "Body"
+          }
+        },
+        "title": "RequestReply",
+        "type": "object"
+      },
+      "RequestSummary": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "category_label": {
+            "title": "Category Label",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "reply_count": {
+            "title": "Reply Count",
+            "type": "integer"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "support_ticket_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Support Ticket Reference"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "reference",
+          "subject",
+          "category",
+          "category_label",
+          "status",
+          "created_by_name",
+          "created_at",
+          "updated_at",
+          "support_ticket_reference",
+          "reply_count"
+        ],
+        "title": "RequestSummary",
+        "type": "object"
+      },
+      "RequestView": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "can_escalate": {
+            "title": "Can Escalate",
+            "type": "boolean"
+          },
+          "can_reply": {
+            "title": "Can Reply",
+            "type": "boolean"
+          },
+          "can_resolve": {
+            "title": "Can Resolve",
+            "type": "boolean"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "category_label": {
+            "title": "Category Label",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/RequestMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "patient_data_warning": {
+            "title": "Patient Data Warning",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "title": "Status Changed At",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "support_ticket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedTicket"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "reference",
+          "subject",
+          "category",
+          "category_label",
+          "body",
+          "status",
+          "created_by",
+          "created_by_name",
+          "created_at",
+          "updated_at",
+          "status_changed_at",
+          "support_ticket",
+          "messages",
+          "can_reply",
+          "can_resolve",
+          "can_escalate",
+          "patient_data_warning"
+        ],
+        "title": "RequestView",
+        "type": "object"
+      },
       "RetentionPolicyOut": {
         "description": "The organisation's retention policy: the overrides as stored (`null` = not set), the period each then effectively gets, and the bounds a PUT is held to.",
         "properties": {
@@ -6531,8 +6970,12 @@
       },
       "SupportAccessGrant": {
         "additionalProperties": false,
-        "description": "`extra=\"forbid\"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set).",
+        "description": "`extra=\"forbid\"`. `hours` is 1 to 24; leave it out for the installation's default (CLINICAL_SUPPORT_ACCESS_HOURS, 4 unless set).\n`allow_actions` (default false, read only): true also lets GEPER support unlock a staff account, reset a non-Administrator's sign-in\n(the person is emailed their own link; support never sees a password) and change the hospital's postal address while the grant lives.",
         "properties": {
+          "allow_actions": {
+            "default": false,
+            "title": "Allow Actions"
+          },
           "hours": {
             "title": "Hours"
           }
@@ -6541,8 +6984,13 @@
         "type": "object"
       },
       "SupportAccessView": {
-        "description": "GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data.",
+        "description": "GEPER support's live read access on this ticket: this hospital's settings, staff accounts and error log, never patient data.\n`allows_actions`: the Administrator also allowed the few safe fixes (unlock, sign-in reset, postal address).",
         "properties": {
+          "allows_actions": {
+            "default": false,
+            "title": "Allows Actions",
+            "type": "boolean"
+          },
           "expires_at": {
             "title": "Expires At",
             "type": "string"
@@ -6574,6 +7022,95 @@
           "expires_at"
         ],
         "title": "SupportAccessView",
+        "type": "object"
+      },
+      "SupportActionView": {
+        "description": "One fix GEPER support made on this ticket under a \"read and fix\" grant (migration 0053).",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "new_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Value"
+          },
+          "old_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Value"
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setting"
+          },
+          "target_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Name"
+          },
+          "target_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target User Id"
+          }
+        },
+        "required": [
+          "action_id",
+          "action",
+          "by",
+          "target_user_id",
+          "target_name",
+          "setting",
+          "old_value",
+          "new_value",
+          "created_at"
+        ],
+        "title": "SupportActionView",
         "type": "object"
       },
       "SupportContact": {
@@ -7096,6 +7633,14 @@
                 "type": "null"
               }
             ]
+          },
+          "support_actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SupportActionView"
+            },
+            "title": "Support Actions",
+            "type": "array"
           },
           "ticket_id": {
             "title": "Ticket Id",
@@ -9544,6 +10089,578 @@
         ]
       }
     },
+    "/admin/staff-requests": {
+      "get": {
+        "operationId": "list_requests_admin_staff_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Requests from your staff (Administrator)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/staff-requests/{request_id}": {
+      "get": {
+        "operationId": "get_request_admin_staff_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No such request for you in this organisation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One staff request (Administrator)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/staff-requests/{request_id}/escalate": {
+      "post": {
+        "operationId": "escalate_request_admin_staff_requests__request_id__escalate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Escalation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EscalationView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No such request for you in this organisation"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "The request's state refuses the act"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hand a staff request on to GEPER support (Administrator)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/staff-requests/{request_id}/replies": {
+      "post": {
+        "operationId": "reply_request_admin_staff_requests__request_id__replies_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestReply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No such request for you in this organisation"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "The request's state refuses the act"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer a staff request (Administrator)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/staff-requests/{request_id}/resolve": {
+      "post": {
+        "operationId": "resolve_request_admin_staff_requests__request_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No such request for you in this organisation"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "The request's state refuses the act"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark a staff request resolved (Administrator)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
     "/admin/support/contact": {
       "get": {
         "description": "`DataAccess.get_support_contact`: the support address, the categories and priorities a ticket takes, the attachment limits and the\npatient-data warning. There is no telephone number.",
@@ -10237,7 +11354,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Let GEPER support read this hospital's settings, users and error log for a few hours (Administrator)",
+        "summary": "Let GEPER support read this hospital's settings, users and error log for a few hours, and optionally make safe fixes (Administrator)",
         "tags": [
           "administration"
         ]
@@ -16859,6 +17976,630 @@
         "summary": "Liveness probe",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/help/administrators": {
+      "get": {
+        "operationId": "list_administrators_help_administrators_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Administrators"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Who to ask: your hospital's Administrators",
+        "tags": [
+          "help"
+        ]
+      }
+    },
+    "/help/requests": {
+      "get": {
+        "operationId": "list_my_requests_help_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 1000000,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The requests you sent to your Administrators",
+        "tags": [
+          "help"
+        ]
+      },
+      "post": {
+        "operationId": "create_request_help_requests_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "The request's state refuses the act"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask your Administrators",
+        "tags": [
+          "help"
+        ]
+      }
+    },
+    "/help/requests/{request_id}": {
+      "get": {
+        "operationId": "get_my_request_help_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No such request for you in this organisation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One of your requests",
+        "tags": [
+          "help"
+        ]
+      }
+    },
+    "/help/requests/{request_id}/replies": {
+      "post": {
+        "operationId": "reply_my_request_help_requests__request_id__replies_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestReply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No such request for you in this organisation"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "The request's state refuses the act"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reply on your request",
+        "tags": [
+          "help"
+        ]
+      }
+    },
+    "/help/requests/{request_id}/resolve": {
+      "post": {
+        "operationId": "resolve_my_request_help_requests__request_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "An invalid field"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No such request for you in this organisation"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorResponse"
+                }
+              }
+            },
+            "description": "The request's state refuses the act"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark your request resolved",
+        "tags": [
+          "help"
         ]
       }
     },

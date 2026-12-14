@@ -8,6 +8,9 @@ It states what was checked and what was not. Where something is described as
 *verified*, it was run during the work that produced these files; where it is
 described as *unverified*, it was not, and you should not rely on it.
 
+**Deploying on AWS (Mumbai) for the synthetic investor demo:** follow [AWS_DEPLOYMENT.md](AWS_DEPLOYMENT.md), which uses this stack
+with the engine and the one-site proxy on one host.
+
 ## Not production-ready
 
 **This stack is not production-ready, and bringing it up does not make a
@@ -985,7 +988,11 @@ account (`CLINICAL_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`) and come from `CLI
 service for GEPER's; unset, nothing is sent and nothing fails. The links come from `CLINICAL_SUPPORT_CONSOLE_URL` and
 `CLINICAL_STAFF_CONSOLE_URL` (optional, https:// only). Tickets and routes: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.
 `CLINICAL_SUPPORT_ACCESS_HOURS` (whole hours, 1 to 24; default 4) is how long the Administrator's grant of support access lasts when they
-choose no length; the database refuses any grant longer than 24 hours. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused
+choose no length; the database refuses any grant longer than 24 hours. When granting, the Administrator may also allow "read and fix" (migration 0053): GEPER support may then
+unlock a staff account, reset a non-Administrator's sign-in and change the hospital's postal address while the grant lives. A sign-in
+reset emails the staff member a link to set their own password; it needs the SMTP settings and `CLINICAL_STAFF_SIGN_IN_RESET_URL` (the
+staff portal's https:// page that finishes a reset; the token travels in the link's `#token=` fragment) on the platform service, and is
+refused without them. Details: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.0a. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused
 (`support_tickets_off`). A hospital on its own servers normally uses `offline` or `link` instead (next section). The emails need no such switch: with no SMTP
 settings, or no route to the mail server, sending is skipped or fails in the background and the request still succeeds. An invalid value
 of either setting stops the API at start-up and fails /readyz as `support_settings_invalid`.
@@ -1013,6 +1020,19 @@ is derived from it and that hospital's id: `python -m clinical.support_exchange 
 installer writes it into the hospital's `CLINICAL_SUPPORT_EXCHANGE_KEY_FILE` (mode 0600). A key leaked at one hospital signs only for
 that hospital; changing the master key changes every hospital's key, so each installation then needs its new key. A file that was edited,
 signed for another hospital, or sent the wrong way is refused (`support_file_signature_invalid`, `support_file_wrong_direction`).
+
+WHERE EACH PIECE IS WIRED (the Compose files, so nobody has to add an override by hand):
+
+| Piece | GEPER's servers (`docker-compose.aws.yml`) | A hospital's own servers (`docker-compose.clinical.support-onsite.yml`) |
+|---|---|---|
+| Ticket mode | `CLINICAL_SUPPORT_TICKETS=on` in `.env.aws` | `CLINICAL_SUPPORT_TICKETS` must be `offline`, `link` or `off`; the overlay refuses to render without it |
+| Signing key | secret `clinical_support_exchange_master_key` -> `CLINICAL_SUPPORT_EXCHANGE_MASTER_KEY_FILE`, platform service only | secret `clinical_support_exchange_key` -> `CLINICAL_SUPPORT_EXCHANGE_KEY_FILE`, API only, from GEPER's installer (`off` with mode `off`) |
+| Inbox of delivered files | named volume `clinical-support-link` at `/var/lib/clinical/support-link` on the platform service (`CLINICAL_SUPPORT_LINK_INBOX`); the image creates that directory owned by uid 10001 so the empty volume is writable | none |
+| Hospitals allowed on the link | `CLINICAL_SUPPORT_LINK_ORGS` in `.env.aws` (empty = none) | `CLINICAL_SUPPORT_LINK_URL` in `.env.clinical`, link mode only |
+| Outgoing mail | `CLINICAL_SMTP_*` in `.env.aws`, password as secret `clinical_smtp_password` on the API and the platform service | none: a hospital site holds no mail login |
+
+After a deploy on GEPER's servers, `python -m clinical.support_exchange check` inside the platform service (the `support` step of
+scripts/aws_smoke_test.py) says whether the key is set up and the inbox is writable, without printing the key.
 
 **The SMTP password (the support emails and the sign-in codes).** Mail is off unless `CLINICAL_SMTP_HOST`, `CLINICAL_SMTP_USER` and a
 password are all set. The password is a secret: it is never in the repository, in `.env.clinical` or in the Compose file. Mount it as a file

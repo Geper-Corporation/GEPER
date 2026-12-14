@@ -232,9 +232,11 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "support_access_grants": {"granted_at": "2026-08-01T12:00:00+00", "expires_at": "2026-08-01T16:00:00+00"},
     # MIGRATION 0050 (ask an Administrator): a thread entry is a reply with a body (the `kind_whole` CHECK relates columns the seeding leaves NULL)
     "staff_request_messages": {"kind": "reply", "body": "seed reply", "author_side": "sender"},
-    # MIGRATION 0053 (pipeline runs): the pipeline's sample name has a fixed shape
+    # MIGRATION 0053 (support actions): an action row is one of three shapes (the `whole` CHECK relates columns the seeding leaves NULL)
+    "support_access_actions": {"action": "setting_changed", "setting": "city", "new_value": "seed"},
+    # MIGRATION 0054 (pipeline runs): the pipeline's sample name has a fixed shape
     "pipeline_runs": {"pipeline_sample_ref": "GEPER-seed"},
-    # MIGRATION 0054 (hospital computers): a seeded computer is a WAITING one, with its 32-byte code hash (unique) and the code's expiry
+    # MIGRATION 0055 (hospital computers): a seeded computer is a WAITING one, with its 32-byte code hash (unique) and the code's expiry
     "staff_computers": {"code_hash": lambda: hashlib.sha256(uuid.uuid4().bytes).digest(), "code_expires_at": "2026-08-01T12:15:00+00"},
     "call_sets": {
         "source_vcf": b"x",

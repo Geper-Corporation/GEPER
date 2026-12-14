@@ -1,0 +1,36 @@
+# =============================================================================
+# docker-compose.clinical.support-onsite.yml -- GEPER SUPPORT ON A HOSPITAL'S OWN SERVERS (docs/CLINICAL_DEPLOYMENT.md)
+# =============================================================================
+# An OVERLAY on docker-compose.clinical.yml for an installation that runs at the hospital, not on GEPER's servers:
+#
+#   docker compose -f docker-compose.clinical.yml -f docker-compose.clinical.support-onsite.yml --env-file .env.clinical \
+#       --profile with-db up -d
+#
+# On such a site the Administrator's tickets cannot go straight to GEPER. They travel as signed files (clinical/support_exchange.py):
+#   offline  the Administrator downloads the ticket as a file and emails it to support@geper.in, then imports GEPER's reply file
+#   link     the same files over ONE approved outbound https connection to CLINICAL_SUPPORT_LINK_URL ("Sync with GEPER")
+#   off      no tickets; the support address is still shown
+# The mode must be stated in .env.clinical: this file refuses to render without it, so a hospital site never falls back to `on`.
+#
+# WHAT IT ADDS: the hospital's own signing key, as a mounted file secret. GEPER's installer makes it on GEPER's side with
+#   python -m clinical.support_exchange hospital-key <org id>
+# (it is derived from GEPER's master key and this hospital's id, so it signs only for this hospital) and writes it into
+# ${CLINICAL_SECRETS_DIR}/clinical_support_exchange_key with mode 0600. A file holding `off` = not set up: exporting a ticket and
+# importing a reply are refused (support_exchange_not_set_up). Use `off` with CLINICAL_SUPPORT_TICKETS=off.
+#
+# WHAT IT DOES NOT ADD: no SMTP account. A hospital site holds no mail login for GEPER's address; ticket emails are sent only by GEPER's
+# own servers. No port, no volume, nothing that loosens the container.
+# =============================================================================
+
+services:
+  clinical-api:
+    environment:
+      CLINICAL_SUPPORT_TICKETS: ${CLINICAL_SUPPORT_TICKETS:?set CLINICAL_SUPPORT_TICKETS to offline, link or off on a hospital's own servers}
+      CLINICAL_SUPPORT_EXCHANGE_KEY_FILE: /run/secrets/clinical_support_exchange_key
+    secrets:
+      - clinical_support_exchange_key
+
+secrets:
+  # This hospital's key from GEPER's installer, or `off`. NEVER in git.
+  clinical_support_exchange_key:
+    file: ${CLINICAL_SECRETS_DIR:-./secrets}/clinical_support_exchange_key

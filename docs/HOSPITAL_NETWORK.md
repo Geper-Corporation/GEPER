@@ -77,7 +77,7 @@ stay reachable.
 # Registered hospital computers only
 
 The network check above lets in anything on the hospital Wi-Fi, including a
-phone or a personal laptop. A second check (migration 0054) closes that gap:
+phone or a personal laptop. A second check (migration 0055) closes that gap:
 the staff console works only on computers an Administrator has registered.
 Staff still enter a fresh authenticator-app code at every sign-in. This check
 is added on top of that.
@@ -135,7 +135,7 @@ Both rules (hospital network, registered computers) were built and tested
 locally. They have not been tried on a cloud deployment yet. Work through this
 list when deploying, and tick each item on the real system.
 
-1. [ ] **Run the migrations up to 0054** on the production database
+1. [ ] **Run the migrations up to 0055** on the production database
        (`staff_computers` is the table the computer check reads). Stamp and
        order are in `clinical/schema.sql`.
 2. [ ] **Set `CLINICAL_TRUSTED_PROXIES`** to the load balancer's addresses (see

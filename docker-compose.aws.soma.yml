@@ -1,0 +1,33 @@
+# =============================================================================
+# docker-compose.aws.soma.yml -- SOMA ON GEPER'S HOST NAME (docs/AWS_DEPLOYMENT.md, "Soma")
+# =============================================================================
+# An overlay on top of docker-compose.aws.yml (deployment/aws/geper-compose.sh adds it when GEPER_WITH_SOMA=1). Soma itself is its own
+# Compose project (soma-chatbot/deploy/docker-compose.hospital.yml: Ollama, speech-to-text, the voice and soma-web) that joins one
+# external Docker network, `geper-edge`. This file puts the one-site proxy on that network too and gives it Soma's routes:
+#
+#   /soma, /api/*, /static/*, /ext/*  -> soma-web:8765   (deployment/aws/nginx-soma/, mounted at /etc/nginx/extra)
+#   everything else                   -> unchanged (staff portal at /staff/, the clinical API)
+#
+# WHY ON THE SAME HOST: Soma has no sign-in of its own in hospital mode; it reads the staff session cookie, which the browser sends
+# only to GEPER's exact host name (soma-chatbot/README.md, "Staff sign-in").
+#
+# THE ALIAS. On geper-edge the proxy also answers to GEPER_PUBLIC_HOST, so soma-web's SOMA_GEPER_URL=https://<GEPER_PUBLIC_HOST>
+# reaches GEPER through this proxy inside the host (with a valid certificate) instead of leaving and re-entering through the public
+# address. The API then sees soma-web's address on geper-edge as the caller: put that network's range (GEPER_EDGE_SUBNET, created with
+# `docker network create --subnet 172.30.90.0/24 geper-edge`) in the staff network allow-list (docs/HOSPITAL_NETWORK.md), or Soma's
+# calls on a staff member's behalf answer 403.
+# =============================================================================
+
+services:
+  staff-portal-proxy:
+    networks:
+      edge:
+        aliases:
+          - ${GEPER_PUBLIC_HOST:?set GEPER_PUBLIC_HOST}
+    volumes:
+      - ./deployment/aws/nginx-soma:/etc/nginx/extra:ro
+
+networks:
+  edge:
+    external: true
+    name: ${SOMA_EDGE_NETWORK:-geper-edge}

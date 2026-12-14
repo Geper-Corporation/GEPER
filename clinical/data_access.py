@@ -2644,6 +2644,9 @@ ORG_SCOPED_TABLES = (
     # Migration 0051 (hospital network only): every statement binds `org_id = %s` except the sign-in pre-check, which reads every
     # organisation's list on the authenticator connection and groups by `org_id` (it returns two booleans, no organisation).
     "staff_network_ranges",
+    # Migration 0052 (asking an Administrator): every statement in this file against them binds `org_id = %s`.
+    "staff_requests",
+    "staff_request_messages",
 )
 
 

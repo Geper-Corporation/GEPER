@@ -135,8 +135,9 @@ class TestStructure:
         # 163: 161 + granting and ending GEPER support's read access on a ticket (migration 0049).
         # 166: 163 + the three offline ticket file handlers (export, import a reply file, sync over the approved link).
         # 170: 166 + 4 for the hospital network (migration 0051): `staff_network_status` and the three `staff_network_endpoints.py` handlers.
-        # 181: 170 + the eleven handlers of `staff_request_endpoints.py` (migration 0052: six on /help, five on /admin/staff-requests).
-        assert count == 181, f"the census of route handlers changed: {count} (was 181)"
+        # Still 170 with migration 0052: `staff_request_endpoints.py` joins ENDPOINT_MODULES (so the no-await check above covers it), but its
+        # handlers sit on `staff_router` and `admin_router`, which this decorator census does not count; the route census counts them.
+        assert count == 170, f"the census of route handlers changed: {count} (was 170)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

@@ -430,6 +430,9 @@ NO_RESOURCE_ID = {
     # resource (the reads and changes of one ticket name it from the `ticket_id` parameter, and raising one from the result).
     "get_support_contact",
     "list_support_tickets",
+    # Migration 0050 (offline ticket files): the export for the approved link is every open ticket at once, a page of signed files; only
+    # the count is recorded (the details builder), and no one ticket is named.
+    "export_open_support_tickets",
 }
 
 

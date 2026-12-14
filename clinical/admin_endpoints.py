@@ -975,6 +975,55 @@ def enrol_totp(
     return TotpEnrolled(secret=enrolment.secret, backup_codes=enrolment.backup_codes)
 
 
+class PatientLookupRequest(BaseModel):
+    """The patient's hospital record number (MRN), exactly as the hospital recorded it. In the body, not the path, so it stays out of
+    access logs. Validated inside the domain method, after the role gate."""
+
+    mrn: str
+
+
+class PatientLookupFound(BaseModel):
+    """The patient's id and whether a portal login exists. Nothing else about the patient."""
+
+    patient_id: str
+    patient_login_id: Optional[str] = None
+    portal_login_disabled: Optional[bool] = None
+
+
+@router.post(
+    "/patients/lookup",
+    response_model=PatientLookupFound,
+    summary="Find the patient with this exact hospital number, to set up their portal login (patient ID only)",
+    responses={
+        200: {"description": "The patient's id, and their portal login if one exists"},
+        400: {"model": ErrorResponse, "description": "Not a valid hospital number"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "No patient of this organisation has that hospital number"},
+    },
+)
+def find_patient_for_login(
+    body: PatientLookupRequest,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PatientLookupFound:
+    """`DataAccess.find_patient_by_mrn_for_login`, and nothing else. An Administrator reads no patient record, so the answer is the
+    patient's id (for `POST /admin/patients/{patient_id}/logins`) and the login it already has, if any."""
+    try:
+        found = dao.find_patient_by_mrn_for_login(session, body.mrn)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return PatientLookupFound(
+        patient_id=str(found["patient_id"]),
+        patient_login_id=str(found["patient_login_id"]) if found["patient_login_id"] else None,
+        portal_login_disabled=found["portal_login_disabled"],
+    )
+
+
 @router.post(
     "/patients/{patient_id}/logins",
     status_code=status.HTTP_201_CREATED,

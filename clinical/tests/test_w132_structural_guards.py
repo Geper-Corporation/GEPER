@@ -516,6 +516,10 @@ class TestTheRouteCensus:
             # `test_w155_patient_administration.py::TestNoPublicPatientSelfRegistration`
             # checks against this same census.
             ("/admin/patients/{patient_id}/logins", ("POST",)),
+            # Finding the patient for that credential: an Administrator gives the EXACT hospital number (in the body, never the path) and gets
+            # back only the patient's id and their login, if any. Same shape: staff session, Administrator gate in the domain method, the
+            # organisation from `Session.org_id`. Not a search, and nothing clinical comes back.
+            ("/admin/patients/lookup", ("POST",)),
             ("/admin/patient-logins/{patient_login_id}/disabled", ("POST",)),
             ("/admin/audit", ("GET",)),
             # Milestone 2, Phase A. THE STAFF DIRECTORY: three read-only, Administrator-only routes, each a single

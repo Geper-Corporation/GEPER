@@ -117,6 +117,23 @@ def _staff_network_gate_is_off_for_the_in_process_service():
         pin.undo()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _staff_computer_gate_is_off_for_the_in_process_service():
+    """Migration 0058 (hospital computers only): as the network gate above, the registered-computer gate
+    (`clinical.staff_computers.STAFF_COMPUTER_GATE_ENFORCED`, True) is pinned OFF for these in-process sign-off tests. Its own MonkeyPatch."""
+    try:
+        import clinical.staff_computers as staff_computers_module
+    except ImportError:
+        yield
+        return
+    pin = pytest.MonkeyPatch()
+    pin.setattr(staff_computers_module, "STAFF_COMPUTER_GATE_ENFORCED", False)
+    try:
+        yield
+    finally:
+        pin.undo()
+
+
 @pytest.fixture(autouse=True)
 def _manifest_signing_key_dir():
     """RPT-22 (digitally signed local run manifests, founder decision): the policy is always on in production code (no switch). The

@@ -54,6 +54,8 @@ PUBLIC = {
     ("POST", "/auth/password-reset/complete"): "reset token",
     # migration 0051: before sign-in, may this address try at all? One boolean, no organisation, range or address
     ("GET", "/auth/staff-network"): "hospital network pre-check for the sign-in page",
+    ("GET", "/auth/computer"): "registered-computer pre-check for the sign-in page",
+    ("POST", "/auth/computer/register"): "redeems an Administrator's one-time registration code on a new hospital computer",
 }
 SUBSTITUTE = {"name": "1", "kind": "results-json", "analysis_type": "pathways"}
 

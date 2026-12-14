@@ -72,7 +72,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from clinical import federated_login, sign_in_code, staff_network
+from clinical import federated_login, sign_in_code, staff_computers, staff_network
 from clinical import shared_throttle as _shared_throttle
 from clinical.data_access import (
     AuthenticationError,
@@ -84,6 +84,7 @@ from clinical.data_access import (
     OnboardingInputError,
     OrganisationChoiceRequiredError,
     SecondFactorEnrolmentRequiredError,
+    StaffComputerError,
     StaffNetworkRefusedError,
 )
 from clinical.endpoints import _SESSION_COOKIE, _anonymous_refusal, _get_auth_data_access
@@ -448,6 +449,28 @@ def _set_session_cookie(response: Response, name: str, session_id: object, path:
     )
 
 
+def _computer_key(request: Request) -> Optional[str]:
+    """Migration 0058: the browser's registered-computer key (its `geper_computer` cookie), or None."""
+    return request.cookies.get(staff_computers.COOKIE)
+
+
+def _set_computer_cookie(response: Response, key: str) -> None:
+    """
+    Migration 0058 (clinical/staff_computers.py): the key of a registered hospital computer. The same flags as `_set_session_cookie` and for
+    the same reasons (httponly: the key is a credential; secure; samesite strict; host-only, path `/`), EXCEPT `max_age`: this cookie must
+    outlive every session, because it is what makes this browser a registered computer. 400 days is the longest a browser keeps one.
+    """
+    response.set_cookie(
+        key=staff_computers.COOKIE,
+        value=key,
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path="/",
+        max_age=staff_computers.COOKIE_MAX_AGE_SECONDS,
+    )
+
+
 def _client_ip(request: Request) -> Optional[str]:
     """
     The attributed client address (`_effective_client_host`: the socket peer, or the forwarded client when the peer is a
@@ -577,6 +600,79 @@ def staff_network_status(verdict: Optional[str] = Depends(_staff_network_verdict
     return JSONResponse(status_code=200, content={"allowed": verdict is None})
 
 
+# ─── HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py) ─────────────────────────────────────────────────
+# Two routes for the sign-in page, before anyone is signed in, both behind the hospital-network pre-check: whether this browser is a
+# registered computer, and the registration of this browser with the one-time code an Administrator issued. Neither names an organisation.
+
+
+class StaffComputerAnswer(BaseModel):
+    required: bool
+    registered: bool
+
+
+class ComputerRegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(max_length=64)
+
+
+class ComputerRegistered(BaseModel):
+    name: str
+
+
+@router.get(
+    "/auth/computer",
+    response_model=StaffComputerAnswer,
+    summary="Whether this browser is a registered hospital computer (nothing else is disclosed)",
+    responses={200: {"description": "`{\"required\": bool, \"registered\": bool}` and nothing else"}, 403: {"description": "Outside the hospital network"}},
+)
+def staff_computer_status(
+    request: Request,
+    _network: None = Depends(_require_known_staff_network),
+    dao: DataAccess = Depends(_get_auth_data_access),
+) -> Response:
+    """For the sign-in page: whether the registered-computer rule is in force (`required`) and whether this browser's key names a registered
+    computer (`registered`). No organisation, name or reason. It does not promise sign-in: the person's own organisation decides."""
+    if not staff_computers.gate_enforced():
+        return JSONResponse(status_code=200, content={"required": False, "registered": True})
+    try:
+        registered = dao.staff_computer_key_registered(_computer_key(request))
+    except Exception:  # noqa: BLE001 -- uniformity, as the other routes before sign-in
+        raise _anonymous_refusal()
+    # one boolean with no secret in it: like `/auth/staff-network`, no Cache-Control (the header census pins that)
+    return JSONResponse(status_code=200, content={"required": True, "registered": bool(registered)})
+
+
+@router.post(
+    "/auth/computer/register",
+    response_model=ComputerRegistered,
+    summary="Register this browser as a hospital computer with the one-time code an Administrator issued",
+    responses={
+        200: {"description": "Registered; the computer's key cookie is set and the computer's name is returned"},
+        400: {"description": "`invalid_computer_code`: not valid, used, expired, or withdrawn (one answer)"},
+        403: {"description": "Outside the hospital network"},
+        429: {"description": "Too many attempts from this source"},
+    },
+)
+def register_staff_computer(
+    payload: ComputerRegisterRequest,
+    request: Request,
+    _throttle: None = Depends(_rate_limit_login),
+    _network: None = Depends(_require_known_staff_network),
+    dao: DataAccess = Depends(_get_auth_data_access),
+) -> Response:
+    """`DataAccess.register_staff_computer_with_code`, and nothing else. Throttled as sign-in is; the code is single use and short-lived."""
+    try:
+        done = dao.register_staff_computer_with_code(payload.code, ip_address=_client_ip(request))
+    except StaffComputerError as exc:
+        return JSONResponse(status_code=400, content=staff_computers.refusal_body(exc.code), headers=_NO_STORE)
+    except Exception:  # noqa: BLE001 -- uniformity
+        raise _anonymous_refusal()
+    response = JSONResponse(status_code=200, content={"name": done["name"]}, headers=_NO_STORE)
+    _set_computer_cookie(response, done["key"])
+    return response
+
+
 @router.post(
     "/auth/login",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -616,7 +712,7 @@ def staff_login(
     organisation are the one generic 401, byte for byte. No cookie is set on a 409.
     """
     try:
-        with staff_network.login_gate(_client_ip(request)):
+        with staff_network.login_gate(_client_ip(request)), staff_computers.login_gate(_computer_key(request)):
             session = _refuse_uniformly(
                 lambda: dao.login_resolving(
                     payload.email,
@@ -719,7 +815,7 @@ def complete_second_factor_enrolment(
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
     """AUTH-15. The ONLY way a first factor becomes active and the only session this flow opens."""
-    with staff_network.login_gate(_client_ip(request)):
+    with staff_network.login_gate(_client_ip(request)), staff_computers.login_gate(_computer_key(request)):
         session = _refuse_uniformly(
             lambda: dao.complete_second_factor_enrolment(
                 payload.email,
@@ -1212,7 +1308,7 @@ def complete_activation(
     exactly as login does (`Set-Cookie`, empty body). The organisation of the session is the invitation's, never the request's.
     """
     try:
-        with staff_network.login_gate(_client_ip(request)):
+        with staff_network.login_gate(_client_ip(request)), staff_computers.login_gate(_computer_key(request)):
             result = dao.complete_invitation_activation(
                 payload.token,
                 payload.password,

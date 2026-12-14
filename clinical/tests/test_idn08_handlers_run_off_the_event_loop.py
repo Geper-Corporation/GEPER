@@ -53,6 +53,7 @@ ENDPOINT_MODULES = [
     "staff_alert_endpoints",  # migration 0053: each member of staff's own alerts
     "support_endpoints",  # migration 0049: the Administrator's GEPER support tickets
     "staff_network_endpoints",  # migration 0051 (hospital network only): the Administrator's list of staff networks
+    "staff_computer_endpoints",  # migration 0058 (hospital computers only): the Administrator's list of hospital computers
     "workflow_endpoints",
 ]
 # The coroutine endpoints that are allowed to remain: they read nothing and write nothing.
@@ -138,9 +139,11 @@ class TestStructure:
         # 170: 166 + 4 for the hospital network (migration 0051): `staff_network_status` and the three `staff_network_endpoints.py` handlers.
         # Still 170 with migration 0052: `staff_request_endpoints.py` joins ENDPOINT_MODULES (so the no-await check above covers it), but its
         # handlers sit on `staff_router` and `admin_router`, which this decorator census does not count; the route census counts them.
-        # 173: 170 + the three handlers of `staff_alert_endpoints.py` (migration 0053: list, mark one read, mark all read), on `router`.
-        # 174: 173 + the patient's downloadable report (`get_my_report_document` on `portal_endpoints.py`, the sealed summary as a PDF).
-        assert count == 174, f"the census of route handlers changed: {count} (was 174)"
+        # 173: 170 + the three handlers of `staff_alert_endpoints.py` (migration 0056: list, mark one read, mark all read), on `router`.
+        # 176: 173 + 3 for pipeline runs (migration 0057: `start_pipeline_run`, `list_sample_pipeline_runs`, `list_sample_fastq_sets`).
+        # 182: 176 + 6 for hospital computers (migration 0058: two sign-in-page routes and four Administrator routes).
+        # 183: 182 + the patient's downloadable report (`get_my_report_document` on `portal_endpoints.py`, the sealed summary as a PDF).
+        assert count == 183, f"the census of route handlers changed: {count} (was 183)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

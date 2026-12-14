@@ -1827,9 +1827,11 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 201: + the four hospital-network routes (migration 0051).
         # 197: + the three offline ticket file routes (export, import-reply, sync).
         # 212 with migration 0052: six /help routes and five /admin/staff-requests routes.
-        # 215 with migration 0053: the three /alerts routes.
-        # 216: + the patient's downloadable report (`GET /portal/me/reports/{report_id}/document`, the sealed summary as a PDF).
-        assert len(served_routes(app)) == 216, served_routes(app)
+        # 215 with migration 0056: the three /alerts routes.
+        # 218 with migration 0057: start and list a sample's pipeline runs, and its FASTQ sets, on `workflow_endpoints.py` (already in the set).
+        # 224 with migration 0058: two sign-in-page routes on `auth_endpoints.py` and four Administrator routes on `staff_computer_endpoints.py`.
+        # 225: + the patient's downloadable report (`GET /portal/me/reports/{report_id}/document`, the sealed summary as a PDF).
+        assert len(served_routes(app)) == 225, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

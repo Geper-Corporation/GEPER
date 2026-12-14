@@ -10,6 +10,8 @@ import * as clinic from "../js/clinic.js";
 import * as lab from "../js/lab.js";
 import * as review from "../js/review.js";
 import * as misc from "../js/misc.js";
+import { icon, ICON_NAMES } from "../js/icons.js";
+import { SECTIONS } from "../js/access.js";
 import { ApiError } from "../js/api.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -160,4 +162,13 @@ test("index.html meets the build standards and the copy has no em dashes", () =>
   for (const f of ["logo.png", "logo-mark.png", "favicon.png"]) assert.ok(readFileSync(join(root, f)).length > 0, f);
   // Nothing from outside: the CSP allows no remote fonts, images or imports.
   assert.doesNotMatch(css, /@import|@font-face|url\(\s*["']?(https?:)?\/\//);
+});
+
+test("every sidebar section has its own line icon, hidden from screen readers", () => {
+  for (const s of SECTIONS) assert.ok(ICON_NAMES.includes(s.id), `no icon for ${s.id}`);
+  for (const n of ["account", "sign-out"]) assert.ok(ICON_NAMES.includes(n), n);
+  const svg = icon("lab");
+  assert.match(svg, /^<svg class="nav-icon"[^>]* aria-hidden="true"/);
+  assert.doesNotMatch(svg, /style=/);
+  assert.match(icon("no-such-section"), /<circle cx="12" cy="12" r="2.5"\/>/);
 });

@@ -108,7 +108,7 @@ body.signed-in .sidebar {
 .nav-group { margin: .9rem .85rem .35rem; font-size: .7rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: rgb(255 255 255 / 0.55); }
 .nav-sections > .nav-group:first-child { margin-top: .2rem; }
 #nav a, #nav .link-button {
-  display: flex; align-items: center; gap: .5rem; width: 100%; padding: .42rem .85rem; border-radius: 999px;
+  display: flex; align-items: center; gap: .6rem; width: 100%; padding: .42rem .85rem; border-radius: 999px;
   color: var(--side-ink); text-decoration: none; font-size: .9rem; text-align: left;
   transition: background-color .12s, color .12s, box-shadow .12s;
 }
@@ -116,6 +116,8 @@ body.signed-in .sidebar {
 #nav a[aria-current="page"] { background: #fff; color: var(--side); font-weight: 600; box-shadow: 0 8px 20px rgb(4 12 40 / 0.35); }
 #nav a[aria-current="page"] .nav-ext { color: var(--side); }
 #nav :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+#nav .nav-icon { flex: none; width: 18px; height: 18px; opacity: .85; }
+#nav a[aria-current="page"] .nav-icon { opacity: 1; color: var(--accent); }
 .nav-ext { margin-left: auto; color: var(--side-muted); font-size: .85em; }
 .nav-account { margin: 0 -.2rem; padding: .7rem .2rem .3rem; border-radius: 12px; background: rgb(255 255 255 / 0.08); border: 1px solid rgb(255 255 255 / 0.08); }
 .nav-who { margin: 0 .85rem .5rem; font-size: .78rem; color: var(--side-muted); }

@@ -5,6 +5,7 @@ import { createClient, ApiError } from "./api.js";
 import { qs, esc } from "./util.js";
 import { visibleSections, can, roleLabel } from "./access.js";
 import { notice } from "./ui.js";
+import { icon } from "./icons.js";
 import * as signin from "./signin.js";
 import * as clinic from "./clinic.js";
 import * as lab from "./lab.js";
@@ -65,8 +66,8 @@ const NAV_GROUPS = [
 ];
 
 function navItem(s, current) {
-  if (s.external) return `<li><a href="${esc(s.href)}" target="_blank" rel="noopener">${esc(s.label)}<span class="nav-ext" aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a></li>`;
-  return `<li><a href="#/${s.id === "worklist" ? "" : s.id}"${s.id === current ? ' aria-current="page"' : ""}>${esc(s.label)}</a></li>`;
+  if (s.external) return `<li><a href="${esc(s.href)}" target="_blank" rel="noopener">${icon(s.id)}${esc(s.label)}<span class="nav-ext" aria-hidden="true">↗</span><span class="visually-hidden"> (opens in a new tab)</span></a></li>`;
+  return `<li><a href="#/${s.id === "worklist" ? "" : s.id}"${s.id === current ? ' aria-current="page"' : ""}>${icon(s.id)}${esc(s.label)}</a></li>`;
 }
 
 function renderNav() {
@@ -83,7 +84,7 @@ function renderNav() {
     return items.length ? `<p class="nav-group">${esc(label)}</p><ul>${items.map((s) => navItem(s, current)).join("")}</ul>` : "";
   }).join("");
   const roles = (state.me.roles || []).map(roleLabel).filter(Boolean).join(", ");
-  nav.innerHTML = `<div class="nav-sections">${groups}</div><div class="nav-account">${roles ? `<p class="nav-who"><span class="visually-hidden">Signed in as </span>${esc(roles)}</p>` : ""}<ul><li><a href="#/account"${current === "account" ? ' aria-current="page"' : ""}>Your account</a></li><li><button type="button" class="link-button" data-action="sign-out">Sign out</button></li></ul></div>`;
+  nav.innerHTML = `<div class="nav-sections">${groups}</div><div class="nav-account">${roles ? `<p class="nav-who"><span class="visually-hidden">Signed in as </span>${esc(roles)}</p>` : ""}<ul><li><a href="#/account"${current === "account" ? ' aria-current="page"' : ""}>${icon("account")}Your account</a></li><li><button type="button" class="link-button" data-action="sign-out">${icon("sign-out")}Sign out</button></li></ul></div>`;
 }
 
 async function loadMe() {

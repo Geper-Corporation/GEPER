@@ -7,10 +7,10 @@ THE TWO-PERSON BOOTSTRAP OF THE PLATFORM OPERATORS (hospital onboarding, work pa
         --operating-context "Custodian 1, change ticket 123, from the bastion host" --yes
 
 WHAT IT DOES. At install there is NO operator, NO password and NO shared secret anywhere. Each of TWO custodians runs this command ONCE, separately; each run
-creates one `operator_admin` in the state `pending_activation` (database function `platform_bootstrap_create_operator`) and prints that operator's ONE-TIME
+creates one `support_admin` (before migration 0054: `operator_admin`) in the state `pending_activation` (database function `platform_bootstrap_create_operator`) and prints that operator's ONE-TIME
 ACTIVATION CODE ONCE, to standard error. The custodian then opens `POST /platform/auth/activate/begin` and `/complete` of the running platform service with
 that code and chooses their OWN password and enrols their OWN authenticator: nobody but that custodian ever knows the password, and no password is a file the
-bootstrapper holds. Every further operator is proposed by one operator_admin and approved by a different one (`POST /platform/operators`).
+bootstrapper holds. Every further operator is proposed by one support admin and approved by a different one (`POST /platform/operators`).
 
 WHAT IT REFUSES. The database closes this door FOR GOOD once two bootstrap operators exist, even if one of them is later disabled (otherwise a disabled
 custodian would re-open an unauthenticated way in): the command then exits 3 and writes nothing. Without `--yes` it prints what it would do and exits 2. Without
@@ -23,8 +23,8 @@ system user and host this process ran on; the actor is `PlatformBootstrap`, with
 EXIT CODES. 0 created; 1 database or connection error; 2 refused before any change (missing flag, DSN or confirmation); 3 the bootstrap is closed; 4 invalid input.
 
 BREAK-GLASS: `reissue-code` (WP10; finding F-6). THE GAP IT CLOSES. Each bootstrap code is valid at most 72 hours (24 as issued). The bootstrap function is closed for
-good once two bootstrap-origin operators exist, the e-mail address is unique, and re-issuing a code (`platform_operator_issue_activation`) needs an ACTIVE operator_admin.
-So if a custodian loses the code, or both codes lapse before either custodian activates, no operator_admin exists to issue a new one and no software path remains.
+good once two bootstrap-origin operators exist, the e-mail address is unique, and re-issuing a code (`platform_operator_issue_activation`) needs an ACTIVE support admin.
+So if a custodian loses the code, or both codes lapse before either custodian activates, no support admin exists to issue a new one and no software path remains.
 
     CLINICAL_BOOTSTRAP_DSN=... python -m clinical.platform_bootstrap reissue-code --email ada@example.org \\
         --operating-context "who runs this, from where, why (ticket)" \\
@@ -39,7 +39,7 @@ docs/onboarding/PLATFORM_OPERATOR_GUIDE.md ("Recovering a lapsed bootstrap code"
 
 IT RE-ISSUES THE ACTIVATION CODE OF ONE BOOTSTRAP-ORIGIN OPERATOR WHO HAS NEVER ACTIVATED, and nothing else (it creates no operator, activates nobody, sets no password,
 changes no role, reopens nothing: the bootstrap function stays closed). It REFUSES, and audits the refusal, unless: the operator exists, is not disabled, is
-bootstrap-origin, is `pending_activation` and has never activated (no password, no authenticator, no session), NO active operator_admin exists (if one does, the normal
+bootstrap-origin, is `pending_activation` and has never activated (no password, no authenticator, no session), NO active support admin exists (if one does, the normal
 authenticated route `POST /platform/operators/{id}/activation-code` is the ONLY path), fewer than `MAX_REISSUES_PER_OPERATOR` (3) re-issues were already made for that
 operator (then: escalate to the database administrator / the founder), `--operating-context` is 1..500 printable characters, and BOTH attestations are present (name 1..120
 and reference 1..200 printable characters each) with DIFFERENT names (and different references). Without `--yes` it prints what it would do and exits 2.
@@ -61,7 +61,7 @@ this command is audited but not PREVENTABLE by software, and the two named attes
 rule (two separately named roles, references, a context, a bound), not a barrier.
 
 EXIT CODES of `reissue-code`: 0 re-issued; 1 database or connection error (nothing changed); 2 refused before any change or any audit (no DSN, no `--yes`, wrong role or privilege);
-3 refused by a rule and AUDITED (operator unknown / disabled / not bootstrap-origin / already activated / an active operator_admin exists / re-issue limit);
+3 refused by a rule and AUDITED (operator unknown / disabled / not bootstrap-origin / already activated / an active support admin exists / re-issue limit);
 4 invalid input (attestations, context, e-mail) and AUDITED.
 """
 
@@ -172,9 +172,9 @@ def _audit(connection: Any, action: str, outcome: str, operator_id: Optional[Any
 
 
 def _active_admin_exists(connection: Any) -> bool:
-    """True when ANY active operator_admin exists: then the authenticated route is the only path (a break-glass would be a bypass of it)."""
+    """True when ANY active support admin exists: then the authenticated route is the only path (a break-glass would be a bypass of it)."""
     row = connection.execute(
-        "SELECT EXISTS (SELECT 1 FROM public.platform_operators WHERE status = 'active' AND role = 'operator_admin')"
+        "SELECT EXISTS (SELECT 1 FROM public.platform_operators WHERE status = 'active' AND role = 'support_admin')"
     ).fetchone()
     return bool(row[0])
 
@@ -218,8 +218,8 @@ _REFUSAL_TEXT = {
     "operator_not_bootstrap_origin": "that operator was not created by the two-custodian bootstrap (use the authenticated route).",
     "operator_already_activated": "that operator has already activated (or is not waiting for a first activation).",
     "active_operator_admin_exists": (
-        "an ACTIVE operator_admin exists. Use the normal authenticated route: POST /platform/operators/{operator_id}/activation-code "
-        "(an operator_admin signed in with a fresh authenticator code). This command is only for the case where no operator_admin can sign in."
+        "an ACTIVE support admin exists. Use the normal authenticated route: POST /platform/operators/{operator_id}/activation-code "
+        "(a support admin signed in with a fresh authenticator code). This command is only for the case where no support admin can sign in."
     ),
     "reissue_limit_reached": (
         f"the limit of {MAX_REISSUES_PER_OPERATOR} break-glass re-issues for this operator is reached. Escalate to the database administrator and the founder: "
@@ -287,7 +287,7 @@ def _reissue_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=f"python -m clinical.platform_bootstrap {REISSUE_COMMAND}",
         description=(
-            "BREAK-GLASS: re-issue the activation code of a bootstrap operator who has NEVER activated, when no operator_admin can sign in. "
+            "BREAK-GLASS: re-issue the activation code of a bootstrap operator who has NEVER activated, when no support admin can sign in. "
             "Needs a hospital authorisation and an independent GEPER Security verification (each: a name and a reference). Administrative / owner DSN only "
             "(CLINICAL_BOOTSTRAP_DSN). Audited. Prints the new code ONCE, to standard error."
         ),
@@ -439,19 +439,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return reissue_main(arguments[1:])
     parser = argparse.ArgumentParser(
         prog="python -m clinical.platform_bootstrap",
-        description="Create one of the first two platform operator_admins; prints a one-time activation code ONCE, to standard error.",
+        description="Create one of the first two platform support admins; prints a one-time activation code ONCE, to standard error.",
         epilog=(
             f"BREAK-GLASS (administrative DSN only; see the module documentation): `{REISSUE_COMMAND}` re-issues the activation code of a bootstrap operator "
-            "who never activated, when no operator_admin can sign in. It is not part of this command line."
+            "who never activated, when no support admin can sign in. It is not part of this command line."
         ),
     )
     parser.add_argument("--email", required=True, help="the operator's e-mail address (their login name)")
     parser.add_argument("--display-name", required=True, help="the operator's name as shown in the audit trail")
     parser.add_argument(
         "--role",
-        default="operator_admin",
-        choices=("operator_admin",),
-        help="the bootstrap creates operator_admins only (the default)",
+        default="support_admin",
+        # `operator_admin` is the name before migration 0054 and is accepted for old runbooks: the database creates a support admin either way
+        choices=("support_admin", "operator_admin"),
+        help="the bootstrap creates support admins only (the default)",
     )
     parser.add_argument(
         "--operating-context",
@@ -467,7 +468,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     if not args.yes:
         print(
-            f"clinical.platform_bootstrap: would create the operator_admin {args.email!r} (pending activation) and print its activation code once. "
+            f"clinical.platform_bootstrap: would create the support admin {args.email!r} (pending activation) and print its activation code once. "
             "Nothing was changed: run again with --yes.",
             file=sys.stderr,
         )
@@ -486,7 +487,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if exc.code == "bootstrap_closed":
                     print(
                         "clinical.platform_bootstrap: REFUSED: the bootstrap is closed (two bootstrap operators already exist). Further operators are "
-                        "proposed by one operator_admin and approved by another (POST /platform/operators).",
+                        "proposed by one support admin and approved by another (POST /platform/operators).",
                         file=sys.stderr,
                     )
                     return 3
@@ -508,8 +509,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         f"    {code.token}\n"
         "Give it to that person only. They activate with POST /platform/auth/activate/begin and /complete: they choose their own password and enrol their "
         "own authenticator.\n"
-        "NEXT STEP (ONB-42): while BOTH custodians are active, propose and approve a THIRD operator_admin (one custodian proposes, the other approves, "
-        "a different operator_admin than the proposer issues the code): with only two, a custodian who loses their authenticator cannot be recovered. "
+        "NEXT STEP (ONB-42): while BOTH custodians are active, propose and approve a THIRD support admin (one custodian proposes, the other approves, "
+        "a different support admin than the proposer issues the code): with only two, a custodian who loses their authenticator cannot be recovered. "
         "See docs/onboarding/PLATFORM_OPERATOR_GUIDE.md section 5.",
         file=sys.stderr,
     )

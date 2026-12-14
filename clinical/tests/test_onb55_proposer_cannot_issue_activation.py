@@ -29,7 +29,7 @@ def cast(stack):
     return stack.admin("admin-a"), stack.admin("admin-b")
 
 
-def _propose_and_approve(stack, proposer, approver, role="operator"):
+def _propose_and_approve(stack, proposer, approver, role="support_agent"):
     email = f"onb55-{uuid.uuid4().hex[:8]}@platform.test"
     proposed = proposer.client.post("/platform/operators", json={"email": email, "display_name": "P", "role": role, **proposer.step()})
     assert proposed.status_code == 201, proposed.text
@@ -63,17 +63,17 @@ class TestTheProposerCannotHoldTheCode:
         assert issued.status_code == 201, issued.text
         rows = audit_for(stack.su, "platform_operator_activation_reissued", since)
         assert len(rows) == 1 and str(rows[0][2]) == str(a2.operator_id)  # the audit row names the issuer: the approver
-        operator = stack.activate(uuid.UUID(operator_id), email, issued.json()["activation_code"], role="operator")
+        operator = stack.activate(uuid.UUID(operator_id), email, issued.json()["activation_code"], role="support_agent")
         assert stack.su.execute("SELECT status FROM platform_operators WHERE operator_id = %s", (operator.operator_id,)).fetchone()[0] == "active"
 
     def test_a_third_operator_admin_can_issue_for_an_operator_the_first_proposed(self, stack, cast):
         a1, a2 = cast
-        a3 = stack.operator(a1, a2, "third-admin", role="operator_admin")
+        a3 = stack.operator(a1, a2, "third-admin", role="support_admin")
         operator_id, _ = _propose_and_approve(stack, a1, a2)
         assert a3.client.post(f"/platform/operators/{operator_id}/activation-code", json=a3.step()).status_code == 201
         # and the third admin, who proposes, is refused for their own proposal, while the first admin may issue for it
         email = f"onb55-{uuid.uuid4().hex[:8]}@platform.test"
-        proposed = a3.client.post("/platform/operators", json={"email": email, "display_name": "P3", "role": "operator", **a3.step()})
+        proposed = a3.client.post("/platform/operators", json={"email": email, "display_name": "P3", "role": "support_agent", **a3.step()})
         other = proposed.json()["operator_id"]
         assert a1.client.post(f"/platform/operators/{other}/approval", json=a1.step()).status_code == 204
         assert a3.client.post(f"/platform/operators/{other}/activation-code", json=a3.step()).json() == {"detail": "two_person_rule"}
@@ -84,7 +84,7 @@ class TestTheProposerCannotHoldTheCode:
         # not approved yet: the proposer gets the database's 409, as before (the rule applies to what is awaiting a code the proposer could hold,
         # after the fresh second factor; an unapproved proposal is refused by the database either way)
         email = f"onb55-{uuid.uuid4().hex[:8]}@platform.test"
-        operator_id = a1.client.post("/platform/operators", json={"email": email, "display_name": "U", "role": "operator", **a1.step()}).json()["operator_id"]
+        operator_id = a1.client.post("/platform/operators", json={"email": email, "display_name": "U", "role": "support_agent", **a1.step()}).json()["operator_id"]
         early = a2.client.post(f"/platform/operators/{operator_id}/activation-code", json=a2.step())
         assert early.status_code == 409 and early.json() == {"detail": "operator_not_awaiting_activation"}
         assert a1.client.post(f"/platform/operators/{uuid.uuid4()}/activation-code", json=a1.step()).status_code == 404
@@ -120,11 +120,11 @@ class TestTheBootstrapSaysWhatToDoNext:
                 s, "--email", f"first-{uuid.uuid4().hex[:6]}@platform.test", "--display-name", "First", "--operating-context", "ticket", "--yes"
             )
             assert code == 0, err
-            assert "NEXT STEP" in err and "THIRD operator_admin" in err and "PLATFORM_OPERATOR_GUIDE.md section 5" in err
+            assert "NEXT STEP" in err and "THIRD support admin" in err and "PLATFORM_OPERATOR_GUIDE.md section 5" in err
             assert "NEXT STEP" not in out
             printed = [line.strip() for line in err.splitlines() if line.startswith("    ")]
             assert len(printed) == 1 and printed[0] not in out  # the one-time code is still printed once, to stderr only
         finally:
             s.close()
         guide = (pathlib.Path(__file__).resolve().parents[2] / "docs" / "onboarding" / "PLATFORM_OPERATOR_GUIDE.md").read_text(encoding="utf-8")
-        assert "## 5. Right after the bootstrap: add a third operator_admin" in guide and "Do this while both custodians are active" in guide
+        assert "## 5. Right after the bootstrap: add a third support admin" in guide and "Do this while both custodians are active" in guide

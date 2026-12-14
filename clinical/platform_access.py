@@ -91,7 +91,27 @@ ACTIVATION_CODE_HOURS = 24
 INVITATION_DEFAULT_HOURS = 72
 INVITATION_MAX_HOURS = 14 * 24
 #: A recovery request is valid 24 hours (the database enforces it); a reactivation request 72 hours (likewise).
-OPERATOR_ROLES = ("operator", "operator_admin")
+#: GEPER's support team (migration 0054). The database holds the same table (`_platform_role_allows`); a test keeps the two equal.
+#:   support_admin   runs the team (propose, approve, disable, recover members; the two-person rule) and everything a lead may do;
+#:   support_lead    assigns any ticket, closes and reopens tickets, takes a hospital's allowed safe fixes, and everything an agent may do;
+#:   support_agent   works tickets (reply, status short of closed, pick up a free ticket, read a hospital through its grant, import a file)
+#:                   and sets up hospitals (what a plain operator did before 0054);
+#:   support_viewer  reads only.
+SUPPORT_ROLES = ("support_admin", "support_lead", "support_agent", "support_viewer")
+#: kept as the name the rest of the code and the API models use
+OPERATOR_ROLES = SUPPORT_ROLES
+PERMISSIONS = ("ticket_read", "ticket_work", "hospital_manage", "ticket_assign", "ticket_close", "support_fix", "staff_manage")
+ROLE_PERMISSIONS: Dict[str, frozenset] = {
+    "support_admin": frozenset(PERMISSIONS),
+    "support_lead": frozenset(PERMISSIONS) - {"staff_manage"},
+    "support_agent": frozenset({"ticket_read", "ticket_work", "hospital_manage"}),
+    "support_viewer": frozenset({"ticket_read"}),
+}
+
+
+def role_allows(role: Optional[str], permission: str) -> bool:
+    """The application's copy of the database's `_platform_role_allows` (migration 0054)."""
+    return permission in ROLE_PERMISSIONS.get(role or "", frozenset())
 ORGANISATION_STATUSES = ("pending", "active", "suspended")
 
 #: The organisation fields an operator may set at registration / edit afterwards. `name` is editable (not at registration: it is the argument).
@@ -237,6 +257,8 @@ _REASONS = frozenset(
         "support_access_not_granted",
         # migration 0053: safe fixes under a "read and fix" grant
         "support_actions_not_allowed",
+        # migration 0054: the four support team roles
+        "role_not_permitted",
         "support_action_unchanged",
         "support_action_target_not_allowed",
         # tickets from hospitals without a live link (clinical/support_exchange.py)
@@ -276,7 +298,7 @@ def translate_database_error(exc: BaseException) -> PlatformError:
     if sqlstate == "28000":
         return PlatformAuthenticationError()
     if sqlstate == "42501":
-        # not bound / operator no longer active: the bind failed, so it is the generic 401; everything else (not an operator_admin, two-person rule,
+        # not bound / operator no longer active: the bind failed, so it is the generic 401; everything else (not a support admin or a role without the permission, two-person rule,
         # bootstrap closed, reactivation needs a request) is a 403
         if message.startswith(
             (
@@ -563,10 +585,19 @@ class PlatformAccess:
         return PlatformNotFoundError()
 
     def _admin(self, op: PlatformSession) -> PlatformSession:
-        """Application-side operator_admin check for READS (the database enforces it for every mutator)."""
+        """Application-side support-admin check for READS (the database enforces it for every mutator)."""
+        return self._may(op, "staff_manage")
+
+    def require(self, op: PlatformSession, permission: str) -> PlatformSession:
+        """For an endpoint that must refuse a role before it touches anything outside the database (the link inbox)."""
+        return self._may(op, permission)
+
+    def _may(self, op: PlatformSession, permission: str) -> PlatformSession:
+        """Application-side role check (migration 0054). It refuses early with the same 403 the database gives; the database's own gate
+        (`_platform_operator_may`) still holds every function that changes something, so this check is never the only one."""
         self._bound(op)
-        if op.role != "operator_admin":
-            raise PlatformNotAllowedError()
+        if not role_allows(op.role, permission):
+            raise PlatformNotAllowedError("role_not_permitted")
         return op
 
     def _commit_then(self, error: PlatformError) -> PlatformError:
@@ -877,7 +908,7 @@ class PlatformAccess:
     def bootstrap_create_operator(
         self, email: str, display_name: str, operating_context: str
     ) -> Tuple[uuid.UUID, OneTimeToken]:
-        """Create one of the first two operator_admins. Returns (operator id, the activation code, shown ONCE). The database refuses (42501
+        """Create one of the first two support admins. Returns (operator id, the activation code, shown ONCE). The database refuses (42501
         `bootstrap_closed`) once two bootstrap operators exist, and audits the act with the operating context."""
         email = _email_key(email)
         if not _valid_email(email):
@@ -913,7 +944,10 @@ class PlatformAccess:
         )
         if not rows:
             raise PlatformAuthenticationError()
-        return rows[0]
+        me = rows[0]
+        # what this person may do (the console shows or hides its buttons by it; the database still decides every act)
+        me["permissions"] = sorted(ROLE_PERMISSIONS.get(me["role"], ()))
+        return me
 
     def end_session(self, op: PlatformSession) -> bool:
         """Logout: end exactly the session this transaction was bound through."""
@@ -939,7 +973,7 @@ class PlatformAccess:
         )
         return int(ended or 0)
 
-    # ── operators (operator_admin; two-person rule enforced by the database) ──────────────────────────────────────────────────────
+    # ── team members (support admin; two-person rule enforced by the database) ──────────────────────────────────────────────────────
 
     def list_operators(self, op: PlatformSession) -> List[Dict[str, Any]]:
         self._admin(op)
@@ -949,7 +983,7 @@ class PlatformAccess:
         self, op: PlatformSession, email: str, display_name: str, role: str, totp_code: Optional[str]
     ) -> uuid.UUID:
         """PROPOSE an operator. NO activation code is returned or known to anyone: a placeholder that cannot verify is stored, and a code is issued
-        (`issue_activation_code`) only AFTER a different operator_admin approved, so the proposer alone can never activate the account."""
+        (`issue_activation_code`) only AFTER a different support admin approved, so the proposer alone can never activate the account."""
         self._admin(op)
         self._step_up(op, totp_code)
         email = _email_key(email)
@@ -972,11 +1006,11 @@ class PlatformAccess:
     def issue_activation_code(
         self, op: PlatformSession, operator_id: uuid.UUID, totp_code: Optional[str]
     ) -> OneTimeToken:
-        """A new activation code for an approved (or bootstrap) operator who has not activated. Returned ONCE to the issuing operator_admin.
+        """A new activation code for an approved (or bootstrap) operator who has not activated. Returned ONCE to the issuing support admin.
 
-        ONB-55 (application rule; migration 0024 is frozen): the operator_admin who PROPOSED an operator cannot be the one who issues, and so
+        ONB-55 (application rule; migration 0024 is frozen): the support admin who PROPOSED an operator cannot be the one who issues, and so
         holds, that operator's activation code (`two_person_rule`, 403, after the fresh second factor): proposing, approving and receiving the
-        code are then at least two different people even when the approver is absent and a third operator_admin issues. A bootstrap operator has
+        code are then at least two different people even when the approver is absent and a third support admin issues. A bootstrap operator has
         no proposer (`created_by` IS NULL) and is unaffected. The refusal changes nothing; it is NOT an audit row (the database offers no function
         that writes a denial of this kind, and `platform_audit_login_failure` takes only login reasons), but the audit trail already allows the
         after-the-fact check: the `platform_operator_approved` row names `proposed_by`, and `platform_operator_activation_reissued` names the issuer."""
@@ -1036,7 +1070,7 @@ class PlatformAccess:
         verified_by: str,
         totp_code: Optional[str],
     ) -> OneTimeToken:
-        """D-09 custodian 2 (a DIFFERENT operator_admin): clears the factor, ends the operator's sessions, issues a one-time activation code
+        """D-09 custodian 2 (a DIFFERENT support admin): clears the factor, ends the operator's sessions, issues a one-time activation code
         (returned ONCE) with which the operator enrols a new authenticator."""
         self._admin(op)
         self._step_up(op, totp_code)
@@ -1061,7 +1095,7 @@ class PlatformAccess:
     ) -> Dict[str, Any]:
         """REGISTER A HOSPITAL: status `pending`, `registration_channel = platform_operator`, `created_by_operator` = the bound operator (derived by
         the database). No staff, no administrator. Duplicate name or code -> 409 (`organisation_name_in_use` / `organisation_code_in_use`)."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         org_id = self._value(
             "SELECT platform_register_organisation(%s, %s, %s)", (name, org_code, self._profile_json(profile))
         )
@@ -1075,7 +1109,7 @@ class PlatformAccess:
         expected_updated_at: _dt.datetime,
     ) -> Dict[str, Any]:
         """Edit operator-editable fields with optimistic concurrency (`expected_updated_at` must equal the row's: else 409 `stale_organisation`)."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         self._exec(
             "SELECT platform_update_organisation(%s, %s, %s)", (org_id, self._profile_json(patch), expected_updated_at)
         )
@@ -1086,7 +1120,7 @@ class PlatformAccess:
         `CLINICAL_DOB_USE_ORG_TIMEZONE` is on. Operator-only and audited (`organisation_timezone_set`). An unknown zone name is `field_patch_invalid`."""
         from clinical.data_access import valid_timezone_name
 
-        self._bound(op)
+        self._may(op, "hospital_manage")
         if timezone is not None and not valid_timezone_name(timezone.strip() if isinstance(timezone, str) else timezone):
             raise PlatformInvalidError("field_patch_invalid")
         self._exec("SELECT platform_set_organisation_timezone(%s, %s)", (org_id, timezone))
@@ -1135,7 +1169,7 @@ class PlatformAccess:
         expected_updated_at: Optional[_dt.datetime],
     ) -> Dict[str, Any]:
         """Create or replace the DRAFT (`expected_updated_at` is None only for a new listing)."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         return self._value(
             "SELECT platform_directory_save(%s, %s, %s)", (org_id, self._profile_json(fields), expected_updated_at)
         )
@@ -1143,19 +1177,19 @@ class PlatformAccess:
     def set_listing_logo(
         self, op: PlatformSession, org_id: uuid.UUID, logo: Optional[bytes], expected_updated_at: _dt.datetime
     ) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "hospital_manage")
         return self._value("SELECT platform_directory_set_logo(%s, %s::bytea, %s)", (org_id, logo, expected_updated_at))
 
     def publish_listing(
         self, op: PlatformSession, org_id: uuid.UUID, consent_reference: str, expected_updated_at: _dt.datetime
     ) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "hospital_manage")
         return self._value(
             "SELECT platform_directory_publish(%s, %s, %s)", (org_id, consent_reference, expected_updated_at)
         )
 
     def withdraw_listing(self, op: PlatformSession, org_id: uuid.UUID, reason: str) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "hospital_manage")
         return self._value("SELECT platform_directory_withdraw(%s, %s)", (org_id, reason))
 
     # ── GEPER support tickets (migration 0049). Any ACTIVE operator works them; every call but the assignee list is a definer function that
@@ -1172,32 +1206,32 @@ class PlatformAccess:
         offset: int = 0,
     ) -> List[Dict[str, Any]]:
         """Tickets of EVERY hospital, most recently changed first (a list read: no audit row; opening one writes one)."""
-        self._bound(op)
+        self._may(op, "ticket_read")
         return self._value(
             "SELECT platform_support_list(%s, %s, %s, %s, %s, %s)", (status, org_id, assignee_id, bool(unassigned), limit, offset)
         ) or []
 
     def get_support_ticket(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "ticket_read")
         return self._value("SELECT platform_support_get(%s)", (ticket_id,))
 
     def get_support_attachment(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "ticket_read")
         row = self._one("SELECT file_name, content_type, content FROM platform_support_attachment(%s)", (ticket_id,))
         if row is None:
             raise PlatformNotFoundError()
         return {"file_name": row[0], "content_type": row[1], "content": bytes(row[2])}
 
     def assign_support_ticket(self, op: PlatformSession, ticket_id: uuid.UUID, assignee_id: Optional[uuid.UUID]) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "ticket_work")
         return self._value("SELECT platform_support_assign(%s, %s)", (ticket_id, assignee_id))
 
     def reply_support_ticket(self, op: PlatformSession, ticket_id: uuid.UUID, body: str) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "ticket_work")
         return self._value("SELECT platform_support_reply(%s, %s)", (ticket_id, body))
 
     def set_support_status(self, op: PlatformSession, ticket_id: uuid.UUID, status: str) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "ticket_work")
         return self._value("SELECT platform_support_set_status(%s, %s)", (ticket_id, status))
 
     # ── support access (migration 0049): READ ONLY, and only while the hospital's Administrator has allowed it on this ticket. Without a
@@ -1205,15 +1239,15 @@ class PlatformAccess:
     # writes a row to THAT hospital's audit trail with the ticket, the grant and the operator ─────────────────────────────────────────
 
     def support_access_settings(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "ticket_work")
         return self._value("SELECT platform_support_access_settings(%s)", (ticket_id,))
 
     def support_access_users(self, op: PlatformSession, ticket_id: uuid.UUID) -> List[Dict[str, Any]]:
-        self._bound(op)
+        self._may(op, "ticket_work")
         return self._value("SELECT platform_support_access_users(%s)", (ticket_id,)) or []
 
     def support_access_errors(self, op: PlatformSession, ticket_id: uuid.UUID, days: int = 7, limit: int = 100) -> List[Dict[str, Any]]:
-        self._bound(op)
+        self._may(op, "ticket_work")
         return self._value("SELECT platform_support_access_errors(%s, %s, %s)", (ticket_id, days, limit)) or []
 
     # ── safe fixes (migration 0053): only while the hospital's live grant on THIS ticket allows them ("read and fix"), each with a FRESH
@@ -1223,7 +1257,7 @@ class PlatformAccess:
     def support_action_unlock(
         self, op: PlatformSession, ticket_id: uuid.UUID, user_id: uuid.UUID, totp_code: Optional[str]
     ) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "support_fix")
         self._step_up(op, totp_code)
         return self._value("SELECT platform_support_action_unlock(%s, %s)", (ticket_id, user_id))
 
@@ -1234,7 +1268,7 @@ class PlatformAccess:
         never answered to the operator, logged or audited, and the database keeps its SHA-256 only."""
         from clinical import support_actions
 
-        self._bound(op)
+        self._may(op, "support_fix")
         if not support_actions.can_send_reset():
             raise PlatformConflictError(support_actions.NEEDS_MAIL)
         self._step_up(op, totp_code)
@@ -1245,7 +1279,7 @@ class PlatformAccess:
     def support_action_set_setting(
         self, op: PlatformSession, ticket_id: uuid.UUID, setting: str, value: Optional[str], totp_code: Optional[str]
     ) -> Dict[str, Any]:
-        self._bound(op)
+        self._may(op, "support_fix")
         self._step_up(op, totp_code)
         return self._value("SELECT platform_support_action_set_setting(%s, %s, %s)", (ticket_id, setting, value))
 
@@ -1256,7 +1290,7 @@ class PlatformAccess:
     def import_support_ticket(self, op: PlatformSession, file: Any) -> Dict[str, Any]:
         from clinical import support_exchange as sx
 
-        self._bound(op)
+        self._may(op, "ticket_work")
         try:
             data = sx.parse(file)
             sx.verify(data, sx.geper_key_for(data["org_id"]), sx.TO_GEPER)
@@ -1273,6 +1307,7 @@ class PlatformAccess:
         """GEPER's signed answer on an imported ticket (an audited read of the ticket). Refused on a ticket raised on GEPER's servers."""
         from clinical import support_exchange as sx
 
+        self._may(op, "ticket_work")
         view = self.get_support_ticket(op, ticket_id)
         if not view.get("imported_at"):
             raise PlatformConflictError("support_ticket_not_imported")
@@ -1285,23 +1320,26 @@ class PlatformAccess:
         """A draft help note for Soma from a resolved or closed ticket (an audited read of the ticket)."""
         from clinical import support_tickets as st
 
+        self._may(op, "ticket_work")
         view = self.get_support_ticket(op, ticket_id)
         if view.get("status") not in st.SOLVED:
             raise PlatformConflictError("support_ticket_not_solved")
         return st.help_note_draft(view)
 
     def list_support_assignees(self, op: PlatformSession) -> List[Dict[str, Any]]:
-        """The ACTIVE operators a ticket can be assigned to (id and display name only)."""
-        self._bound(op)
+        """The ACTIVE team members a ticket can be assigned to: those who work tickets (id, display name and role; never a viewer)."""
+        self._may(op, "ticket_read")
         return self._dicts(
-            "SELECT o.operator_id, o.display_name FROM platform_operators o WHERE o.status = 'active' ORDER BY o.display_name, o.operator_id"
+            "SELECT o.operator_id, o.display_name, o.role FROM platform_operators o WHERE o.status = 'active' "
+            "AND o.role = ANY(%s) ORDER BY o.display_name, o.operator_id",
+            ([r for r in SUPPORT_ROLES if role_allows(r, "ticket_work")],),
         )
 
     def suspend_organisation(
         self, op: PlatformSession, org_id: uuid.UUID, reason: str, totp_code: Optional[str]
     ) -> int:
         """Suspend: every live staff and patient session of the hospital ends in the same transaction. Returns how many."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         self._step_up(op, totp_code)
         return int(self._value("SELECT platform_set_organisation_status(%s, 'suspended', %s)", (org_id, reason)) or 0)
 
@@ -1309,7 +1347,7 @@ class PlatformAccess:
         self, op: PlatformSession, org_id: uuid.UUID, reason: str, totp_code: Optional[str]
     ) -> None:
         """D4, step 1: ONE operator records the request. The act is another operator's."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         self._step_up(op, totp_code)
         self._exec("SELECT platform_organisation_request_reactivation(%s, %s)", (org_id, reason))
 
@@ -1317,7 +1355,7 @@ class PlatformAccess:
         self, op: PlatformSession, org_id: uuid.UUID, reason: str, totp_code: Optional[str]
     ) -> Dict[str, Any]:
         """D4, step 2: a DIFFERENT operator than the requester, within 72 hours of the request (the database enforces both)."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         self._step_up(op, totp_code)
         self._exec("SELECT platform_set_organisation_status(%s, 'active', %s)", (org_id, reason))
         return self.get_organisation(op, org_id)
@@ -1340,7 +1378,7 @@ class PlatformAccess:
     ) -> OneTimeToken:
         """Invite the hospital's first administrator. The raw token is generated here, only its SHA-256 goes to the database, and the token is
         returned ONCE (handover delivery, decision D2). It is not stored, logged or audited and cannot be read back."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         self._step_up(op, totp_code)
         email = email.strip()
         if not _valid_email(email):
@@ -1377,7 +1415,7 @@ class PlatformAccess:
     def revoke_invitation(self, op: PlatformSession, org_id: uuid.UUID, invitation_id: uuid.UUID) -> None:
         """Revoke a PENDING invitation: its token stops working. An invitation that is not pending (accepted, revoked or expired) is 409
         `invitation_not_open`."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         self._invitation_of(op, org_id, invitation_id)
         if not self._value("SELECT platform_revoke_invitation(%s)", (invitation_id,)):
             raise PlatformConflictError("invitation_not_open")
@@ -1391,7 +1429,7 @@ class PlatformAccess:
         totp_code: Optional[str],
     ) -> OneTimeToken:
         """Resend = ROTATE: a new token replaces the old (the old one dies), returned ONCE."""
-        self._bound(op)
+        self._may(op, "hospital_manage")
         self._step_up(op, totp_code)
         self._invitation_of(op, org_id, invitation_id)
         expires = self._invitation_expiry(expires_in_hours)

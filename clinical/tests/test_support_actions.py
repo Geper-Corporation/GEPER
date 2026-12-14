@@ -63,7 +63,7 @@ def stack():
 def cast(stack):
     a1 = stack.admin("actions-admin-one")
     a2 = stack.admin("actions-admin-two")
-    op = stack.operator(a1, a2, "ravi")
+    op = stack.operator(a1, a2, "ravi", role="support_lead")  # safe fixes are a support lead's (migration 0054)
     return a1, a2, op
 
 
@@ -385,6 +385,8 @@ class TestTheDatabase:
         assert {r[0] for r in sources} == set(ACTION_FUNCTIONS)
         allowed = {
             "_platform_operator",
+            "_platform_operator_may",  # migration 0054: the role gate
+            "_platform_role_allows",
             "_support_access_grant",
             "_support_action_grant",
             "_support_ticket_view",

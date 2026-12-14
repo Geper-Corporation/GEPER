@@ -141,7 +141,7 @@ class TestTheReadsAreTiedToTheBinding:
             assert _count(c, "SELECT count(*) FROM public.organisations") >= 1
 
     def test_an_operator_disabled_after_the_bind_sees_nothing_in_the_same_transaction(self, world):
-        operator = new_operator(world.conn, role="operator_admin", bootstrap=True)
+        operator = new_operator(world.conn, role="support_admin", bootstrap=True)
         token = new_platform_session(world.conn, operator)
         with platform_conn(token) as c:
             assert _count(c, "SELECT count(*) FROM public.organisations") >= 1
@@ -238,7 +238,7 @@ class TestTheReadsAreTiedToTheBinding:
 
 
 def world_token(world):
-    operator = new_operator(world.conn, role="operator", bootstrap=True)
+    operator = new_operator(world.conn, role="support_agent", bootstrap=True)
     return new_platform_session(world.conn, operator)
 
 
@@ -268,7 +268,7 @@ class TestWhatStaysReadableWithoutABindingAndWhy:
             for sql in (
                 "UPDATE public.platform_operators SET failed_login_attempts = failed_login_attempts WHERE false",
                 "UPDATE public.platform_operators SET auth_verified_at = now()",
-                "UPDATE public.platform_operators SET role = 'operator_admin'",
+                "UPDATE public.platform_operators SET role = 'support_admin'",
                 "UPDATE public.platform_operators SET password_hash = 'x'",
                 "UPDATE public.platform_operators SET status = 'active'",
                 "UPDATE public.platform_operator_backup_codes SET used_at = now()",

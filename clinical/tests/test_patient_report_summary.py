@@ -346,3 +346,60 @@ class TestStaffRoutes:
         assert sealed.status_code == 201 and sealed.json()["body"] == preview.json()["body"]
         assert client.post(url, cookies={STAFF_COOKIE: cookie}).status_code == 400
         assert client.get(url).status_code in (401, 403)
+
+
+# ─── the patient's downloadable report: the same sealed summary, laid out as a PDF ───────────────────────────────────────────────
+
+
+def _document_url(ids):
+    return f"/portal/me/reports/{ids['report_id']}/document"
+
+
+class TestTheDownloadablePdf:
+    _ready = TestThePortal._ready
+
+    def test_the_pdf_lays_out_only_the_sealed_sentences(self):
+        from clinical import patient_summary_pdf as pdf
+        from datetime import datetime, timezone
+
+        body = ps.build_summary([("small_variant", "negative", "technically_tested")])
+        data = pdf.render(body, datetime(2026, 12, 1, tzinfo=timezone.utc))
+        assert data.startswith(b"%PDF")
+        assert pdf.file_name(datetime(2026, 12, 1, tzinfo=timezone.utc)) == "genetic-report-summary-2026-12-01.pdf"
+        assert pdf.render(body, datetime(2026, 12, 1, tzinfo=timezone.utc)) == data  # the same summary is the same file
+
+    def test_with_the_switch_on_the_patient_downloads_a_pdf_of_the_sealed_summary(self, client, dao, conn, world, vcf, monkeypatch):
+        org, ids = self._ready(dao, conn, world, vcf, monkeypatch)
+        cookie = _portal_login(client, org["org_id"], org["first_email"])
+        response = _get(client, cookie, _document_url(ids))
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.headers["content-disposition"].startswith('attachment; filename="genetic-report-summary-')
+        assert response.headers["cache-control"] == "no-store"
+        assert response.content.startswith(b"%PDF")
+        for forbidden in (GENE, HGVS, CLASSIFICATION):
+            assert forbidden.encode() not in response.content
+        audit = _one(conn, "SELECT count(*) FROM audit_log WHERE action = 'portal_report_summary_read' AND outcome = 'success'")
+        assert audit == (1,)
+
+    def test_every_miss_is_the_one_refusal(self, client, dao, conn, world, vcf, monkeypatch):
+        org, ids = self._ready(dao, conn, world, vcf, monkeypatch, seal=False)
+        cookie = _portal_login(client, org["org_id"], org["first_email"])
+        assert _refused(_get(client, cookie, _document_url(ids)))  # released, never sealed
+        assert _refused(_get(client, None, _document_url(ids)))
+        assert _refused(_get(client, cookie, "/portal/me/reports/not-a-uuid/document"))
+        assert _refused(_get(client, cookie, f"/portal/me/reports/{uuid.uuid4()}/document"))
+        other = _portal_login(client, org["org_id"], "second@a.example")
+        assert _refused(_get(client, other, _document_url(ids)))
+
+    def test_switch_off_is_refused(self, client, dao, conn, world, vcf):
+        org, ids = self._ready(dao, conn, world, vcf, None, switch=False)
+        cookie = _portal_login(client, org["org_id"], org["first_email"])
+        assert _refused(_get(client, cookie, _document_url(ids)))
+
+    def test_a_withdrawn_report_loses_its_pdf_at_once(self, client, dao, conn, world, vcf, monkeypatch):
+        org, ids = self._ready(dao, conn, world, vcf, monkeypatch)
+        cookie = _portal_login(client, org["org_id"], org["first_email"])
+        assert _get(client, cookie, _document_url(ids)).status_code == 200
+        _retract(dao, conn, org, ids["report_id"])
+        assert _refused(_get(client, cookie, _document_url(ids)))

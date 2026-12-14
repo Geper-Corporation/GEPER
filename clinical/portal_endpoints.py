@@ -113,6 +113,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from clinical import password_policy as _password_policy
+from clinical import patient_summary_pdf as _summary_pdf
 from clinical.data_access import (
     GENERIC_AUTH_ERROR,
     DataPrincipalRequestError,
@@ -814,6 +815,46 @@ def get_my_report_summary(
         items=[PortalSummaryItem(**i) for i in body["items"]],
         next_steps=body["next_steps"],
         limits=body["limits"],
+    )
+
+
+@router.get(
+    "/me/reports/{report_id}/document",
+    summary="The patient's downloadable report: the sealed plain-language summary of one RELEASED report of their own, as a PDF",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/pdf": {}}, "description": "The PDF, as an attachment"},
+        503: {"description": "No PDF can be made on this server (code report_document_temporarily_unavailable)"},
+    },
+)
+def get_my_report_document(
+    report_id: str,
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> Response:
+    """The SAME gate as `/summary`, through the same audited `DataAccess.get_my_report_summary`: switch off, unknown, foreign, unreleased,
+    withdrawn, replaced, retracted, never sealed or seal mismatch are ONE answer, the anonymous refusal. What is laid out is only the
+    sealed fixed sentences (clinical/patient_summary_pdf.py). The signed clinical artefacts are never served here; they stay staff-only."""
+    try:
+        wanted = uuid.UUID(report_id)
+    except ValueError:
+        raise _anonymous_refusal()
+    try:
+        result = dao.get_my_report_summary(patient_session, wanted, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    try:
+        pdf = _summary_pdf.render(result["summary"], result["released_at"])
+    except _summary_pdf.SummaryPdfUnavailable:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"detail": "report_document_temporarily_unavailable"},
+        )
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{_summary_pdf.file_name(result["released_at"])}"'},
     )
 
 

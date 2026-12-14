@@ -449,6 +449,8 @@ class TestTheRouteCensus:
             ("/portal/me/tests/{order_id}/cancellation-requests", ("POST",)),
             # Migration 0040 (option B1): the sealed plain-language summary of ONE released report of the patient's own (a resource id; off by default).
             ("/portal/me/reports/{report_id}/summary", ("GET",)),
+            # The same sealed summary as a PDF (the patient's downloadable report); same gate, same audited read.
+            ("/portal/me/reports/{report_id}/document", ("GET",)),
             # w136. The patient's own released reports AS A SERIES. It takes NO
             # identifier at all — it is deliberately NOT the held
             # `GET /patients/{patient_id}/variant-trends`, which is a STAFF
@@ -937,7 +939,8 @@ class TestTheRouteCensus:
         # 215: 212 + 3 for staff alerts (migration 0056: GET /alerts, POST /alerts/read-all, POST /alerts/{alert_id}/read).
         # 218: 215 + 3 for pipeline runs (migration 0057: start and list a sample's runs, and its FASTQ sets).
         # 224: 218 + 6 for hospital computers (migration 0058).
-        assert len(census) == 224, census
+        # 225: 224 + 1 for the patient's downloadable report (`GET /portal/me/reports/{report_id}/document`, the sealed summary as a PDF).
+        assert len(census) == 225, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from ..deps import Workspace, conversation_payload, get_conversation, get_workspace
+from ..deps import Workspace, conversation_payload, get_conversation, get_workspace, require_feature
 from . import Feature
 
 router = APIRouter(prefix="/api", tags=["geper"])
@@ -38,14 +38,14 @@ def logout(workspace: Workspace = Depends(get_workspace)):
             "current": session.current.id}
 
 
-@router.get("/geper/patients")
+@router.get("/geper/patients", dependencies=[Depends(require_feature("geper"))])
 def search_patients(q: str = "", workspace: Workspace = Depends(get_workspace)):
     """GEPER's name search. The person chooses from the results; SOMA never picks by name."""
     items, total = workspace.session.search_patients(q)
     return {"items": items, "total": total}
 
 
-@router.post("/conversations/{cid}/patient")
+@router.post("/conversations/{cid}/patient", dependencies=[Depends(require_feature("geper"))])
 def choose_patient(body: PatientChoice, workspace: Workspace = Depends(get_workspace),
                    conversation=Depends(get_conversation)):
     workspace.session.select_patient(conversation, body.patient_id)

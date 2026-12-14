@@ -13,7 +13,7 @@ from local_clinvar_tool import (
     search_local_clinvar_variant
 )
 from variant_validator import validate_variant
-from soma import SomaError, knowledge, support
+from soma import SomaError, knowledge, roles, support
 from soma.backend import GeperClient, is_loopback
 from soma.llm import OllamaChat
 from soma.local_only import OUTSIDE_TOOLS, REPOSITORY_OFF, local_only
@@ -1397,7 +1397,7 @@ BACKEND_NOTE = (
 
 
 def _model_reply(question, history, on_event=None, cancel=None, memory_block="", used_tools=None):
-    system = SYSTEM_PROMPT + BACKEND_NOTE + (LOCAL_ONLY_NOTE if local_only() else "")
+    system = SYSTEM_PROMPT + BACKEND_NOTE + (LOCAL_ONLY_NOTE if local_only() else "") + roles.current_note()
     if memory_block:
         system += (
             "\n\nMEMORY CONTEXT (retrieved from SOMA's persistent memory; this is "

@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
-from ..deps import Workspace, get_conversation, get_workspace
+from ..deps import Workspace, get_conversation, get_workspace, require_feature
 from . import Feature
 
 router = APIRouter(prefix="/api/conversations/{cid}", tags=["reports"])
@@ -18,7 +18,7 @@ def _filename(conversation):
     return f"soma-comparison-{patient}-{datetime.now():%Y%m%d-%H%M}.md"
 
 
-@router.get("/report")
+@router.get("/report", dependencies=[Depends(require_feature("reports"))])
 def report(download: bool = False, workspace: Workspace = Depends(get_workspace),
            conversation=Depends(get_conversation)):
     text = workspace.session.report_text(conversation)

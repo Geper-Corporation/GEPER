@@ -6,6 +6,7 @@ import { inline, renderMarkdown } from './core/markdown.js';
 import { createRegistry } from './core/registry.js';
 import { createBus, createStore } from './core/store.js';
 import * as ui from './core/ui.js';
+import { applyAccess } from './app/access.js';
 import { createActions } from './app/actions.js';
 import { mountChat, registerCoreRenderers } from './app/chat.js';
 import { registerCoreSettings, openSettings } from './app/settings.js';
@@ -63,7 +64,7 @@ async function start() {
     return;
   }
   const store = createStore({
-    app: boot.app, features: boot.features, status: boot.status, health: null,
+    app: boot.app, access: boot.access || null, features: boot.features, status: boot.status, health: null,
     conversations: boot.conversations, conversation: null, busy: false, ui: {},
     view: {},  // short-lived interface state that features share, such as upload progress
   });
@@ -78,6 +79,7 @@ async function start() {
 
   registerCore(ctx);
   await loadFeatures(ctx, boot.features);
+  applyAccess(ctx, boot.access);
   const { threadHost } = mountShell(ctx, root);
   mountChat(ctx, threadHost);
   await ctx.actions.attempt(() => ctx.actions.openConversation(boot.current));

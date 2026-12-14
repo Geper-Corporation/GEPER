@@ -108,23 +108,35 @@ class GeperSessionCheck:
         return {"user_id": user_id, "org_id": org_id}
 
 
-    def roles(self, token):
-        """The staff member's own GEPER roles (`GET /auth/me/roles`), asked fresh each time. Empty when unknown."""
+    def access(self, token):
+        """The staff member's own GEPER roles and capabilities (`GET /auth/me/roles`), asked fresh each time.
+
+        {'roles': [...], 'capabilities': [...] or None}, or None when GEPER does not answer.
+        """
         if not token:
-            return []
+            return None
         try:
             response = self._http.get(self.base_url + "/auth/me/roles", headers={"Authorization": f"Bearer {token}"},
                                       timeout=TIMEOUT, allow_redirects=False)
         except requests.RequestException:
             log.warning("GEPER could not be reached to check a staff member's roles.")
-            return []
+            return None
         if response.status_code != 200:
-            return []
+            return None
         try:
-            roles = response.json()["roles"]
-        except (ValueError, KeyError, TypeError):
-            return []
-        return [str(r) for r in roles] if isinstance(roles, list) else []
+            body = response.json()
+            roles = body["roles"]
+            capabilities = body.get("capabilities")  # None: an older GEPER that does not send them
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+        if not isinstance(roles, list) or not isinstance(capabilities, (list, type(None))):
+            return None
+        return {"roles": [str(r) for r in roles],
+                "capabilities": None if capabilities is None else [str(c) for c in capabilities]}
+
+    def roles(self, token):
+        """The staff member's own GEPER roles, asked fresh each time. Empty when unknown."""
+        return (self.access(token) or {}).get("roles", [])
 
 
 ADMINISTRATOR = "Administrator"

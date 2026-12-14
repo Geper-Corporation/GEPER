@@ -20,13 +20,13 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .. import Busy, SomaError, __version__, knowledge, support
+from .. import Busy, SomaError, __version__, knowledge, roles, support
 from ..backend import GeperClient
 from ..local_only import local_only
 from ..session import ChatSession, MAX_MESSAGE_CHARS
 from .deps import (
     SESSION_COOKIE, Workspace, WorkspaceStore, conversation_payload,
-    get_conversation, get_workspace,
+    get_conversation, get_workspace, staff_access,
 )
 from .features import STATIC, load_features
 from . import staff_sign_in
@@ -213,10 +213,17 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
     def index():
         return FileResponse(STATIC / "index.html", media_type="text/html")
 
+    def access_profile(request):
+        access = staff_access(request)
+        if access is None:
+            return None
+        return roles.profile(access["roles"], access["capabilities"])
+
     @app.get("/api/bootstrap")
-    def bootstrap(workspace: Workspace = Depends(get_workspace)):
+    def bootstrap(request: Request, workspace: Workspace = Depends(get_workspace)):
         session = workspace.session
         return {
+            "access": access_profile(request),
             "app": {"name": settings.app_name, "version": __version__, "local_only": local_only()},
             "features": [f.manifest() for f in features],
             "status": status_of(workspace),
@@ -288,9 +295,13 @@ def create_app(settings, ask, llm=None, client_factory=GeperClient, features=Non
             support_turn = support.turn(lambda: is_administrator(
                 request, geper_token(request, workspace), workspace.session.client.base_url))
 
+        # The person's roles, for the model's instructions (soma/roles.py). Asked fresh each turn.
+        access = staff_access(request)
+        role_note = "" if access is None else roles.prompt_note(access["roles"], access["capabilities"])
+
         def work():
             try:
-                with knowledge.staff_token(token), support_turn:
+                with knowledge.staff_token(token), support_turn, roles.turn(role_note):
                     message = workspace.session.chat(
                         conversation, body.text,
                         on_event=lambda kind, data: emit({"type": kind, **data}),

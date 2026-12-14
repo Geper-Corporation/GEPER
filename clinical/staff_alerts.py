@@ -1,7 +1,7 @@
 """
 clinical/staff_alerts.py
 ────────────────────────
-STAFF ALERTS (migration 0055): GEPER tells the right people when something needs them, so nobody has to keep checking a screen.
+STAFF ALERTS (migration 0056): GEPER tells the right people when something needs them, so nobody has to keep checking a screen.
 
 THE THREE ALERTS, AND WHO GETS EACH. Recipients are the organisation's enabled, non-system accounts holding a live role:
 

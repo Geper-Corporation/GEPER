@@ -39,7 +39,7 @@ def cast(stack):
 
 def fresh_operator(stack, cast, name="op"):
     a1, a2 = cast
-    return stack.operator(a1, a2, name)
+    return stack.operator(a1, a2, name, role="support_admin")  # its acts set up hospitals: a support admin's (0054)
 
 
 GENERIC = {"detail": "Authentication failed."}

@@ -92,10 +92,10 @@ INVITATION_DEFAULT_HOURS = 72
 INVITATION_MAX_HOURS = 14 * 24
 #: A recovery request is valid 24 hours (the database enforces it); a reactivation request 72 hours (likewise).
 #: GEPER's support team (migration 0054). The database holds the same table (`_platform_role_allows`); a test keeps the two equal.
-#:   support_admin   runs the team (propose, approve, disable, recover members; the two-person rule) and everything a lead may do;
+#:   support_admin   runs the team (propose, approve, disable, recover members; the two-person rule), sets up hospitals (migration 0055: register, edit,
+#:                   listing, first-Administrator invitation, suspend, reactivate) and everything a lead may do;
 #:   support_lead    assigns any ticket, closes and reopens tickets, takes a hospital's allowed safe fixes, and everything an agent may do;
-#:   support_agent   works tickets (reply, status short of closed, pick up a free ticket, read a hospital through its grant, import a file)
-#:                   and sets up hospitals (what a plain operator did before 0054);
+#:   support_agent   works tickets (reply, status short of closed, pick up a free ticket, read a hospital through its grant, import a file);
 #:   support_viewer  reads only.
 SUPPORT_ROLES = ("support_admin", "support_lead", "support_agent", "support_viewer")
 #: kept as the name the rest of the code and the API models use
@@ -103,8 +103,8 @@ OPERATOR_ROLES = SUPPORT_ROLES
 PERMISSIONS = ("ticket_read", "ticket_work", "hospital_manage", "ticket_assign", "ticket_close", "support_fix", "staff_manage")
 ROLE_PERMISSIONS: Dict[str, frozenset] = {
     "support_admin": frozenset(PERMISSIONS),
-    "support_lead": frozenset(PERMISSIONS) - {"staff_manage"},
-    "support_agent": frozenset({"ticket_read", "ticket_work", "hospital_manage"}),
+    "support_lead": frozenset(PERMISSIONS) - {"staff_manage", "hospital_manage"},
+    "support_agent": frozenset({"ticket_read", "ticket_work"}),
     "support_viewer": frozenset({"ticket_read"}),
 }
 

@@ -924,7 +924,7 @@ class TestTheRouteCensus:
         # 197: + the three offline ticket file routes (export, import-reply, sync).
         # 201: + the four hospital-network routes (migration 0051: `GET /auth/staff-network`, the three `/admin/network-ranges`).
         # 212: 201 + 11 for staff requests (migration 0052: six /help routes and five /admin/staff-requests routes).
-        # 215: 212 + 3 for staff alerts (migration 0055: GET /alerts, POST /alerts/read-all, POST /alerts/{alert_id}/read).
+        # 215: 212 + 3 for staff alerts (migration 0056: GET /alerts, POST /alerts/read-all, POST /alerts/{alert_id}/read).
         assert len(census) == 215, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census

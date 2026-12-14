@@ -2649,7 +2649,7 @@ ORG_SCOPED_TABLES = (
     "staff_request_messages",
     # Migration 0053 (GEPER support's fixes): read here with `org_id = %s`; written only by the platform_support_action_* definer functions.
     "support_access_actions",
-    # Migration 0055 (staff alerts): every statement in this file against it binds `org_id = %s`.
+    # Migration 0056 (staff alerts): every statement in this file against it binds `org_id = %s`.
     "staff_alerts",
 )
 
@@ -8542,7 +8542,7 @@ class DataAccess:
             "UPDATE orders SET state = %s, placed_at = %s WHERE order_id = %s AND org_id = %s AND state = 'draft'",
             ("placed", now, order_id, session.org_id),
         )
-        # Migration 0055: the laboratory hears about the new order (clinical/staff_alerts.py), but not the person who placed it; never
+        # Migration 0056: the laboratory hears about the new order (clinical/staff_alerts.py), but not the person who placed it; never
         # fails the placement
         self._raise_staff_alerts(session, "new_order", order_id, order_id=order_id, exclude_user_ids=(session.user_id,))
 
@@ -16098,7 +16098,7 @@ class DataAccess:
         view = self._request_view_after_write(session, target, administrator=True)
         return {"request": view, "ticket": ticket}
 
-    # ─── staff alerts (migration 0055, clinical/staff_alerts.py) ────────────────────────────────────────────────────────────────────────
+    # ─── staff alerts (migration 0056, clinical/staff_alerts.py) ────────────────────────────────────────────────────────────────────────
     # Raised INSIDE the act's own transaction (place_order, submit_for_review, record_analysis_request_outcome) under a savepoint: the act
     # commits with its alerts or, if writing them fails for any reason, without them. Never the other way round. The email follows the commit.
 

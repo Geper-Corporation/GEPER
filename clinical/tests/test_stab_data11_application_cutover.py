@@ -1073,7 +1073,7 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0051 (hospital network only): 70 -> 71 with `staff_network_ranges`
         # MIGRATION 0049 (GEPER support): 66 -> 69; the new ones are `support_tickets`, `support_ticket_messages` and `support_ticket_attachments`
         # and 69 -> 70 with `support_access_grants` (the hospital's grant of read access to GEPER support)
-        # MIGRATION 0052 (staff requests): 71 -> 73 with `staff_requests` and `staff_request_messages`; MIGRATION 0053: 74 with `support_access_actions`; MIGRATION 0055 (staff alerts): 75 with `staff_alerts`
+        # MIGRATION 0052 (staff requests): 71 -> 73 with `staff_requests` and `staff_request_messages`; MIGRATION 0053: 74 with `support_access_actions`; MIGRATION 0056 (staff alerts): 75 with `staff_alerts`
         assert len(tables) == 75 and "staff_alerts" in tables and "support_access_actions" in tables and {"staff_requests", "staff_request_messages"} <= set(tables) and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
@@ -1122,7 +1122,7 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0047: `knowledge_documents` and `knowledge_chunks` are read by both roles: two more
         # MIGRATION 0051: `staff_network_ranges` is read by both roles: one more
         # MIGRATION 0049: the four support tables are read by both roles: four more
-        assert readable == (71 if role == "web" else 70)  # MIGRATION 0055 (staff alerts): one more table read by both roles; MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        assert readable == (71 if role == "web" else 70)  # MIGRATION 0056 (staff alerts): one more table read by both roles; MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1912,7 +1912,7 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (privilege == "UPDATE" and attname == "read_at")
             ):
-                continue  # MIGRATION 0055: a NEW table: both roles read and insert; only `read_at` changes, nothing is deleted
+                continue  # MIGRATION 0056: a NEW table: both roles read and insert; only `read_at` changes, nothing is deleted
             if relname == "support_access_grants" and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (privilege == "UPDATE" and attname in ("ended_at", "ended_by_kind", "ended_by_user", "end_reason"))

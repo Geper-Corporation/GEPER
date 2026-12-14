@@ -10646,8 +10646,43 @@ BEGIN
 END;
 $$;
 
--- ── from 0055_staff_alerts.sql ──
--- clinical/migrations/0055_staff_alerts.sql
+-- ── from 0055_hospital_setup_support_admins.sql ──
+-- clinical/migrations/0055_hospital_setup_support_admins.sql
+--
+-- HOSPITAL SETUP IS THE SUPPORT ADMIN'S ALONE (follows 0054). 0054 left hospital setup (`hospital_manage`: register a hospital, edit its
+-- profile and time zone, save, publish and withdraw its directory listing, invite, revoke and resend its first Administrator's invitation,
+-- suspend it, request and approve its reactivation) with support admins, leads AND agents, because a plain operator had it before. Kislay
+-- chose to keep it with support admins only: inviting a hospital's first Administrator hands that person the whole hospital's space, so it
+-- stays with the same people who approve new team members under the two-person rule. Reactivation still needs two DIFFERENT support admins
+-- (0024). A support agent (a former plain operator) and a support lead lose these acts; reading hospitals stays open to every role.
+--
+-- One change: the permission table `_platform_role_allows` (0054) answers `hospital_manage` for `support_admin` only. Every gated function
+-- already asks it, so no other body changes. The application's copy (clinical/platform_access.py `ROLE_PERMISSIONS`) changes with it.
+--
+-- ROLLBACK: clinical/migrations_rollback/0055_hospital_setup_support_admins.rollback.sql (restores 0054's table).
+--
+-- MIGRATION-ASSERT: to_regprocedure('public._platform_role_allows(text,text)') IS NOT NULL AND NOT has_function_privilege('clinical_platform', 'public._platform_role_allows(text,text)', 'EXECUTE') AND NOT has_function_privilege('clinical_web', 'public._platform_role_allows(text,text)', 'EXECUTE')
+-- MIGRATION-ASSERT: pg_get_functiondef('public._platform_role_allows(text,text)'::regprocedure) LIKE '%''hospital_manage'' THEN p_role IN (''support_admin'')%'
+
+CREATE OR REPLACE FUNCTION public._platform_role_allows(p_role TEXT, p_permission TEXT) RETURNS BOOLEAN
+LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp
+AS $$
+    SELECT COALESCE(CASE p_permission
+        WHEN 'ticket_read'     THEN p_role IN ('support_admin', 'support_lead', 'support_agent', 'support_viewer')
+        WHEN 'ticket_work'     THEN p_role IN ('support_admin', 'support_lead', 'support_agent')
+        WHEN 'hospital_manage' THEN p_role IN ('support_admin')
+        WHEN 'ticket_assign'   THEN p_role IN ('support_admin', 'support_lead')
+        WHEN 'ticket_close'    THEN p_role IN ('support_admin', 'support_lead')
+        WHEN 'support_fix'     THEN p_role IN ('support_admin', 'support_lead')
+        WHEN 'staff_manage'    THEN p_role IN ('support_admin')
+        ELSE FALSE
+    END, FALSE)
+$$;
+
+REVOKE ALL ON FUNCTION public._platform_role_allows(TEXT, TEXT) FROM PUBLIC;
+
+-- ── from 0056_staff_alerts.sql ──
+-- clinical/migrations/0056_staff_alerts.sql
 --
 -- STAFF ALERTS. Three moments in a hospital's work needed somebody to keep checking a screen: a sample's analysis by the Bij AI service
 -- FAILED, a report is READY for sign-off, and a NEW ORDER was placed for the laboratory. One table tells the right people instead:
@@ -10668,7 +10703,7 @@ $$;
 -- No row is ever deleted by the application; only `read_at` changes (the request and background roles hold the same rights, as on
 -- every other table; only the request role's routes mark an alert read).
 --
--- ROLLBACK: clinical/migrations_rollback/0055_staff_alerts.rollback.sql.
+-- ROLLBACK: clinical/migrations_rollback/0056_staff_alerts.rollback.sql.
 --
 -- MIGRATION-ASSERT: to_regclass('staff_alerts') IS NOT NULL
 -- MIGRATION-ASSERT: NOT EXISTS (SELECT 1 FROM information_schema.role_table_grants WHERE table_name = 'staff_alerts' AND grantee IN ('clinical_web', 'clinical_worker', 'clinical_retention', 'clinical_auth', 'clinical_platform') AND privilege_type IN ('DELETE', 'TRUNCATE'))
@@ -10822,4 +10857,5 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (52, 'staff_requests', '38c915c9fb014e47853a03fa6a78881b57a94ef865e8ce89dc45c09ffafea73c'),
     (53, 'support_access_actions', '11e649f020cb07d0e48fcf5781e7a3e682d392131601abd0705aa57e2f425095'),
     (54, 'support_team_roles', '3d9fc1d4139d8f45735a716dff28daa172c03fcd2c44804b7f85073b1b3b8a3b'),
-    (55, 'staff_alerts', '76373469d9093fcba9671ad2f26c116a20c9bcecd0ebc0f5f9ab761a82dac194');
+    (55, 'hospital_setup_support_admins', 'eef0040da8fcece5f9cc812a7ec205a95333c2d52cf03e29181b5ab744f49a68'),
+    (56, 'staff_alerts', '4cbd506f009cebd21564773bc34e8da6066425e29284b85fb5f0c39fb1111fb7');

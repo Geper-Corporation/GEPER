@@ -326,7 +326,7 @@ app.include_router(staff_network_router)
 # clinical/staff_request_endpoints.py.
 app.include_router(staff_request_router)
 app.include_router(staff_request_admin_router)
-# Migration 0055: STAFF ALERTS. Each member of staff's own list of alerts (a failed analysis, a report ready for sign-off, a new order),
+# Migration 0056: STAFF ALERTS. Each member of staff's own list of alerts (a failed analysis, a report ready for sign-off, a new order),
 # shown on their screen by the hospital portal (`/alerts`); see clinical/staff_alert_endpoints.py and clinical/staff_alerts.py.
 app.include_router(staff_alert_router)
 

@@ -182,7 +182,7 @@ class TestTheNewReadsAreSessionBound:
             "analysis_completed_at",
         }
         consents = bound_http.get("/portal/me/consents").json()
-        assert consents and all(set(c) == {"scope", "recorded_at", "withdrawn_at", "status"} for c in consents)
+        assert consents and all(set(c) == {"scope", "recorded_at", "withdrawn_at", "status", "notice_version"} for c in consents)  # notice_version: migration 0060
         account = bound_http.get("/portal/me/account").json()
         assert account["email"] == SHARED and account["organisation_name"] == "Hospital a"
 

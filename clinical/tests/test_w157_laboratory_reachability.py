@@ -1831,8 +1831,9 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 218 with migration 0057: start and list a sample's pipeline runs, and its FASTQ sets, on `workflow_endpoints.py` (already in the set).
         # 224 with migration 0058: two sign-in-page routes on `auth_endpoints.py` and four Administrator routes on `staff_computer_endpoints.py`.
         # 225: + the patient's downloadable report (`GET /portal/me/reports/{report_id}/document`, the sealed summary as a PDF).
+        # 240: + 13 for the India privacy defaults (migration 0060): portal reads, `privacy_endpoints.py`, the guardian login, breach notices.
         # 227: + the patient's "forgot my password" (`POST /portal/password-reset` and its `/complete`).
-        assert len(served_routes(app)) == 227, served_routes(app)
+        assert len(served_routes(app)) == 240, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

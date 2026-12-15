@@ -43,6 +43,7 @@ BUSINESS_UNIQUE = frozenset(
         ("pipeline_runs", "pipeline_runs_one_active"),  # migration 0057: one queued or running pipeline run per sample
         ("staff_computers", "staff_computers_one_key"),  # migration 0058: a computer key names one computer
         ("staff_computers", "staff_computers_one_code"),  # migration 0058: a registration code names one waiting computer
+        ("patient_erasures", "patient_erasures_one_in_force"),  # migration 0060: one erasure in force (scheduled or completed) per patient
         ("knowledge_chunks", "knowledge_chunks_position_unique"),  # migration 0047: one chunk per position of a document; ingestion writes positions once, in one transaction  # migration 0046: one queued or sent analysis request per sample; the 409 net answers a race
         ("call_set_events", "call_set_events_seq_key"),
         ("call_set_events", "cse_one_answer"),

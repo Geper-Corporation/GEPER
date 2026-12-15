@@ -248,8 +248,11 @@ class TestOwnershipAndPrivileges:
                     "bound_principal",
                     "bound_tenant",
                     "call_sets_require_redaction_audit",
+                    "erasure_complete_due",  # 0060 (India privacy): the due-erasure run, acts only on approved erasures past their 48 hours
+                    "erasure_due_organisations",  # 0060 (India privacy): which organisations have a due erasure (the retention run's list)
                     "mint_patient_session",
                     "mint_session",
+                    "patient_login_guardian",  # 0060 (India privacy, Rule 10): whether a guardian's portal login is still usable
                     "platform_audit_login_failure",  # 0024 (hospital onboarding, WP1): operator-plane / invitation function; its EXECUTE grants are pinned in test_onb_db_privileges.py
                     "platform_bind_session",  # 0024 (hospital onboarding, WP1): operator-plane / invitation function; its EXECUTE grants are pinned in test_onb_db_privileges.py
                     "platform_bootstrap_create_operator",  # 0024 (hospital onboarding, WP1): operator-plane / invitation function; its EXECUTE grants are pinned in test_onb_db_privileges.py

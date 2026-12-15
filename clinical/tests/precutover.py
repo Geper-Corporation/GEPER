@@ -69,6 +69,15 @@ BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'consents' AND column_name = 'authorised_by') THEN
         GRANT SELECT (authorised_by), INSERT (authorised_by) ON public.consents TO clinical_app;
     END IF;
+    -- migration 0060 (India privacy): the two new tables, the consent's notice columns, whose login is a guardian's, and the three functions
+    IF to_regclass('public.patient_erasures') IS NOT NULL THEN
+        GRANT SELECT, INSERT ON public.data_contact_versions, public.patient_erasures TO clinical_app;
+        GRANT UPDATE (cancelled_by, cancelled_at, cancel_reason) ON public.patient_erasures TO clinical_app;
+        GRANT SELECT (notice_version, notice_sha256), INSERT (notice_version, notice_sha256) ON public.consents TO clinical_app;
+        GRANT SELECT (guardian_id), INSERT (guardian_id) ON public.patient_logins TO clinical_app;
+        GRANT EXECUTE ON FUNCTION public.patient_login_guardian(UUID, UUID, TIMESTAMPTZ) TO clinical_app;
+        GRANT EXECUTE ON FUNCTION public.erasure_complete_due(UUID) TO clinical_app;
+    END IF;
 END
 $$;
 """

@@ -332,8 +332,17 @@ class TestNothingIsTransmitted:
                     paths.append((r.path, sorted(r.methods)))
 
         walk(app.routes)
-        assert len(paths) == 13  # BE-011 added two READ routes: due-soon and evidence-bundle (neither sends anything; the check below still applies)
+        # BE-011 added two READ routes: due-soon and evidence-bundle (neither sends anything; the check below still applies).
+        # 16 with the India privacy defaults (migration 0060): the pre-filled draft (a read), the patient's own notices (a portal read), and ONE
+        # route that gives the APPROVED notice to affected PATIENTS (DPDP Rules 2025, Rule 7(1): portal, and e-mail when switched on). That one is
+        # the only route allowed to "send", and it sends only a `dpdp_principal_notice` a different person approved; nothing is ever transmitted
+        # to CERT-In or the Board (test_india_privacy_defaults.py proves the gate).
+        assert len(paths) == 16
+        patient_notice_route = "/review/breach-reports/{report_id}/send-to-affected"
+        assert patient_notice_route in {p for p, _ in paths}
         for path, _ in paths:
+            if path == patient_notice_route:
+                continue
             assert not any(w in path for w in ("send", "transmit", "dispatch", "notify-now", "auto"))
         assert BREACH_REQUIRED_FIELDS  # the vocabulary is pinned in the migration's CHECK: approved/rejected/submitted/acknowledged only
 

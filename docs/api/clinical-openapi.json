@@ -1724,6 +1724,53 @@
         "title": "CorrectedReportNoticePage",
         "type": "object"
       },
+      "DataContactBody": {
+        "additionalProperties": false,
+        "description": "Rule 9: the business contact of the person who answers questions about the processing of patients' data.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "email"
+        ],
+        "title": "DataContactBody",
+        "type": "object"
+      },
       "DataPrincipalRequestEventBody": {
         "additionalProperties": false,
         "properties": {
@@ -2143,6 +2190,35 @@
         "title": "EnrolmentCodeIssued",
         "type": "object"
       },
+      "ErasureApprovalBody": {
+        "additionalProperties": false,
+        "description": "`note` is for staff (why it is approved); it is not shown to the patient.",
+        "properties": {
+          "note": {
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "ErasureApprovalBody",
+        "type": "object"
+      },
+      "ErasureCancellationBody": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "ErasureCancellationBody",
+        "type": "object"
+      },
       "Escalation": {
         "additionalProperties": false,
         "description": "The support ticket's fields, in the Administrator's words (the same rules as `POST /admin/support/tickets`, no attachment).",
@@ -2487,6 +2563,21 @@
           "require_separate_verifier"
         ],
         "title": "GuardianPolicyBody",
+        "type": "object"
+      },
+      "GuardianPortalLoginBody": {
+        "additionalProperties": false,
+        "description": "INDIA PRIVACY (migration 0060; Rule 10): the address the guardian signs in with. It may also be their own patient login.",
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "GuardianPortalLoginBody",
         "type": "object"
       },
       "GuardianVerificationBody": {
@@ -4353,6 +4444,18 @@
       "PatientLoginRequest": {
         "description": "No second factor, and its absence is declared rather than forgotten —\n`data_access.py`'s patient-authentication header explains why patient MFA\nis a ruling and not an omission, and this wave does not make it.",
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "email": {
             "maxLength": 320,
             "title": "Email",
@@ -4449,6 +4552,18 @@
       "PatientPasswordResetCompleteRequest": {
         "additionalProperties": false,
         "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
           "code": {
             "maxLength": 12,
             "minLength": 1,
@@ -4570,6 +4685,17 @@
           "patient_id": {
             "title": "Patient Id",
             "type": "string"
+          },
+          "restriction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Restriction"
           },
           "sex": {
             "title": "Sex",
@@ -4868,9 +4994,116 @@
         "title": "PortalAccountResponse",
         "type": "object"
       },
+      "PortalActingAs": {
+        "description": "INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10): the session is a parent's or guardian's, acting for the child whose record\nthis is, until `until` (the day before the child's 18th birthday, or an earlier end of the guardian's authorisation).",
+        "properties": {
+          "guardian_name": {
+            "title": "Guardian Name",
+            "type": "string"
+          },
+          "kind": {
+            "const": "guardian",
+            "title": "Kind",
+            "type": "string"
+          },
+          "relationship": {
+            "title": "Relationship",
+            "type": "string"
+          },
+          "until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Until"
+          }
+        },
+        "required": [
+          "kind",
+          "guardian_name",
+          "relationship"
+        ],
+        "title": "PortalActingAs",
+        "type": "object"
+      },
+      "PortalBreachNotice": {
+        "description": "Rule 7(1): a notice the hospital gave the patient about a breach that affected their data, in the approved words.",
+        "properties": {
+          "consequences": {
+            "title": "Consequences",
+            "type": "string"
+          },
+          "contact": {
+            "title": "Contact",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "mitigation": {
+            "title": "Mitigation",
+            "type": "string"
+          },
+          "notice_id": {
+            "title": "Notice Id",
+            "type": "string"
+          },
+          "safety_measures": {
+            "title": "Safety Measures",
+            "type": "string"
+          },
+          "sent_at": {
+            "title": "Sent At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "notice_id",
+          "sent_at",
+          "description",
+          "consequences",
+          "mitigation",
+          "safety_measures",
+          "contact"
+        ],
+        "title": "PortalBreachNotice",
+        "type": "object"
+      },
+      "PortalBreachNotices": {
+        "properties": {
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/PortalBreachNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "notices"
+        ],
+        "title": "PortalBreachNotices",
+        "type": "object"
+      },
       "PortalConsentItem": {
         "description": "One of the patient's own consent records. Who recorded or withdrew it is not served.",
         "properties": {
+          "notice_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Version"
+          },
           "recorded_at": {
             "title": "Recorded At",
             "type": "string"
@@ -4906,6 +5139,30 @@
           "status"
         ],
         "title": "PortalConsentItem",
+        "type": "object"
+      },
+      "PortalConsentNotice": {
+        "description": "The privacy notice in force: the one a consent recorded now is given under (its version is on each consent).",
+        "properties": {
+          "effective_from": {
+            "title": "Effective From",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "text",
+          "effective_from"
+        ],
+        "title": "PortalConsentNotice",
         "type": "object"
       },
       "PortalConsentSummary": {
@@ -4945,6 +5202,73 @@
           "status"
         ],
         "title": "PortalConsentSummary",
+        "type": "object"
+      },
+      "PortalDataContact": {
+        "description": "Rule 9: the person at the hospital who answers questions about how the patient's data is used.",
+        "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "email",
+          "updated_at"
+        ],
+        "title": "PortalDataContact",
+        "type": "object"
+      },
+      "PortalDataContactResponse": {
+        "properties": {
+          "contact": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortalDataContact"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "PortalDataContactResponse",
         "type": "object"
       },
       "PortalDataHeld": {
@@ -5156,6 +5480,67 @@
         "title": "PortalDataPrincipalSummary",
         "type": "object"
       },
+      "PortalErasure": {
+        "description": "An approved request to delete the patient's information: when it takes effect, and what is deleted and what is kept.",
+        "properties": {
+          "approved_at": {
+            "title": "Approved At",
+            "type": "string"
+          },
+          "delete_after": {
+            "title": "Delete After",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "scheduled",
+              "cancelled",
+              "completed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "what_is_deleted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "What Is Deleted",
+            "type": "array"
+          },
+          "what_is_kept": {
+            "items": {
+              "type": "string"
+            },
+            "title": "What Is Kept",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "approved_at",
+          "delete_after",
+          "what_is_deleted",
+          "what_is_kept"
+        ],
+        "title": "PortalErasure",
+        "type": "object"
+      },
+      "PortalErasureResponse": {
+        "properties": {
+          "erasure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortalErasure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "PortalErasureResponse",
+        "type": "object"
+      },
       "PortalOrderCancellationBody": {
         "description": "An optional reason, in the patient's own words. Nothing else: the order comes from the path, the patient from the session.",
         "properties": {
@@ -5272,8 +5657,18 @@
         "type": "object"
       },
       "PortalPatientResponse": {
-        "description": "The patient's own record. NO IDENTIFIER IS ACCEPTED TO PRODUCE THIS, and\nthe fields are the whole of what a `patients` row holds.",
+        "description": "The patient's own record. NO IDENTIFIER IS ACCEPTED TO PRODUCE THIS, and\nthe fields are the whole of what a `patients` row holds -- plus `acting_as`, which is about the SESSION: null for the patient's\nown login, and who is acting for a guardian's login (migration 0060).",
         "properties": {
+          "acting_as": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PortalActingAs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dob": {
             "title": "Dob",
             "type": "string"
@@ -9335,6 +9730,658 @@
           }
         },
         "summary": "Withdraw a computer (Administrator, fresh authenticator code; the record is kept)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/data-contact": {
+      "get": {
+        "operationId": "read_data_contact_admin_data_contact_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad input"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Out of order: closed request, erasure already in force, completed or past its time"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The published data contact and its earlier versions (Rule 9)",
+        "tags": [
+          "administration"
+        ]
+      },
+      "put": {
+        "operationId": "set_data_contact_admin_data_contact_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DataContactBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad input"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Out of order: closed request, erasure already in force, completed or past its time"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish a new version of the data contact (Administrator)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/data-principal-requests/{request_id}/erasure-approval": {
+      "post": {
+        "operationId": "approve_erasure_admin_data_principal_requests__request_id__erasure_approval_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErasureApprovalBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad input"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Out of order: closed request, erasure already in force, completed or past its time"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve an erasure request: the record is restricted now and the data is deleted 48 hours later unless cancelled",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/erasures": {
+      "get": {
+        "operationId": "list_erasures_admin_erasures_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad input"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Out of order: closed request, erasure already in force, completed or past its time"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every approved erasure and where it stands",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/erasures/run-due": {
+      "post": {
+        "operationId": "run_due_erasures_admin_erasures_run_due_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad input"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Out of order: closed request, erasure already in force, completed or past its time"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Carry out every erasure whose 48 hours have passed (Administrator; the retention run does this on its schedule)",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/erasures/{erasure_id}/cancellation": {
+      "post": {
+        "operationId": "cancel_erasure_admin_erasures__erasure_id__cancellation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "erasure_id",
+            "required": true,
+            "schema": {
+              "title": "Erasure Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErasureCancellationBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad input"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Out of order: closed request, erasure already in force, completed or past its time"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel a scheduled erasure before its deletion time; the restriction is lifted",
         "tags": [
           "administration"
         ]
@@ -16820,6 +17867,16 @@
             },
             "description": "Patient, active test or active consent not found"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__clinic_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "The patient's record is restricted by an approved erasure"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -18808,6 +19865,88 @@
           }
         },
         "summary": "Record a patient's guardian (Orderer)",
+        "tags": [
+          "clinic"
+        ]
+      }
+    },
+    "/clinic/patients/{patient_id}/guardians/{guardian_id}/portal-login": {
+      "post": {
+        "description": "`DataAccess.create_guardian_portal_login`, and nothing else. Only for a guardian with a verified, unwithdrawn authorisation and a\npatient under 18; the login stops working on the 18th birthday or when the authorisation is withdrawn. 400 when either is not so.",
+        "operationId": "create_guardian_portal_login_clinic_patients__patient_id__guardians__guardian_id__portal_login_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "title": "Patient Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "guardian_id",
+            "required": true,
+            "schema": {
+              "title": "Guardian Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardianPortalLoginBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Create Guardian Portal Login Clinic Patients  Patient Id  Guardians  Guardian Id  Portal Login Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Give a verified guardian a portal login for a child under 18 (Administrator)",
         "tags": [
           "clinic"
         ]
@@ -21867,7 +23006,7 @@
             "description": "Authentication failed"
           },
           "409": {
-            "description": "`organisation_choice_required` (body also carries `organisations`): the password opened accounts in several organisations; send `org_id` of one of them. Raised only after the password was proven"
+            "description": "`organisation_choice_required` (body also carries `organisations`, each with `org_id`, `name`, `account_id` and `label`): the password opened several accounts (in several organisations, or the person's own and a guardian's login for a child); send `account_id` (or `org_id`) of one of them. Raised only after the password was proven"
           },
           "422": {
             "content": {
@@ -22110,6 +23249,112 @@
         ]
       }
     },
+    "/portal/me/breach-notices": {
+      "get": {
+        "operationId": "list_my_breach_notices_portal_me_breach_notices_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_patient_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Patient Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalBreachNotices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Notices about data breaches that affected the patient",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal/me/consent-notice": {
+      "get": {
+        "operationId": "get_my_consent_notice_portal_me_consent_notice_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_patient_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Patient Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalConsentNotice"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The privacy notice consents are recorded under",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal/me/consents": {
       "get": {
         "description": "Read only. No identifier of any kind; see `get_my_record`.",
@@ -22168,6 +23413,59 @@
         ]
       }
     },
+    "/portal/me/data-contact": {
+      "get": {
+        "operationId": "get_my_data_contact_portal_me_data_contact_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_patient_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Patient Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalDataContactResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Who to ask about how the patient's data is used (null until the hospital publishes a contact)",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
     "/portal/me/data-summary": {
       "get": {
         "description": "No patient identifier, for the same reason as `get_my_record`. Every request is audited (`portal_data_summary_read`).",
@@ -22217,6 +23515,59 @@
           }
         },
         "summary": "DPDP s.11: a summary of the personal data held about the authenticated patient and who it was released to",
+        "tags": [
+          "portal"
+        ]
+      }
+    },
+    "/portal/me/erasure": {
+      "get": {
+        "operationId": "get_my_erasure_portal_me_erasure_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_patient_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Patient Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalErasureResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The patient's approved erasure, if any: when it happens, what is deleted and what is kept",
         "tags": [
           "portal"
         ]
@@ -24167,6 +25518,107 @@
         ]
       }
     },
+    "/review/breach-incidents/{incident_id}/draft": {
+      "get": {
+        "description": "INDIA PRIVACY (DPDP Rules 2025, Rule 7). `regime` is `dpdp_principal_notice`, `dpdp_board_initial`, `dpdp_board_detailed` or\n`cert_in`. The answer's `content` is what `POST /review/breach-incidents/{id}/reports` takes, with what the record already says.",
+        "operationId": "read_breach_report_draft_review_breach_incidents__incident_id__draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "incident_id",
+            "required": true,
+            "schema": {
+              "title": "Incident Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "regime",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Regime",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__review_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__review_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__review_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found, or in another organisation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A pre-filled report for one regime, to edit and then prepare (writes nothing)",
+        "tags": [
+          "review"
+        ]
+      }
+    },
     "/review/breach-incidents/{incident_id}/evidence": {
       "post": {
         "operationId": "add_breach_evidence_review_breach_incidents__incident_id__evidence_post",
@@ -24874,6 +26326,97 @@
           }
         },
         "summary": "Approve or reject a prepared report (not the person who prepared it)",
+        "tags": [
+          "review"
+        ]
+      }
+    },
+    "/review/breach-reports/{report_id}/send-to-affected": {
+      "post": {
+        "description": "INDIA PRIVACY (DPDP Rules 2025, Rule 7(1)). Only an approved `dpdp_principal_notice`. Records a delivery per patient (`delivered`\nwith a portal login, `could_not_deliver` without one) and is safe to repeat: a patient already notified is not notified again.",
+        "operationId": "send_breach_notice_to_affected_review_breach_reports__report_id__send_to_affected_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "title": "Report Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__review_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__review_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__review_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found, or in another organisation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Give the APPROVED notice to affected people to every affected patient: portal, and e-mail where switched on",
         "tags": [
           "review"
         ]

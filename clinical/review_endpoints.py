@@ -1880,6 +1880,19 @@ def export_breach_evidence_bundle(incident_id: str, session: Session = Depends(_
     return _breach_call(lambda: dao.export_breach_evidence_bundle(session, _target(incident_id)))
 
 
+@router.get(
+    "/breach-incidents/{incident_id}/draft",
+    summary="A pre-filled report for one regime, to edit and then prepare (writes nothing)",
+    responses=_COMMON,
+)
+def read_breach_report_draft(
+    incident_id: str, regime: str = "", session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    """INDIA PRIVACY (DPDP Rules 2025, Rule 7). `regime` is `dpdp_principal_notice`, `dpdp_board_initial`, `dpdp_board_detailed` or
+    `cert_in`. The answer's `content` is what `POST /review/breach-incidents/{id}/reports` takes, with what the record already says."""
+    return _breach_call(lambda: dao.get_breach_report_draft(session, _target(incident_id), regime))
+
+
 @router.get("/breach-incidents/{incident_id}", summary="One incident and where each obligation stands", responses=_COMMON)
 def read_breach_incident(incident_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)):
     return _breach_call(lambda: dao.get_breach_incident(session, _target(incident_id)))
@@ -1978,3 +1991,16 @@ def record_breach_report_acknowledgement(
     report_id: str, body: BreachAcknowledgementBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
 ):
     return _breach_call(lambda: dao.record_breach_report_acknowledgement(session, _target(report_id), body.happened_at, body.reference, body.note), status_code=status.HTTP_201_CREATED)
+
+
+@router.post(
+    "/breach-reports/{report_id}/send-to-affected",
+    summary="Give the APPROVED notice to affected people to every affected patient: portal, and e-mail where switched on",
+    responses=_COMMON,
+)
+def send_breach_notice_to_affected(
+    report_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+):
+    """INDIA PRIVACY (DPDP Rules 2025, Rule 7(1)). Only an approved `dpdp_principal_notice`. Records a delivery per patient (`delivered`
+    with a portal login, `could_not_deliver` without one) and is safe to repeat: a patient already notified is not notified again."""
+    return _breach_call(lambda: dao.send_breach_notice_to_affected(session, _target(report_id)))

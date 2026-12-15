@@ -2821,6 +2821,14 @@ TABLES_EXEMPT_FROM_ORG_SCOPING = {
         "no patient, organisation or credential data. No role holds any privilege on the table: it is reached only through the rate_limit_hit definer "
         "function (migration 0032), executable by clinical_auth and clinical_platform alone."
     ),
+    # Migration 0059 (the support desk): GEPER's internal notes on a support ticket. They belong to GEPER's support team, not to the hospital,
+    # and must never be readable by a hospital role, so the table has no org_id of its own (the hospital is the ticket's, reached by
+    # ticket_id inside the platform's definer functions only). data_access.py issues zero statements against it and no hospital role holds
+    # any privilege on it (asserted by the migration and clinical/tests/test_support_desk.py).
+    "support_ticket_notes": (
+        "GEPER support's internal notes on a ticket, platform-side only: no org_id column, no hospital role holds any privilege, "
+        "data_access.py issues zero statements against it; reachable only through the platform_support_note* definer functions."
+    ),
 }
 
 

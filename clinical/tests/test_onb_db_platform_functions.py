@@ -73,6 +73,10 @@ BOUND_REQUIRED = {
     "platform_support_action_unlock": ("gen_random_uuid()", "gen_random_uuid()"),  # 0053
     "platform_support_action_reset_sign_in": ("gen_random_uuid()", "gen_random_uuid()", "'\\x00'::bytea"),
     "platform_support_action_set_setting": ("gen_random_uuid()", "'city'", "'x'"),
+    "platform_support_search": ("NULL::text", "NULL::uuid", "NULL::uuid", "false", "NULL::text", "NULL::text", "'{}'::jsonb", "50", "0"),  # 0059
+    "platform_support_notes": ("gen_random_uuid()",),
+    "platform_support_note_add": ("gen_random_uuid()", "'x'"),
+    "platform_support_metrics": ("30", "'{}'::jsonb"),
     "platform_organisation_request_reactivation": ("gen_random_uuid()", "'because'"),
     "platform_set_organisation_status": ("gen_random_uuid()", "'suspended'", "'because'"),
     "platform_invite_initial_administrator": ("gen_random_uuid()", "'a@b.cc'", "decode(repeat('ab', 32), 'hex')", "now() + interval '1 hour'"),

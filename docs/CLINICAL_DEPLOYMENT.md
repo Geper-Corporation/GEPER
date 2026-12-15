@@ -992,7 +992,11 @@ choose no length; the database refuses any grant longer than 24 hours. When gran
 unlock a staff account, reset a non-Administrator's sign-in and change the hospital's postal address while the grant lives. A sign-in
 reset emails the staff member a link to set their own password; it needs the SMTP settings and `CLINICAL_STAFF_SIGN_IN_RESET_URL` (the
 staff portal's https:// page that finishes a reset; the token travels in the link's `#token=` fragment) on the platform service, and is
-refused without them. Details: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.0a. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused
+refused without them. Details: `docs/onboarding/PLATFORM_OPERATOR_GUIDE.md` section 13.0a. `CLINICAL_SUPPORT_SLA_TARGETS` (platform
+service, migration 0059) sets GEPER support's own response-time targets per priority as `priority=first/resolution` minutes, for example
+`urgent=60/480,high=240/1440,normal=480/4320,low=1440/7200` (the defaults); the console shows each ticket as on track, due soon, overdue or
+paused while it waits on the hospital, and the metrics page counts how many met their targets. They are working targets for GEPER's team,
+not a promise to a hospital. `CLINICAL_SUPPORT_TICKETS=off` turns tickets off entirely: the support address is still shown and raising a ticket is refused
 (`support_tickets_off`). A hospital on its own servers normally uses `offline` or `link` instead (next section). The emails need no such switch: with no SMTP
 settings, or no route to the mail server, sending is skipped or fails in the background and the request still succeeds. An invalid value
 of either setting stops the API at start-up and fails /readyz as `support_settings_invalid`.

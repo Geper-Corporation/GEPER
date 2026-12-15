@@ -564,6 +564,9 @@ class TestTheProductionWriterExists:
         # Administrators so staff can see whom to ask and so a request's emails reach them. It grants and refuses nothing.
         # MIGRATION 0053 (staff alerts): `_raise_staff_alerts` is a fifth DISPLAY-ONLY reader -- it finds the organisation's live Lab technicians or
         # Approvers so an alert reaches them. It grants and refuses nothing.
+        # Computer recovery (`python -m clinical.maintenance reset-computers`): `reset_computers` checks that the named person is a live
+        # Administrator before the operator's reset records them as the one who withdrew the computers. It is an operator command, not a
+        # request path, and grants no role or session.
         assert _revocation_readers() == [
             ("data_access.py", "_administrator_rows"),
             ("data_access.py", "_get_actor_role"),
@@ -572,6 +575,7 @@ class TestTheProductionWriterExists:
             ("data_access.py", "_staff_directory_roles"),
             ("data_access.py", "_user_roles_rows"),
             ("data_access.py", "list_staff_users"),
+            ("maintenance.py", "reset_computers"),
         ], _revocation_readers()
 
     def test_the_twin_the_census_returns_nothing_for_a_module_that_only_reads(self):

@@ -115,6 +115,36 @@ cannot withdraw the computer they are using, so they cannot lock themselves out.
 If the cookie is cleared (new browser, browser data wiped), the computer must be
 registered again.
 
+If every registered computer is lost
+
+When no registered computer still has its cookie (all browsers wiped or
+replaced), nobody can reach sign-in, an Administrator included, and "Withdraw"
+needs a signed-in Administrator. The way back in is a command the database
+administrator runs on the server. No application role can run it.
+
+1. The hospital's Administrator asks GEPER (or the hospital's own server team)
+   for a computer reset. Check who is asking: call them back on a number you
+   already hold, never one given in the request.
+2. First a dry run. It says how many computers and waiting codes it would
+   withdraw, and writes nothing:
+
+   ```
+   CLINICAL_BOOTSTRAP_DSN=... python -m clinical.maintenance reset-computers \
+       --org <organisation id> --administrator <administrator's email>
+   ```
+
+3. Run it again with `--yes`. Every registered computer and waiting code of
+   that one organisation is withdrawn in that Administrator's name (the rows
+   are kept), and one audit row `staff_computers_reset` records it.
+4. The organisation is back in set-up: only an Administrator can sign in. The
+   Administrator signs in on a hospital computer (network rule, password and
+   authenticator code still apply), registers it, and adds the others as in
+   "Setting up a hospital" above.
+
+The command refuses (exit 2) a mistyped organisation, an email that is not an
+active Administrator of that organisation, and a database role that row-level
+security would restrict.
+
 Routes
 
 | Route | Who | What |
@@ -125,6 +155,7 @@ Routes
 | `POST /admin/computers` | Administrator, fresh code | adds a computer and returns its one-time code |
 | `POST /admin/computers/this` | Administrator, fresh code | registers the computer in use |
 | `POST /admin/computers/{id}/remove` | Administrator, fresh code | withdraws a computer |
+| `python -m clinical.maintenance reset-computers` | database administrator, on the server | recovery: withdraws all of one organisation's computers (see above) |
 
 For local demos the check is off unless `DEMO_REGISTERED_COMPUTERS=1`.
 Tests pin it off unless they carry the `staff_computer_gate` marker.

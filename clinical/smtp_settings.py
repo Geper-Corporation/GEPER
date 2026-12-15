@@ -12,8 +12,15 @@ OFF. Mail is off unless the host, the user and a password are all set. A passwor
 scripts/clinical-secrets.sh writes into the mounted file when it creates it, so a hospital on its own servers without a link to GEPER
 holds no mail login at all, and GEPER's servers hold one only once someone puts the real one there.
 
-WHAT THE PASSWORD SHOULD BE. Not a person's mailbox password: an app password that can only send as support@geper.in, or the API key of a
-sending service (for example Zoho ZeptoMail's SMTP key), which can be revoked on its own. Changed every few months (docs/CLINICAL_DEPLOYMENT.md,
+WHO THE MAIL IS FROM. `sender()`: `CLINICAL_SMTP_FROM` when it is one plain address; else the login itself when that is an address (Zoho:
+support@geper.in); else the support address (`CLINICAL_SUPPORT_EMAIL`, default support@geper.in). Never the login when it is not an address:
+with Amazon SES the login is an IAM access key id (20 letters and digits), and a From header made of it is refused by SES.
+
+AMAZON SES (docs/AWS_DEPLOYMENT.md, "Email through Amazon SES"): host `email-smtp.ap-south-1.amazonaws.com`, port 587 (STARTTLS, the
+same connection as for any other server), the SES SMTP user name and password, From support@geper.in (geper.in verified in SES).
+
+WHAT THE PASSWORD SHOULD BE. Not a person's mailbox password: an app password that can only send as support@geper.in, or the SMTP credentials of a
+sending service (Amazon SES SMTP credentials, or Zoho ZeptoMail's SMTP key), which can be revoked on its own. Changed every few months (docs/CLINICAL_DEPLOYMENT.md,
 "The support emails").
 """
 
@@ -62,6 +69,31 @@ def port(environ: Optional[Mapping[str, str]] = None) -> int:
 def user(environ: Optional[Mapping[str, str]] = None) -> str:
     env = os.environ if environ is None else environ
     return (env.get("CLINICAL_SMTP_USER") or "").strip()
+
+
+def is_address(value: str) -> bool:
+    """One plain email address: one @, a dot after it, no spaces and none of <>,; (so never a display name or a list)."""
+    value = (value or "").strip()
+    return (
+        value.count("@") == 1
+        and "." in value.split("@", 1)[1]
+        and not value.startswith("@")
+        and not any(c.isspace() or c in "<>,;\"'" for c in value)
+    )
+
+
+def sender(environ: Optional[Mapping[str, str]] = None) -> str:
+    """The From address for mail that is not a support email: CLINICAL_SMTP_FROM, else the login if it is an address, else the support address."""
+    env = os.environ if environ is None else environ
+    configured_from = (env.get("CLINICAL_SMTP_FROM") or "").strip()
+    if is_address(configured_from):
+        return configured_from
+    login = user(env)
+    if is_address(login):
+        return login
+    from clinical import support_tickets  # here, not at the top: support_tickets must stay importable on its own
+
+    return support_tickets.support_email(env)
 
 
 def require_password(environ: Optional[Mapping[str, str]] = None) -> str:

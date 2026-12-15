@@ -20,7 +20,6 @@ password missing, or the password is `off`), so the service sends nothing.
 from __future__ import annotations
 
 import argparse
-import os
 import smtplib
 import ssl
 import sys
@@ -37,8 +36,7 @@ def _default_factory(host: str, port: int, timeout: float) -> smtplib.SMTP:
 
 
 def _valid_address(value: str) -> bool:
-    value = value.strip()
-    return value.count("@") == 1 and "." in value.split("@", 1)[1] and not any(c.isspace() or c in "<>,;" for c in value)
+    return smtp_settings.is_address(value)
 
 
 def run(
@@ -71,8 +69,7 @@ def run(
     except ValueError:
         say("FAIL  CLINICAL_SMTP_PORT is not a number")
         return 1
-    env = os.environ if environ is None else environ
-    sender = (env.get("CLINICAL_SMTP_FROM") or "").strip() or user
+    sender = smtp_settings.sender(environ)
     say(f"INFO  server {host}:{port}, user {user}, sender {sender}")
 
     step = "connect"

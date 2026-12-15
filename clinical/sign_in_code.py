@@ -77,7 +77,7 @@ def send_mail(to: str, code: str, purpose: str = "sign_in") -> None:
     sign-in phone number (`clinical/phone_verify.py`)."""
     user = smtp_settings.user()
     message = EmailMessage()
-    message["From"] = os.environ.get("CLINICAL_SMTP_FROM", "").strip() or user
+    message["From"] = smtp_settings.sender()
     message["To"] = to
     if purpose == "phone_change":
         message["Subject"] = f"{code} is your MY GE FILE code to change your sign-in phone number"

@@ -162,6 +162,12 @@ SUPPORT_FUNCTIONS = (
     # MIGRATION 0054 (support team roles): the permission table and its gate
     "_platform_role_allows",
     "_platform_operator_may",
+    # MIGRATION 0059 (the support desk): search, internal notes, metrics and the response-time clock
+    "platform_support_search",
+    "platform_support_notes",
+    "platform_support_note_add",
+    "platform_support_metrics",
+    "_support_sla",
 )
 
 

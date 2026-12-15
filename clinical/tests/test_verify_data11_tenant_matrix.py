@@ -214,7 +214,8 @@ class TestTheCensus:
         # exempt from organisation scoping with a written reason in data_access.TABLES_EXEMPT_FROM_ORG_SCOPING, reachable only by clinical_platform and the definer functions
         # MIGRATION 0032 (BE-008): `rate_limit_windows` counts attempts of callers who are not yet anyone's (hashed keys, no organisation); no role may touch it, only the definer function
         # MIGRATION 0028: the three audit-anchor ledger tables describe the audit log as a whole and carry no organisation, user or content column
-        assert names == ["audit_anchor_batches", "audit_anchor_events", "audit_anchor_receipts", "platform_operator_backup_codes", "platform_operators", "platform_sessions", "rate_limit_windows", "schema_migrations"], names
+        # MIGRATION 0059: `support_ticket_notes` holds GEPER support's internal notes; it is platform-side only (no hospital role holds any privilege) and so has no org_id
+        assert names == ["audit_anchor_batches", "audit_anchor_events", "audit_anchor_receipts", "platform_operator_backup_codes", "platform_operators", "platform_sessions", "rate_limit_windows", "schema_migrations", "support_ticket_notes"], names
         # and no view, materialised view or foreign table in public (a view runs with its owner's rights and would bypass RLS)
         assert (
             world.conn.execute(

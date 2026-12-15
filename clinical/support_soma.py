@@ -208,6 +208,26 @@ def load_help(directory: Optional[Path] = None) -> List[Dict[str, str]]:
     return passages
 
 
+def list_help_notes(directory: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """EVERY help note, draft or approved, for GEPER's own review in the support console (migration 0059's help-note screen). Read only:
+    a note is approved by a reviewed change to its file (`status: approved`), never from the console. The README is not a note."""
+    notes: List[Dict[str, Any]] = []
+    for path in sorted((directory or help_dir()).glob("*.md")):
+        try:
+            fields, body = _front_matter(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        state = (fields.get("status") or "draft").lower()
+        notes.append({
+            "file": path.name,
+            "title": fields.get("title") or path.stem.replace("-", " ").capitalize(),
+            "status": state,
+            "approved": state in APPROVED,
+            "text": re.sub(r"<!--.*?-->", "", body, flags=re.S).strip()[:20000],
+        })
+    return notes
+
+
 def find_help(query: str, passages: Sequence[Mapping[str, str]], limit: int = HELP_MAX) -> List[Mapping[str, str]]:
     wanted = terms(query)
     scored = []
@@ -343,5 +363,5 @@ def _source(p: Mapping[str, str]) -> Dict[str, str]:
     return {"title": p["title"], "heading": p["heading"], "file": p["file"]}
 
 
-__all__ = ["redact", "summary", "similar", "reply_draft", "load_help", "find_help", "model_url", "configuration_problems",
+__all__ = ["redact", "summary", "similar", "reply_draft", "load_help", "list_help_notes", "find_help", "model_url", "configuration_problems",
            "ModelUnavailable", "OLLAMA_ENV", "MODEL_ENV", "HELP_DIR_ENV"]

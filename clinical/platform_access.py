@@ -270,6 +270,10 @@ _REASONS = frozenset(
         "support_exchange_not_set_up",
         "support_ticket_not_imported",
         "support_ticket_not_solved",
+        # migration 0059: search, response-time targets and internal notes
+        "invalid_support_sla",
+        "invalid_support_query",
+        "invalid_support_note",
     }
 )
 #: constraint name -> the reason a 23505 is reported as
@@ -1210,6 +1214,48 @@ class PlatformAccess:
         return self._value(
             "SELECT platform_support_list(%s, %s, %s, %s, %s, %s)", (status, org_id, assignee_id, bool(unassigned), limit, offset)
         ) or []
+
+    def search_support_tickets(
+        self,
+        op: PlatformSession,
+        status: Optional[str] = None,
+        org_id: Optional[uuid.UUID] = None,
+        assignee_id: Optional[uuid.UUID] = None,
+        unassigned: bool = False,
+        query: Optional[str] = None,
+        sla: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """The queue (migration 0059): `list_support_tickets` plus a text query (subject, description, replies, internal notes, hospital,
+        reference), a response-time filter (overdue | due_soon | at_risk) and each ticket's response-time state (`sla`), measured against
+        the application's targets (clinical/support_tickets.py `sla_targets`). A list read: no audit row."""
+        from clinical import support_tickets as st
+
+        self._may(op, "ticket_read")
+        return self._value(
+            "SELECT platform_support_search(%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s)",
+            (status, org_id, assignee_id, bool(unassigned), query, sla, json.dumps(st.sla_targets()), limit, offset),
+        ) or []
+
+    def support_metrics(self, op: PlatformSession, days: int = 30) -> Dict[str, Any]:
+        """Counts and medians of the support desk over the last `days` days and right now (migration 0059). Aggregates only."""
+        from clinical import support_tickets as st
+
+        self._may(op, "ticket_read")
+        targets = st.sla_targets()
+        result = self._value("SELECT platform_support_metrics(%s, %s::jsonb)", (days, json.dumps(targets))) or {}
+        return {**result, "targets": targets}
+
+    def support_notes(self, op: PlatformSession, ticket_id: uuid.UUID) -> List[Dict[str, Any]]:
+        """GEPER's internal notes on a ticket (migration 0059). Never shown to the hospital, emailed, or put in a reply file."""
+        self._may(op, "ticket_read")
+        return self._value("SELECT platform_support_notes(%s)", (ticket_id,)) or []
+
+    def add_support_note(self, op: PlatformSession, ticket_id: uuid.UUID, body: str) -> List[Dict[str, Any]]:
+        """Add an internal note (a support agent, lead or admin). Audited with the ticket, never the text. Returns the ticket's notes."""
+        self._may(op, "ticket_work")
+        return self._value("SELECT platform_support_note_add(%s, %s)", (ticket_id, body)) or []
 
     def get_support_ticket(self, op: PlatformSession, ticket_id: uuid.UUID) -> Dict[str, Any]:
         self._may(op, "ticket_read")

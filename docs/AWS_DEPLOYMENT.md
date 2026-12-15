@@ -341,9 +341,10 @@ The GEPER support console is the platform service. It is never on the public pro
 ssh -L 8001:127.0.0.1:8001 ubuntu@<Elastic IP>      # or: aws ssm start-session --target i-XXXX --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["8001"],"localPortNumber":["8001"]}'
 ```
 
-and use `http://localhost:8001` (its cookie is `Secure`, which browsers allow on localhost). The support console's web screens are not
-in this repository yet; the API behind them is (tickets, replies, hospital-granted access). Give it its own host name
-(`support.geper.in`) and its own TLS proxy, restricted to GEPER's addresses, when the screens are ready.
+and use `http://localhost:8001` (its cookie is `Secure`, which browsers allow on localhost) for the API. The support console's screens
+(Relay) live in their own repository, `kislay-prasad/geper-support-console`, and are served from the same host as `/platform/`: give it its
+own host name (`support.geper.in`) and its own TLS proxy, restricted to GEPER's addresses (that repository's `deploy/nginx-support.conf`
+is a complete example).
 
 What the support backend has on this host: the support emails (the `CLINICAL_SMTP_*` settings and `clinical_smtp_password`, item 5),
 the signing key for hospitals' ticket files (`clinical_support_exchange_master_key`, step 6) and the inbox volume

@@ -1074,7 +1074,7 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0049 (GEPER support): 66 -> 69; the new ones are `support_tickets`, `support_ticket_messages` and `support_ticket_attachments`
         # and 69 -> 70 with `support_access_grants` (the hospital's grant of read access to GEPER support)
         # MIGRATION 0052 (staff requests): 71 -> 73 with `staff_requests` and `staff_request_messages`; MIGRATION 0053: 74 with `support_access_actions`; MIGRATION 0056 (staff alerts): 75 with `staff_alerts`; MIGRATION 0057 (pipeline runs): 76 with `pipeline_runs`; MIGRATION 0058 (staff computers): 77 with `staff_computers`
-        assert len(tables) == 77 and "staff_alerts" in tables and "staff_computers" in tables and "pipeline_runs" in tables and "support_access_actions" in tables and {"staff_requests", "staff_request_messages"} <= set(tables) and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
+        assert len(tables) == 79 and {"data_contact_versions", "patient_erasures"} <= set(tables) and "staff_alerts" in tables and "staff_computers" in tables and "pipeline_runs" in tables and "support_access_actions" in tables and {"staff_requests", "staff_request_messages"} <= set(tables) and "staff_network_ranges" in tables and {"support_tickets", "support_ticket_messages", "support_ticket_attachments", "support_access_grants"} <= set(tables) and "patient_detail_changes" in tables and {"knowledge_documents", "knowledge_chunks"} <= set(tables) and "analysis_requests" in tables and "record_provenance" in tables and "directory_listings" in tables and {"staff_invitations", "genomic_result_documents", "data_principal_requests", "data_principal_request_events", *INDIA_ENGINEERING_TABLES} <= set(tables), tables
         with_b = [
             t
             for t in tables
@@ -1122,7 +1122,7 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0047: `knowledge_documents` and `knowledge_chunks` are read by both roles: two more
         # MIGRATION 0051: `staff_network_ranges` is read by both roles: one more
         # MIGRATION 0049: the four support tables are read by both roles: four more
-        assert readable == (73 if role == "web" else 72)  # MIGRATIONS 0057 and 0058: one more table each read by both roles; MIGRATION 0056 (staff alerts): one more table read by both roles; MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        assert readable == (75 if role == "web" else 74)  # MIGRATION 0060: two more tables read by both roles; MIGRATIONS 0057 and 0058: one more table each read by both roles; MIGRATION 0056 (staff alerts): one more table read by both roles; MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1820,8 +1820,10 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'patient_logins'"
             )
         }
-        for column in login_columns - {"auth_verified_at", "phone", "phone_verified_at"}:
+        # 0060: `guardian_id` (a guardian's login for a child, Rule 10) is written once, at creation, and updated by nobody
+        for column in login_columns - {"auth_verified_at", "phone", "phone_verified_at", "guardian_id"}:
             assert ("patient_logins", "r", column, "UPDATE") in held, column
+        assert ("patient_logins", "r", "guardian_id", "UPDATE") not in held
         assert ("patient_logins", "r", "auth_verified_at", "UPDATE") not in held
         assert ("patient_logins", "r", "phone", "UPDATE") not in held and ("patient_logins", "r", "phone_verified_at", "UPDATE") not in held  # 0042
         # MIGRATION 0024 (hospital onboarding): organisations -- column-level SELECT on everything but the operator-only columns, no INSERT, and UPDATE (disabled)
@@ -1927,6 +1929,13 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 or (privilege == "UPDATE" and attname in ("removed_by", "removed_at"))
             ):
                 continue  # MIGRATION 0055: a NEW table: both roles read and insert, and update the withdrawal columns only
+            if relname in ("data_contact_versions", "patient_erasures") and (
+                (attname is None and privilege in ("SELECT", "INSERT"))
+                or (relname == "patient_erasures" and privilege == "UPDATE" and attname in ("cancelled_by", "cancelled_at", "cancel_reason"))
+            ):
+                continue  # MIGRATION 0060: two NEW tables: both roles read and insert; only an erasure's cancellation columns change (completion is a definer function's)
+            if (relname, attname, privilege) == ("patient_logins", "guardian_id", "SELECT"):
+                continue  # MIGRATION 0060: a NEW column the request roles read (whose login is a guardian's); never updated
             if relname == "support_access_grants" and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (privilege == "UPDATE" and attname in ("ended_at", "ended_by_kind", "ended_by_user", "end_reason"))
@@ -1944,7 +1953,7 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 continue  # MIGRATION 0047 (Soma knowledge base): two NEW tables: both roles read and insert; only a document's approval columns change
             if (relname, attname, privilege) == ("orders", "cancellation_reason", "UPDATE"):
                 continue  # MIGRATION 0041: a NEW column (not in the snapshot): the reason is set by the cancellation, by the request and background roles
-            if relname == "patient_logins" and attname is not None and attname not in ("auth_verified_at", "phone", "phone_verified_at") and privilege == "UPDATE":
+            if relname == "patient_logins" and attname is not None and attname not in ("auth_verified_at", "phone", "phone_verified_at", "guardian_id") and privilege == "UPDATE":
                 continue  # V1 finding: the column-level replacement for the table-wide UPDATE (the mark is excluded: it IS an extra if present)
             extra.add((relname, attname, privilege))
         assert extra == set(), sorted(extra)

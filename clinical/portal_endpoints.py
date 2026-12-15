@@ -250,16 +250,28 @@ PORTAL_DATA_SUMMARY_SCOPE_NOTICE = (
 )
 
 
+class PortalActingAs(BaseModel):
+    """INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10): the session is a parent's or guardian's, acting for the child whose record
+    this is, until `until` (the day before the child's 18th birthday, or an earlier end of the guardian's authorisation)."""
+
+    kind: Literal["guardian"]
+    guardian_name: str
+    relationship: str
+    until: Optional[str] = None
+
+
 class PortalPatientResponse(BaseModel):
     """
     The patient's own record. NO IDENTIFIER IS ACCEPTED TO PRODUCE THIS, and
-    the fields are the whole of what a `patients` row holds.
+    the fields are the whole of what a `patients` row holds -- plus `acting_as`, which is about the SESSION: null for the patient's
+    own login, and who is acting for a guardian's login (migration 0060).
     """
 
     patient_id: str
     name: str
     dob: str
     sex: str
+    acting_as: Optional[PortalActingAs] = None
 
 
 class PortalStage(BaseModel):
@@ -617,11 +629,24 @@ def get_my_record(
         # reached here, are the same amount of information to give out.
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=GENERIC_AUTH_ERROR)
 
+    acting_as = None
+    if patient_session.acting_guardian_id is not None:
+        from clinical import india_privacy
+
+        acting_as = PortalActingAs(
+            kind="guardian",
+            guardian_name=patient_session.acting_guardian_name or "",
+            relationship=india_privacy.GUARDIAN_RELATIONSHIP_WORDS.get(
+                patient_session.acting_guardian_relationship or "", patient_session.acting_guardian_relationship or ""
+            ),
+            until=_iso(patient_session.acting_until),
+        )
     return PortalPatientResponse(
         patient_id=str(record["patient_id"]),
         name=record["name"],
         dob=record["dob"].isoformat(),
         sex=record["sex"],
+        acting_as=acting_as,
     )
 
 
@@ -937,6 +962,8 @@ class PortalConsentItem(BaseModel):
     recorded_at: str
     withdrawn_at: Optional[str] = None
     status: Literal["active", "withdrawn", "replaced"]
+    # INDIA PRIVACY (migration 0060): the version of the privacy notice the consent was given under; null for older consents
+    notice_version: Optional[str] = None
 
 
 def _iso(value) -> Optional[str]:
@@ -1000,6 +1027,7 @@ def list_my_consents(
             recorded_at=c["recorded_at"].isoformat(),
             withdrawn_at=_iso(c["withdrawn_at"]),
             status=c["status"],
+            notice_version=c.get("notice_version"),
         )
         for c in consents
     ]
@@ -1230,3 +1258,134 @@ def list_my_data_principal_requests(
     except (NotFoundError, AuthorizationError):
         raise _anonymous_refusal()
     return [_portal_dpr(r) for r in rows]
+
+
+# ─── INDIA PRIVACY (migration 0060): the data contact, the privacy notice, erasure, breach notices ───────────────────────────────
+# DPDP Rules 2025, Rules 9, 3, 8 and 7(1). Every route takes no patient identifier; a miss is the anonymous refusal, as everywhere here.
+
+
+class PortalDataContact(BaseModel):
+    """Rule 9: the person at the hospital who answers questions about how the patient's data is used."""
+
+    name: str
+    title: str
+    email: str
+    phone: Optional[str] = None
+    address: Optional[str] = None
+    updated_at: str
+
+
+class PortalDataContactResponse(BaseModel):
+    contact: Optional[PortalDataContact] = None
+
+
+@router.get(
+    "/me/data-contact",
+    response_model=PortalDataContactResponse,
+    summary="Who to ask about how the patient's data is used (null until the hospital publishes a contact)",
+)
+def get_my_data_contact(
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalDataContactResponse:
+    try:
+        contact = dao.get_my_data_contact(patient_session, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    if contact is None:
+        return PortalDataContactResponse(contact=None)
+    return PortalDataContactResponse(contact=PortalDataContact(**{**contact, "updated_at": contact["updated_at"].isoformat()}))
+
+
+class PortalConsentNotice(BaseModel):
+    """The privacy notice in force: the one a consent recorded now is given under (its version is on each consent)."""
+
+    version: str
+    text: str
+    effective_from: str
+
+
+@router.get("/me/consent-notice", response_model=PortalConsentNotice, summary="The privacy notice consents are recorded under")
+def get_my_consent_notice(
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalConsentNotice:
+    try:
+        notice = dao.get_my_consent_notice(patient_session, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    return PortalConsentNotice(version=notice["version"], text=notice["text"], effective_from=notice["effective_from"].isoformat())
+
+
+class PortalErasure(BaseModel):
+    """An approved request to delete the patient's information: when it takes effect, and what is deleted and what is kept."""
+
+    state: Literal["scheduled", "cancelled", "completed"]
+    approved_at: str
+    delete_after: str
+    what_is_deleted: List[str]
+    what_is_kept: List[str]
+
+
+class PortalErasureResponse(BaseModel):
+    erasure: Optional[PortalErasure] = None
+
+
+@router.get(
+    "/me/erasure",
+    response_model=PortalErasureResponse,
+    summary="The patient's approved erasure, if any: when it happens, what is deleted and what is kept",
+)
+def get_my_erasure(
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalErasureResponse:
+    try:
+        erasure = dao.get_my_erasure(patient_session, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    if erasure is None:
+        return PortalErasureResponse(erasure=None)
+    return PortalErasureResponse(
+        erasure=PortalErasure(
+            state=erasure["state"],
+            approved_at=erasure["approved_at"].isoformat(),
+            delete_after=erasure["delete_after"].isoformat(),
+            what_is_deleted=erasure["what_is_deleted"],
+            what_is_kept=erasure["what_is_kept"],
+        )
+    )
+
+
+class PortalBreachNotice(BaseModel):
+    """Rule 7(1): a notice the hospital gave the patient about a breach that affected their data, in the approved words."""
+
+    notice_id: str
+    sent_at: str
+    description: str
+    consequences: str
+    mitigation: str
+    safety_measures: str
+    contact: str
+
+
+class PortalBreachNotices(BaseModel):
+    notices: List[PortalBreachNotice]
+
+
+@router.get("/me/breach-notices", response_model=PortalBreachNotices, summary="Notices about data breaches that affected the patient")
+def list_my_breach_notices(
+    request: Request,
+    patient_session: PatientSession = Depends(_get_patient_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PortalBreachNotices:
+    try:
+        rows = dao.list_my_breach_notices(patient_session, correlation_id=_correlation_id(request))
+    except (NotFoundError, AuthorizationError):
+        raise _anonymous_refusal()
+    return PortalBreachNotices(
+        notices=[PortalBreachNotice(**{**r, "notice_id": str(r["notice_id"]), "sent_at": r["sent_at"].isoformat()}) for r in rows]
+    )

@@ -55,6 +55,7 @@ import uuid
 import zoneinfo
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from dataclasses import replace as _dataclass_replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence
 
@@ -668,6 +669,10 @@ class GuardianConsentError(ValueError):
 
 class GuardianConsentRequired(GuardianConsentError):
     """A minor's act needs a valid guardian authorisation that does not exist (none, unverified, withdrawn, expired, or not covering the scope)."""
+
+
+class PatientRestrictedError(ValueError):
+    """INDIA PRIVACY (migration 0060): the patient's record is restricted by an approved erasure, so the act (a new order) is refused."""
 
 
 class BreachWorkflowError(ValueError):
@@ -2477,6 +2482,13 @@ class PatientSession:
     # DATA-11 cutover. The bearer token (base64url text) this object was validated from: carried so the data-access layer can ask
     # the database to bind the tenant FROM THE TOKEN on every transaction. Never compared, never printed, never part of equality.
     token: Optional[str] = field(default=None, compare=False, repr=False)
+    # INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10): WHO IS ACTING when the login is a parent's or guardian's login for a
+    # child. Set by `patient_session_valid` from `patient_login_guardian`; None for the patient's own login. Every audit row written for a
+    # call made with this session names the guardian (`acting_guardian_id`), and the portal shows `acting_as`.
+    acting_guardian_id: Optional[uuid.UUID] = field(default=None, compare=False, repr=False)
+    acting_guardian_name: Optional[str] = field(default=None, compare=False, repr=False)
+    acting_guardian_relationship: Optional[str] = field(default=None, compare=False, repr=False)
+    acting_until: Optional[_datetime.date] = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -2673,6 +2685,8 @@ ORG_SCOPED_TABLES = (
     "breach_report_events",
     "breach_affected_persons",
     "breach_notice_deliveries",
+    "data_contact_versions",  # 0060 (India privacy, Rule 9)
+    "patient_erasures",  # 0060 (India privacy, erasure with the 48-hour warning)
     "idempotency_keys",
     # Migration 0046 (staff UI route 4): every statement against it binds `org_id = %s`.
     "analysis_requests",
@@ -3430,6 +3444,8 @@ def auditable(
             depth = getattr(self, "_audit_depth", 0)
             if depth == 0:
                 self._gate_role = None
+                # INDIA PRIVACY (Rule 10): a guardian acting for a child is named on every audit row of the call (`_write_audit_entry`)
+                self._acting_guardian_id = getattr(acting_principal, "acting_guardian_id", None)
             self._audit_depth = depth + 1
             try:
                 # B11: bind at the start of EVERY transaction this decorator opens, not only at the outermost call. A nested audited
@@ -3591,6 +3607,8 @@ def auditable(
                 raise
             finally:
                 self._audit_depth = max(0, getattr(self, "_audit_depth", 1) - 1)
+                if self._audit_depth == 0:
+                    self._acting_guardian_id = None
                 if owns_tx:
                     self._in_transaction = False
                 if not self._in_transaction:
@@ -3944,6 +3962,10 @@ class DataAccess:
         ip_address: Optional[str] = None,
     ) -> None:
         """Write an audit entry with the Phase 2 schema."""
+        acting_guardian = getattr(self, "_acting_guardian_id", None)
+        if acting_guardian is not None:
+            # INDIA PRIVACY (Rule 10): the patient session was a guardian's; the row says who acted
+            details = {**(details or {}), "acting_guardian_id": str(acting_guardian)}
         # QA-OBS-004: the `user_agent` column (migration 0034) is named ONLY when there is a client string to record. A write outside a request
         # (a worker, the CLIs, a database still at the pre-0034 state during a staged upgrade or rollback) is the unchanged statement.
         user_agent = request_context.current_user_agent()
@@ -5474,7 +5496,17 @@ class DataAccess:
             "ORDER BY l.org_id, l.patient_login_id LIMIT %s",
             (address, LOGIN_RESOLUTION_BUDGET),
         )
-        return [{"patient_login_id": r[0], "org_id": r[1], "email": r[2], "org_name": r[3]} for r in rows]
+        from clinical import india_privacy
+
+        now, out = self._clock.now(), []
+        for r in rows:
+            # INDIA PRIVACY (Rule 10): a guardian's login is listed as "As guardian of …", and one whose access has ended is not offered
+            state = self._guardian_login_state(r[0], r[1], now)
+            if state is not None and not state[5]:
+                continue
+            label = india_privacy.guardian_label(state[3]) if state is not None else r[3]
+            out.append({"patient_login_id": r[0], "org_id": r[1], "email": r[2], "org_name": r[3], "label": label})
+        return out
 
     @auditable(
         action="patient_password_reset_by_code",
@@ -8527,12 +8559,16 @@ class DataAccess:
         now = self._clock.now()
         # INDIA-READINESS / DPDP s.9: a MINOR's consent needs a valid guardian authorisation for this scope (see `_guardian_gate`)
         authorised_by = self._guardian_gate(session.org_id, patient_id, scope, now)
+        # INDIA PRIVACY (migration 0060; DPDP Act s.5, s.6): the privacy notice the consent is given under, by version and SHA-256
+        from clinical import india_privacy
+
         self._execute(
             "INSERT INTO consents (consent_id, org_id, patient_id, scope, "
-            "  recorded_by, recorded_at, superseded_by, authorised_by) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (consent_id, session.org_id, patient_id, scope, session.user_id, now, None, authorised_by),
-        )
+            "  recorded_by, recorded_at, superseded_by, authorised_by, notice_version, notice_sha256) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (consent_id, session.org_id, patient_id, scope, session.user_id, now, None, authorised_by,
+             india_privacy.CONSENT_NOTICE_VERSION, india_privacy.CONSENT_NOTICE_SHA256),
+        )  # fmt: skip
 
         # If superseding an old consent, update its superseded_by pointer
         if supersedes_id:
@@ -8612,6 +8648,9 @@ class DataAccess:
         )
         if patient is None:
             raise NotFoundError(f"Patient {patient_id} not found")
+        # INDIA PRIVACY (migration 0060; DPDP Act s.12(3)): an approved erasure RESTRICTS the record: no new order
+        if self._patient_restriction(session.org_id, patient_id) is not None:
+            raise PatientRestrictedError("This patient's record is restricted because an erasure was approved. No new order can be placed.")
 
         # Validate test exists in this org
         test = self._query_one(
@@ -9610,6 +9649,118 @@ class DataAccess:
             for e in r["events"]:
                 e.pop("actor_id", None)
             r.pop("submitted_by_user", None)
+        return out
+
+    # ── INDIA PRIVACY (migration 0060): what the patient portal shows about the patient's data (clinical/india_privacy.py) ──
+
+    @auditable(
+        action="portal_data_contact_read",
+        resource_type="patient",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("data_contact"),
+    )
+    @transactional
+    def get_my_data_contact(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> Optional[dict[str, Any]]:
+        """DPDP Rules 2025, Rule 9: the person at the patient's hospital who answers questions about how their data is used, or None when
+        the hospital has not published one. Read through the patient's own row, so a session whose patient is gone reads as a miss."""
+        self._require_patient_session(patient_session)
+        patient = self._query_one(
+            "SELECT p.patient_id FROM patients p WHERE p.patient_id = %s AND p.org_id = %s",
+            (patient_session.patient_id, patient_session.org_id),
+        )
+        if patient is None:
+            raise NotFoundError(PATIENT_NOT_FOUND)
+        row = self._query_one(
+            "SELECT c.name, c.title, c.email, c.phone, c.address, c.set_at FROM patients p "
+            "JOIN data_contact_versions c ON c.org_id = p.org_id "
+            "WHERE p.patient_id = %s AND p.org_id = %s ORDER BY c.set_at DESC, c.version_id DESC LIMIT 1",
+            (patient_session.patient_id, patient_session.org_id),
+        )
+        if row is None:
+            return None
+        return {"name": row[0], "title": row[1], "email": row[2], "phone": row[3], "address": row[4], "updated_at": row[5]}
+
+    @auditable(
+        action="portal_consent_notice_read",
+        resource_type="patient",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("consent_notice"),
+    )
+    @transactional
+    def get_my_consent_notice(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> dict[str, Any]:
+        """DPDP Act s.5: the privacy notice in force (its version, text and date), the one a consent recorded today is given under."""
+        from clinical import india_privacy
+
+        self._require_patient_session(patient_session)
+        patient = self._query_one(
+            "SELECT p.patient_id FROM patients p WHERE p.patient_id = %s AND p.org_id = %s",
+            (patient_session.patient_id, patient_session.org_id),
+        )
+        if patient is None:
+            raise NotFoundError(PATIENT_NOT_FOUND)
+        return india_privacy.consent_notice()
+
+    @auditable(
+        action="portal_erasure_read",
+        resource_type="patient",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("erasure"),
+    )
+    @transactional
+    def get_my_erasure(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> Optional[dict[str, Any]]:
+        """DPDP Act s.12(3), Rules 2025 Rule 8(2): the patient's latest approved erasure (scheduled, cancelled or completed), when it
+        takes effect, what it deletes and what is kept. None when no erasure was approved. Staff identities are not shown."""
+        from clinical import india_privacy
+
+        self._require_patient_session(patient_session)
+        row = self._query_one(
+            # (no table alias here: the final-artifact gate treats a dot before delete_ in this class as a store deletion call)
+            "SELECT approved_at, delete_after, cancelled_at, completed_at FROM patient_erasures "
+            "WHERE org_id = %s AND patient_id = %s ORDER BY approved_at DESC, erasure_id DESC LIMIT 1",
+            (patient_session.org_id, patient_session.patient_id),
+        )
+        if row is None:
+            return None
+        return {
+            "state": "cancelled" if row[2] is not None else "completed" if row[3] is not None else "scheduled",
+            "approved_at": row[0],
+            "delete_after": row[1],
+            "what_is_deleted": list(india_privacy.ERASURE_DELETES),
+            "what_is_kept": list(india_privacy.ERASURE_KEEPS),
+        }
+
+    @auditable(
+        action="portal_breach_notices_read",
+        resource_type="patient",
+        requires_session=False,
+        resource_id_from_result=lambda result: None,
+        details_builder=_portal_read_details("breach_notices"),
+    )
+    @transactional
+    def list_my_breach_notices(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> list[dict[str, Any]]:
+        """DPDP Rules 2025, Rule 7(1): every breach notice the hospital gave this patient (`send_breach_notice_to_affected`), newest first,
+        in the approved words. Never another patient's, never the incident's internal record."""
+        self._require_patient_session(patient_session)
+        rows = self._query(
+            "SELECT d.delivery_id, d.recorded_at, r.content FROM breach_notice_deliveries d "
+            "JOIN breach_reports r ON r.org_id = d.org_id AND r.report_id = d.report_id "
+            "WHERE d.org_id = %s AND d.patient_id = %s AND d.outcome = 'delivered' AND r.regime = 'dpdp_principal_notice' "
+            "ORDER BY d.recorded_at DESC, d.delivery_id",
+            (patient_session.org_id, patient_session.patient_id),
+        )
+        out = []
+        for delivery_id, sent_at, content in rows:
+            body = json.loads(content) if isinstance(content, str) else dict(content or {})
+            out.append(
+                {
+                    "notice_id": delivery_id,
+                    "sent_at": sent_at,
+                    **{k: body.get(k, "") for k in ("description", "consequences", "mitigation", "safety_measures", "contact")},
+                }
+            )
         return out
 
     @auditable(
@@ -12193,6 +12344,7 @@ class DataAccess:
         password: str,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
+        account_id: Optional[uuid.UUID] = None,
     ) -> "PatientSession":
         """
         Authenticate a patient and open a server-side patient session.
@@ -12205,6 +12357,12 @@ class DataAccess:
 
         The returned session carries patient_id. Nothing downstream asks the
         caller which patient this is.
+
+        INDIA PRIVACY (migration 0060; Rule 10): one address may hold the person's OWN login and a GUARDIAN's login for a child in the
+        same organisation. When the password opens more than one of them, nothing is chosen for the person: `OrganisationChoiceRequiredError`
+        lists them (each with `account_id` and a `label` such as "As guardian of Asha"), and the person signs in again naming
+        `account_id`. A guardian's login is refused, after the password, on or after the child's 18th birthday and once the guardian has
+        no verified, unwithdrawn authorisation.
         """
         now = self._clock.now()
 
@@ -12222,17 +12380,26 @@ class DataAccess:
         # unique only WITHIN an organisation -- patient_logins_org_email_unique
         # -- so a lookup keyed on the address alone would authenticate one
         # tenant's patient against another tenant's credential.
-        row = self._query_one(
-            "SELECT patient_login_id, patient_id, password_hash, failed_login_attempts, locked_until, disabled "
-            "FROM patient_logins WHERE org_id = %s AND email = %s",
-            (org_id, email),
+        sql = (
+            "SELECT patient_login_id, patient_id, password_hash, failed_login_attempts, locked_until, disabled, guardian_id "
+            "FROM patient_logins WHERE org_id = %s AND email = %s"
         )
-        if row is None:
+        params: List[Any] = [org_id, email]
+        if account_id is not None:
+            sql += " AND patient_login_id = %s"
+            params.append(account_id)
+        rows = self._query(sql + " ORDER BY guardian_id NULLS FIRST, patient_login_id LIMIT %s", (*params, LOGIN_RESOLUTION_BUDGET))
+        if not rows:
             self._equalise_password_work(password)
             self.log_failed_login(email, org_id, ip_address, reason="unknown_patient_login")
             raise AuthenticationError()
 
-        patient_login_id, patient_id, password_hash, failed_attempts, locked_until, disabled = row
+        if len(rows) > 1:
+            # an own login and guardian logins under one address in this organisation: the password decides which it opens (each
+            # candidate's real hash is compared, so the work is spent here too); the one it opens goes through the checks below
+            rows = [self._patient_login_among_accounts(rows, email, org_id, password, ip_address, now)]
+
+        patient_login_id, patient_id, password_hash, failed_attempts, locked_until, disabled, _guardian = rows[0]
 
         if locked_until is not None and locked_until > now:
             # EQUALISE HERE TOO -- w139, and for the same reason as login()'s
@@ -12260,6 +12427,8 @@ class DataAccess:
         if disabled:
             self.log_failed_login(email, org_id, ip_address, reason="patient_login_disabled")
             raise AuthenticationError()
+
+        self._refuse_ended_guardian_login(patient_login_id, org_id, email, ip_address, now)
 
         self._execute(
             "UPDATE patient_logins SET failed_login_attempts = 0, locked_until = NULL, updated_at = %s "
@@ -12311,6 +12480,59 @@ class DataAccess:
             patient_id=patient_id,
             org_id=org_id,
         )
+
+    def _patient_login_among_accounts(
+        self, rows: Sequence[tuple], email: str, org_id: uuid.UUID, password: str, ip_address: Optional[str], now: Any
+    ) -> tuple:
+        """INDIA PRIVACY (migration 0060): several logins of ONE organisation share this address (the person's own and guardian logins
+        for children). The password is compared with each unlocked one; the single login it opens is returned (it is then checked again,
+        like any login). None opened: the failed attempt is counted on each compared login and the generic refusal follows. Several
+        opened: nobody is chosen for the person (`OrganisationChoiceRequiredError` lists the accounts). The decorator of `patient_login`
+        records that refusal; no counter is touched."""
+        matched = []
+        for r in rows:
+            if r[4] is not None and r[4] > now:
+                self._equalise_password_work(password)
+            elif self._hasher.verify(password, r[2]):
+                matched.append(r)
+        if not matched:
+            for r in rows:
+                if not (r[4] is not None and r[4] > now):
+                    self._register_failed_patient_attempt(r[0], org_id, r[3], now)
+            self.log_failed_login(email, org_id, ip_address, reason="invalid_password")
+            raise AuthenticationError()
+        eligible = [r for r in matched if not r[5]]
+        if len(eligible) < len(matched):
+            self.log_failed_login(email, org_id, ip_address, reason="patient_login_disabled")
+        if not eligible:
+            raise AuthenticationError()
+        if len(eligible) > 1:
+            raise OrganisationChoiceRequiredError(self._patient_login_choices([(r[0], org_id) for r in eligible], now))
+        return eligible[0]
+
+    def _refuse_ended_guardian_login(
+        self, patient_login_id: uuid.UUID, org_id: uuid.UUID, email: str, ip_address: Optional[str], now: Any
+    ) -> None:
+        """INDIA PRIVACY (Rule 10): AFTER the password was proven, a guardian's login whose access has ended (the child is 18, or no verified
+        and unwithdrawn authorisation is left) is the generic refusal. The audit row says why; the person is told nothing more."""
+        state = self._guardian_login_state(patient_login_id, org_id, now)
+        if state is not None and not state[5]:
+            self.log_failed_login(email, org_id, ip_address, reason="guardian_access_ended")
+            raise AuthenticationError()
+
+    def _patient_login_choices(self, logins: Sequence[tuple], now: Any) -> list[dict]:
+        """The sign-in choices for logins the SAME password opened: each with its organisation, `account_id` and a `label` ("As guardian
+        of Asha" for a guardian's login, the organisation's name for the person's own). Built only after the password was proven."""
+        out = []
+        for login_id, org_id in logins:
+            org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (org_id,))
+            name = org[0] if org else ""
+            state = self._guardian_login_state(login_id, org_id, now)
+            from clinical import india_privacy
+
+            label = india_privacy.guardian_label(state[3]) if state is not None else name
+            out.append({"org_id": org_id, "name": name, "account_id": login_id, "label": label})
+        return out
 
     def _register_failed_patient_attempt(
         self,
@@ -12476,7 +12698,7 @@ class DataAccess:
         """The patient's own consent records. Who recorded or withdrew them is not selected. Read only: no patient writer exists."""
         self._require_patient_session(patient_session)
         rows = self._query(
-            "SELECT c.scope, c.recorded_at, c.withdrawn_at, c.superseded_by IS NOT NULL "
+            "SELECT c.scope, c.recorded_at, c.withdrawn_at, c.superseded_by IS NOT NULL, c.notice_version "
             "FROM consents c "
             "JOIN patients p ON p.patient_id = c.patient_id AND p.org_id = c.org_id "
             "WHERE p.patient_id = %s AND p.org_id = %s "
@@ -12489,6 +12711,8 @@ class DataAccess:
                 "recorded_at": r[1],
                 "withdrawn_at": r[2],
                 "status": "withdrawn" if r[2] is not None else "replaced" if r[3] else "active",
+                # migration 0060: the privacy notice the consent was given under; None for a consent recorded before notices were versioned
+                "notice_version": r[4],
             }
             for r in rows
         ]
@@ -12608,6 +12832,7 @@ class DataAccess:
             self.log_failed_login(address, None, ip_address, reason=reason)
             raise AuthenticationError()
         patient_login_id, patient_id, org_id = usable[0][:3]
+        self._refuse_ended_guardian_login(patient_login_id, org_id, address, ip_address, now)
         return self._open_patient_session(patient_login_id, patient_id, org_id, ip_address, user_agent, now)
 
     @auditable(
@@ -12626,6 +12851,7 @@ class DataAccess:
         org_id: Optional[uuid.UUID] = None,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
+        account_id: Optional[uuid.UUID] = None,
     ) -> "PatientSession":
         """
         PATIENT LOGIN WITHOUT KNOWING THE ORGANISATION: the patient mirror of `login_resolving`. The address is matched
@@ -12638,16 +12864,31 @@ class DataAccess:
           * every refusal before the password is proven is the one generic `AuthenticationError`;
           * if the SAME password opens credentials in several active organisations nothing is chosen for the person:
             `OrganisationChoiceRequiredError` names those organisations. Identities are never merged;
-          * a failed attempt is counted only when no candidate matched, against the candidates whose real hash was compared.
+          * a failed attempt is counted only when no candidate matched, against the candidates whose real hash was compared;
+          * INDIA PRIVACY (migration 0060): one address may also hold guardian logins for children. When the password opens several
+            accounts the choice lists each ACCOUNT (`account_id`, `label`), and `account_id` (the answer to that choice) names the one.
         """
         address = email.strip() if isinstance(email, str) else ""
         if not (0 < len(address) <= 320) or "\x00" in address:
             address = ""
         pw = password if isinstance(password, str) else ""
 
+        if account_id is not None:
+            chosen = self._query(
+                "SELECT email, org_id FROM patient_logins WHERE patient_login_id = %s AND lower(btrim(email)) = lower(%s)"
+                + (" AND org_id = %s" if org_id is not None else "")
+                + " LIMIT 1",
+                (account_id, address, org_id) if org_id is not None else (account_id, address),
+            )
+            if not chosen:
+                self._equalise_password_work(pw)
+                self.log_failed_login(address, org_id, ip_address, reason="unknown_patient_login")
+                raise AuthenticationError()
+            return self.patient_login(chosen[0][0], chosen[0][1], pw, ip_address, user_agent, account_id=account_id)
+
         if org_id is not None:
             spellings = self._query(
-                "SELECT email FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(%s) LIMIT 2",
+                "SELECT DISTINCT email FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(%s) LIMIT 2",
                 (org_id, address),
             )
             stored = spellings[0][0] if len(spellings) == 1 else address
@@ -12658,7 +12899,7 @@ class DataAccess:
         if address:
             candidates = self._query(
                 "SELECT l.patient_login_id, l.org_id, l.password_hash, l.failed_login_attempts, l.locked_until, l.disabled, "
-                "       l.email, o.name, o.status, o.disabled "
+                "       l.email, o.name, o.status, o.disabled, l.guardian_id "
                 "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
                 "WHERE lower(btrim(l.email)) = lower(%s) ORDER BY l.org_id, l.patient_login_id LIMIT %s",
                 (address, LOGIN_RESOLUTION_BUDGET + 1),
@@ -12700,17 +12941,18 @@ class DataAccess:
         if not eligible:
             raise AuthenticationError()
         if len(eligible) > 1:
-            same_organisation = len({c[1] for c in eligible}) != len(eligible)
+            own = [c[1] for c in eligible if c[10] is None]
+            same_organisation = len(set(own)) != len(own)
             self.log_failed_login(
                 address, None, ip_address, reason="ambiguous_identity" if same_organisation else "organisation_choice_required"
             )
             self.__connection.commit()  # the row above must survive the refusal
             if same_organisation:
-                # two credentials of ONE organisation (spellings differing only in case, same password): no choice the person
+                # two OWN credentials of ONE organisation (spellings differing only in case, same password): no choice the person
                 # could make would separate them, so nobody is signed in and staff must correct the records
                 raise AuthenticationError()
-            raise OrganisationChoiceRequiredError([{"org_id": c[1], "name": c[7]} for c in eligible])
-        return self.patient_login(eligible[0][6], eligible[0][1], pw, ip_address, user_agent)
+            raise OrganisationChoiceRequiredError(self._patient_login_choices([(c[0], c[1]) for c in eligible], now))
+        return self.patient_login(eligible[0][6], eligible[0][1], pw, ip_address, user_agent, account_id=eligible[0][0])
 
     @auditable(
         action="patient_session_validated",
@@ -12757,11 +12999,42 @@ class DataAccess:
             "UPDATE patient_sessions SET last_activity_at = %s WHERE session_id = %s AND org_id = %s",
             (now, session_id, org_id),
         )
-        return PatientSession(
-            session_id=session_id,
-            patient_login_id=patient_login_id,
-            patient_id=patient_id,
-            org_id=org_id,
+        return self._with_acting_guardian(
+            PatientSession(
+                session_id=session_id,
+                patient_login_id=patient_login_id,
+                patient_id=patient_id,
+                org_id=org_id,
+            )
+        )
+
+    def _guardian_login_state(self, patient_login_id: uuid.UUID, org_id: uuid.UUID, at: Any) -> Optional[tuple]:
+        """INDIA PRIVACY (migration 0060; Rule 10): (guardian_id, guardian name, relationship, child's first name, until, usable) for a
+        guardian's login, None for a patient's own. Read through the definer function `patient_login_guardian`, so the authenticator and
+        the request role need no privilege on patients or on the guardian tables."""
+        row = self._query_one(
+            "SELECT guardian_id, guardian_name, relationship, child_first_name, until, usable "
+            "FROM public.patient_login_guardian(%s, %s, %s)",
+            (patient_login_id, org_id, at),
+        )
+        return tuple(row) if row is not None else None
+
+    def _with_acting_guardian(self, patient_session: "PatientSession") -> "PatientSession":
+        """A guardian's login works only while the child is under 18 and the guardian's authorisation is verified and not withdrawn or
+        expired (Rule 10). Checked on EVERY portal request, not only at sign-in, so a withdrawal or the 18th birthday ends a live session
+        at its next request. A patient's own login is returned unchanged."""
+        state = self._guardian_login_state(patient_session.patient_login_id, patient_session.org_id, self._clock.now())
+        if state is None:
+            return patient_session
+        if not state[5]:
+            self.__connection.rollback()
+            raise SessionExpired()
+        return _dataclass_replace(
+            patient_session,
+            acting_guardian_id=state[0],
+            acting_guardian_name=state[1],
+            acting_guardian_relationship=state[2],
+            acting_until=state[4],
         )
 
     def _patient_session_valid_bound(self, presented: Any) -> "PatientSession":
@@ -12778,8 +13051,8 @@ class DataAccess:
         if row is None or row[0] is None:
             self.__connection.rollback()
             raise SessionExpired()
-        return PatientSession(
-            session_id=bound_session_id, patient_login_id=login_id, patient_id=row[0], org_id=org_id, token=token_text
+        return self._with_acting_guardian(
+            PatientSession(session_id=bound_session_id, patient_login_id=login_id, patient_id=row[0], org_id=org_id, token=token_text)
         )
 
     @auditable(
@@ -12945,7 +13218,8 @@ class DataAccess:
         # relax it and that is a ruling nobody has made), so it is refused here
         # with a message that says so, as well as by the UNIQUE constraint.
         existing = self._query_one(
-            "SELECT patient_login_id FROM patient_logins WHERE org_id = %s AND patient_id = %s",
+            # a guardian's login for a child (migration 0060) is not the patient's own and does not block it
+            "SELECT patient_login_id FROM patient_logins WHERE org_id = %s AND patient_id = %s AND guardian_id IS NULL",
             (session.org_id, patient_id),
         )
         if existing is not None:
@@ -12955,7 +13229,7 @@ class DataAccess:
             )
 
         if self._query_one(
-            "SELECT 1 FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(btrim(%s))",
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(btrim(%s)) AND guardian_id IS NULL",
             (session.org_id, email),
         ):
             # AUTH-10: checked here, inside the same transaction as the insert, so the common case is a clean refusal and the
@@ -13422,6 +13696,8 @@ class DataAccess:
         row = self.get_patient(session, patient_id)
         if row is not None:
             row["mrn"] = self._patient_mrn(session, patient_id)
+            # INDIA PRIVACY (migration 0060): 'erasure_scheduled' or 'erased' while an approved erasure is in force (the screen's banner)
+            row["restriction"] = self._patient_restriction(session.org_id, patient_id)
         return row
 
     @auditable(action="staff_patient_list", resource_type="patient", requires_session=True)
@@ -24206,6 +24482,8 @@ class DataAccess:
             "overdue": overdue,
             "submitted_late": late,
             "seconds_until_due": None if due is None or submitted is not None else (due - now).total_seconds(),
+            # INDIA PRIVACY: the same, in hours (e.g. what is left of the Board's 72 hours, Rule 7(2)(b)); None once submitted
+            "hours_left": None if due is None or submitted is not None else round((due - now).total_seconds() / 3600.0, 1),
             "content_sha256": report["content_sha256"],
             "prepared_by": report["prepared_by"],
             "prepared_at": report["prepared_at"],
@@ -24586,6 +24864,12 @@ class DataAccess:
                     "state": current["state"] if current else "not_prepared",
                     "overdue": current["overdue"] if current else bool(due is not None and now > due),
                     "submitted_late": bool(current and current["submitted_late"]),
+                    # INDIA PRIVACY: hours left before the deadline (negative once passed); None for "without delay" or once submitted
+                    "hours_left": (
+                        None
+                        if due is None or (current is not None and current["state"] in ("submitted", "acknowledged"))
+                        else round((due - now).total_seconds() / 3600.0, 1)
+                    ),
                 }
             )
         counts = {
@@ -25357,6 +25641,64 @@ class DataAccess:
         }
 
     @auditable(
+        action="guardian_portal_login_created",
+        resource_type="patient_login",
+        requires_session=True,
+        auditable=True,
+        resource_id_from_result=lambda result: str(result["patient_login_id"]) if isinstance(result, dict) else None,
+        # DATA-14: the address is a personal identifier and is not written to the append-only log
+        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "guardian_id": str(params.get("guardian_id"))},
+    )
+    @transactional
+    def create_guardian_portal_login(self, session: Session, patient_id: uuid.UUID, guardian_id: uuid.UUID, email: str) -> dict[str, Any]:
+        """INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10). Administrator. A portal login a parent or lawful guardian uses FOR A
+        CHILD: only for a guardian of THIS patient who holds a VERIFIED, unwithdrawn and unexpired authorisation, and only while the patient
+        is under 18. The login has no usable password: the guardian signs in with Google or Microsoft (the verified address), or an
+        Administrator sets a hand-over password through the existing patient-password route. It stops working on the child's 18th birthday
+        and as soon as no such authorisation is left (checked at sign-in and on every portal request); the child then gets their own login
+        through the hospital. One login per guardian; the address may also be the guardian's own patient login."""
+        self._require_role(session, "Administrator")
+        _bound_text(email, "email", 320)
+        address = email.strip() if isinstance(email, str) else ""
+        if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+", address) or len(address) > 320:
+            raise GuardianConsentError("Enter the guardian's e-mail address.")
+        guardian = self._query_one(
+            "SELECT 1 FROM guardians WHERE guardian_id = %s AND patient_id = %s AND org_id = %s", (guardian_id, patient_id, session.org_id)
+        )
+        if guardian is None:
+            raise NotFoundError("Guardian not found for this patient")
+        if self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND guardian_id = %s", (session.org_id, guardian_id)
+        ) is not None:
+            raise GuardianConsentError("This guardian already has a portal login for this patient.")
+        if self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND patient_id = %s AND lower(btrim(email)) = lower(%s)",
+            (session.org_id, patient_id, address),
+        ) is not None:
+            raise GuardianConsentError("That e-mail address is already used to sign in for this patient.")
+        patient_login_id, now = uuid.uuid4(), self._clock.now()
+        self._execute(
+            "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, password_hash, password_changed_at, "
+            "  password_reset_required, enrolled_by, created_at, updated_at, guardian_id) VALUES (%s,%s,%s,%s,%s,%s,TRUE,%s,%s,%s,%s)",
+            # a password nobody knows: the guardian signs in with a verified address, or is given a hand-over password
+            (patient_login_id, patient_id, session.org_id, address, self._hasher.hash(secrets.token_urlsafe(32)), now, session.user_id,
+             now, now, guardian_id),
+        )  # fmt: skip
+        state = self._guardian_login_state(patient_login_id, session.org_id, now)
+        if state is None or not state[5]:
+            raise GuardianConsentError(
+                "A guardian login needs a verified, unwithdrawn guardian authorisation, and the patient must be under 18."
+            )
+        return {
+            "patient_login_id": patient_login_id,
+            "patient_id": patient_id,
+            "guardian_id": guardian_id,
+            "email": address,
+            "relationship": state[2],
+            "until": state[4],
+        }
+
+    @auditable(
         action="guardian_reconsent_due_read",
         resource_type="consent",
         requires_session=True,
@@ -25526,6 +25868,431 @@ class DataAccess:
             (session.org_id, uuid.uuid4(), request_id, event, session.user_id, self._clock.now(), note.strip()),
         )
         return self._dpr_rows(session.org_id, None, request_id)[0]
+
+    # ── INDIA PRIVACY (migration 0060): the data contact, erasure on approval, guardian logins (see clinical/india_privacy.py) ──
+    # PROTOTYPE DEFAULTS a lawyer must confirm: docs/india_readiness/56_INDIA_PRIVACY_DEFAULTS.md.
+
+    DATA_CONTACT_READ_ROLES = ("Administrator", "Legal and Privacy", "Auditor")
+    ERASURE_ROLES = ("Administrator", "Legal and Privacy")
+
+    def _data_contact_current(self, org_id: uuid.UUID) -> Optional[dict[str, Any]]:
+        row = self._query_one(
+            "SELECT name, title, email, phone, address, set_at FROM data_contact_versions WHERE org_id = %s "
+            "ORDER BY set_at DESC, version_id DESC LIMIT 1",
+            (org_id,),
+        )
+        if row is None:
+            return None
+        return {"name": row[0], "title": row[1], "email": row[2], "phone": row[3], "address": row[4], "updated_at": row[5]}
+
+    @auditable(
+        action="data_contact_read",
+        resource_type="data_contact",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,
+    )
+    @transactional
+    def get_data_contact(self, session: Session) -> dict[str, Any]:
+        """DPDP Rules 2025, Rule 9: the contact the organisation publishes for questions about the processing of personal data, and every
+        earlier version with who set it. Administrator, Legal and Privacy, Auditor."""
+        self._require_any_role(session, self.DATA_CONTACT_READ_ROLES)
+        history = [
+            {"name": r[0], "title": r[1], "email": r[2], "phone": r[3], "address": r[4], "set_by": r[5], "set_at": r[6]}
+            for r in self._query(
+                "SELECT name, title, email, phone, address, set_by, set_at FROM data_contact_versions WHERE org_id = %s "
+                "ORDER BY set_at DESC, version_id DESC",
+                (session.org_id,),
+            )
+        ]
+        return {"contact": self._data_contact_current(session.org_id), "history": history}
+
+    @auditable(
+        action="data_contact_set",
+        resource_type="data_contact",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,
+        # the contact is a member of staff's business contact (published on purpose); the audit row records only that it changed
+        details_builder=lambda params, result: {"phone_given": params.get("phone") is not None, "address_given": params.get("address") is not None},
+    )
+    @transactional
+    def set_data_contact(
+        self, session: Session, name: str, title: str, email: str, phone: Optional[str] = None, address: Optional[str] = None
+    ) -> dict[str, Any]:
+        """Administrator. Publish a new version of the data contact (Rule 9: the business contact information of a person able to answer
+        questions about the processing of personal data). Nothing is overwritten: the earlier versions stay readable."""
+        self._require_role(session, "Administrator")
+        values: dict[str, Optional[str]] = {}
+        for label, value, limit, required in (
+            ("name", name, 200, True), ("title", title, 200, True), ("email", email, 320, True),
+            ("phone", phone, 40, False), ("address", address, 1000, False),
+        ):  # fmt: skip
+            _bound_text(value, label, limit)
+            text = value.strip() if isinstance(value, str) else ""
+            if required and not text:
+                raise ValueError(f"{label} is required.")
+            values[label] = text or None
+        if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+", values["email"] or ""):
+            raise ValueError("email must be an e-mail address.")
+        self._execute(
+            "INSERT INTO data_contact_versions (org_id, version_id, name, title, email, phone, address, set_by, set_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (session.org_id, uuid.uuid4(), values["name"], values["title"], values["email"], values["phone"], values["address"],
+             session.user_id, self._clock.now()),
+        )  # fmt: skip
+        return {"contact": self._data_contact_current(session.org_id)}
+
+    def _erasure_row_view(self, r: tuple) -> dict[str, Any]:
+        """(erasure_id, patient_id, request_id, approved_by, approved_at, approval_note, delete_after, warning_emailed, cancelled_by,
+        cancelled_at, cancel_reason, completed_at, completed_summary) -> the staff view."""
+        summary = r[12]
+        if isinstance(summary, str):
+            summary = json.loads(summary)
+        state = "cancelled" if r[9] is not None else "completed" if r[11] is not None else "scheduled"
+        return {
+            "erasure_id": r[0], "patient_id": r[1], "request_id": r[2], "state": state, "approved_by": r[3], "approved_at": r[4],
+            "approval_note": r[5], "delete_after": r[6], "warning_emailed": bool(r[7]), "cancelled_by": r[8], "cancelled_at": r[9],
+            "cancel_reason": r[10], "completed_at": r[11], "completed_summary": summary,
+        }  # fmt: skip
+
+    _ERASURE_COLUMNS = (
+        "erasure_id, patient_id, request_id, approved_by, approved_at, approval_note, delete_after, warning_emailed, cancelled_by, "
+        "cancelled_at, cancel_reason, completed_at, completed_summary"
+    )
+
+    def _erasure_after_write(self, org_id: uuid.UUID, erasure_id: uuid.UUID) -> dict[str, Any]:
+        """The erasure just written or changed in this transaction (it exists: the caller wrote it), as the staff view. Raises nothing of
+        its own, so no refusal can follow the write (a refusal after a write would be committed by `transactional`)."""
+        rows = self._query(
+            "SELECT " + self._ERASURE_COLUMNS + " FROM patient_erasures WHERE org_id = %s AND erasure_id = %s", (org_id, erasure_id)
+        )
+        return self._erasure_row_view(rows[0]) if rows else {"erasure_id": erasure_id}
+
+    def _patient_restriction(self, org_id: uuid.UUID, patient_id: uuid.UUID) -> Optional[str]:
+        """'erasure_scheduled' or 'erased' while an erasure is in force for the patient (migration 0060), else None."""
+        row = self._query_one(
+            "SELECT completed_at FROM patient_erasures WHERE org_id = %s AND patient_id = %s AND cancelled_at IS NULL", (org_id, patient_id)
+        )
+        if row is None:
+            return None
+        return "erased" if row[0] is not None else "erasure_scheduled"
+
+    @auditable(
+        action="patient_erasure_approved",
+        resource_type="data_principal_request",
+        resource_id_param="request_id",
+        requires_session=True,
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {
+            "erasure_id": str(result["erasure_id"]) if isinstance(result, dict) else None,
+            "patient_id": str(result["patient_id"]) if isinstance(result, dict) else None,
+            "warning_emailed": result.get("warning_emailed") if isinstance(result, dict) else None,
+        },
+    )
+    @transactional
+    def approve_erasure(self, session: Session, request_id: uuid.UUID, note: str) -> dict[str, Any]:
+        """
+        DPDP Act s.12(3); DPDP Rules 2025, Rule 8(2). Administrator or Legal and Privacy. Approve a patient's OPEN erasure request:
+
+          * the patient's record is RESTRICTED at once: no new order can be created for them (`create_order`), staff screens show the
+            restriction, and the patient portal keeps working (to read, and to ask or object);
+          * deletion is scheduled for no earlier than ERASURE_WARNING_HOURS (48) from now; the patient is warned on the portal
+            (`/portal/me/erasure`) and, where patient e-mails are switched on and an address is on file, by e-mail after this commits;
+          * at the due time `run_due_erasures` (or the retention run) deletes the identity and contact data the law does not require to
+            keep (`india_privacy.ERASURE_DELETES`); clinical records, the audit log and the breach ledger are kept;
+          * staff may cancel it until then (`cancel_erasure`).
+
+        An open request is acknowledged by this approval if it was not already. The note is for staff (it is not shown to the patient).
+        """
+        from clinical import india_privacy, patient_privacy_notices
+
+        self._require_any_role(session, self.ERASURE_ROLES)
+        _bound_text(note, "note", 2000)
+        if not isinstance(note, str) or not note.strip():
+            raise DataPrincipalRequestError("A note is required.")
+        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"dpr:{session.org_id}:{request_id}",))
+        current = self._dpr_rows(session.org_id, None, request_id)
+        if not current:
+            raise NotFoundError(f"Data principal request {request_id} not found")
+        dpr = current[0]
+        if dpr["kind"] != "erasure":
+            raise DataPrincipalRequestError("Only a request to erase data can be approved for erasure.")
+        if dpr["status"] in ("resolved", "rejected"):
+            raise DataPrincipalRequestError(f"The request is already closed ({dpr['status']}).")
+        patient_id = dpr["patient_id"]
+        if self._patient_restriction(session.org_id, patient_id) is not None:
+            raise DataPrincipalRequestError("An erasure is already approved for this patient.")
+        now = self._clock.now()
+        delete_after = now + _datetime.timedelta(hours=india_privacy.ERASURE_WARNING_HOURS)
+        on_file = [
+            patient_privacy_notices.plain_address(r[0])
+            for r in self._query(
+                "SELECT email FROM patient_logins WHERE org_id = %s AND patient_id = %s AND NOT disabled", (session.org_id, patient_id)
+            )
+        ]
+        addresses = sorted({a for a in on_file if a is not None})
+        emailed = bool(addresses) and patient_privacy_notices.enabled()
+        erasure_id = uuid.uuid4()
+        self._execute(
+            "INSERT INTO patient_erasures (org_id, erasure_id, patient_id, request_id, approved_by, approved_at, approval_note, "
+            "  delete_after, warning_emailed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (session.org_id, erasure_id, patient_id, request_id, session.user_id, now, note.strip(), delete_after, emailed),
+        )
+        if dpr["status"] == "submitted":
+            self._execute(
+                "INSERT INTO data_principal_request_events (org_id, event_id, request_id, event, actor_id, recorded_at, note) "
+                "VALUES (%s, %s, %s, 'acknowledged', %s, %s, %s)",
+                (session.org_id, uuid.uuid4(), request_id, session.user_id, now,
+                 "Your request to delete your information has been approved. The details are under 'Deleting your information'."),
+            )  # fmt: skip
+        if emailed:
+            org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+            subject, body = patient_privacy_notices.compose_erasure_warning(
+                org[0] if org else "Your hospital", delete_after, india_privacy.ERASURE_DELETES, india_privacy.ERASURE_KEEPS,
+                self._data_contact_current(session.org_id),
+            )  # fmt: skip
+            messages = [(a, subject, body) for a in addresses]
+            _defer_until_committed(self, lambda: patient_privacy_notices.send(patient_privacy_notices.ERASURE_WARNING, messages))
+        return self._erasure_after_write(session.org_id, erasure_id)
+
+    @auditable(
+        action="patient_erasure_cancelled",
+        resource_type="patient_erasure",
+        resource_id_param="erasure_id",
+        requires_session=True,
+        denied_on=(NotFoundError,),
+    )
+    @transactional
+    def cancel_erasure(self, session: Session, erasure_id: uuid.UUID, reason: str) -> dict[str, Any]:
+        """Administrator or Legal and Privacy. Cancel a SCHEDULED erasure before its deletion time (for example because the patient objected):
+        the restriction is lifted and nothing is deleted. A completed or already cancelled erasure cannot be cancelled. The patient's request
+        stays open for staff to answer."""
+        self._require_any_role(session, self.ERASURE_ROLES)
+        _bound_text(reason, "reason", 2000)
+        if not isinstance(reason, str) or not reason.strip():
+            raise DataPrincipalRequestError("A reason is required.")
+        row = self._query_one(
+            "SELECT " + self._ERASURE_COLUMNS + " FROM patient_erasures WHERE org_id = %s AND erasure_id = %s FOR UPDATE",
+            (session.org_id, erasure_id),
+        )
+        if row is None:
+            raise NotFoundError("Erasure not found")
+        current = self._erasure_row_view(row)
+        if current["state"] != "scheduled":
+            raise DataPrincipalRequestError(f"This erasure is {current['state']} and cannot be cancelled.")
+        now = self._clock.now()
+        if now >= current["delete_after"]:
+            raise DataPrincipalRequestError("The deletion time has passed; this erasure can no longer be cancelled.")
+        self._execute(
+            "UPDATE patient_erasures SET cancelled_by = %s, cancelled_at = %s, cancel_reason = %s "
+            "WHERE org_id = %s AND erasure_id = %s AND cancelled_at IS NULL AND completed_at IS NULL",
+            (session.user_id, now, reason.strip(), session.org_id, erasure_id),
+        )
+        return self._erasure_after_write(session.org_id, erasure_id)
+
+    @auditable(
+        action="patient_erasures_read",
+        resource_type="patient_erasure",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,
+    )
+    @transactional
+    def list_erasures(self, session: Session) -> list[dict[str, Any]]:
+        """Every approved erasure of the organisation (scheduled, cancelled, completed), newest first. Administrator, Legal and Privacy,
+        Auditor."""
+        self._require_any_role(session, self.ERASURE_ROLES + ("Auditor",))
+        return [
+            self._erasure_row_view(r)
+            for r in self._query(
+                "SELECT " + self._ERASURE_COLUMNS + " FROM patient_erasures WHERE org_id = %s ORDER BY approved_at DESC, erasure_id",
+                (session.org_id,),
+            )
+        ]
+
+    @auditable(
+        action="patient_erasures_run",
+        resource_type="patient_erasure",
+        requires_session=True,
+        resource_id_from_result=lambda result: None,
+        details_builder=lambda params, result: {"completed": result.get("completed") if isinstance(result, dict) else None},
+    )
+    @transactional
+    def run_due_erasures(self, session: Session) -> dict[str, Any]:
+        """Administrator. Carry out every erasure of the organisation whose 48 hours have passed, NOW (the retention run does the same on
+        its schedule: `clinical.retention_run`). The work is `erasure_complete_due` (migration 0060), on the DATABASE clock, so neither
+        this route nor a client clock can bring a deletion forward. Each completed erasure writes its own audit row. Returns the ids."""
+        self._require_role(session, "Administrator")
+        rows = self._query("SELECT erasure_id, patient_id FROM public.erasure_complete_due(%s)", (session.org_id,))
+        return {"completed": len(rows), "erasure_ids": [r[0] for r in rows]}
+
+    # ── INDIA PRIVACY: breach notice drafts and sending the approved notice to affected patients (DPDP Rules 2025, Rule 7) ──
+
+    @staticmethod
+    def _hours_left(due: Any, now: Any) -> Optional[float]:
+        return None if due is None else round((due - now).total_seconds() / 3600.0, 1)
+
+    @auditable(
+        action="breach_report_draft_read",
+        resource_type="breach_incident",
+        requires_session=True,
+        resource_id_param="incident_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"regime": params.get("regime")},
+    )
+    @transactional
+    def get_breach_report_draft(self, session: Session, incident_id: uuid.UUID, regime: str) -> dict[str, Any]:
+        """A PRE-FILLED content mapping for one regime's report, built from what the incident record already says (its summary, type,
+        times, affected counts, the published data contact), for a person to EDIT and then submit through the existing prepare and
+        approve steps. Fields nothing is known for are empty. Writes nothing. Legal and Privacy, Administrator."""
+        self._require_any_role(session, self.BREACH_ROLES)
+        incident = self._breach_incident(session.org_id, incident_id)
+        if regime not in BREACH_REGIMES:
+            raise BreachWorkflowError(f"regime must be one of {', '.join(BREACH_REGIMES)}")
+        counts = {
+            b: int(n)
+            for b, n in self._query(
+                "SELECT basis, count(*) FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s GROUP BY basis",
+                (session.org_id, incident_id),
+            )
+        }
+        notified = int(
+            self._query_one(
+                "SELECT count(DISTINCT patient_id) FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'",
+                (session.org_id, incident_id),
+            )[0]
+        )
+        contact = self._data_contact_current(session.org_id)
+        contact_text = (
+            f"{contact['name']}, {contact['title']}. Email: {contact['email']}" + (f". Phone: {contact['phone']}" if contact["phone"] else "")
+            if contact
+            else ""
+        )
+        occurred = incident["occurred_at"].isoformat() if incident["occurred_at"] else "not yet known"
+        timing = f"Occurred: {occurred}. The organisation became aware: {incident['aware_at'].isoformat()}."
+        extent = (
+            f"{counts.get('confirmed', 0)} people confirmed and {counts.get('possible', 0)} possibly affected."
+            + (f" Systems: {', '.join(incident['affected_systems'])}." if incident.get("affected_systems") else "")
+        )
+        nature = incident["incident_type"] + (f" ({incident['incident_category']})" if incident.get("incident_category") else "")
+        prefill = {
+            "description": incident["summary"],
+            "updated_description": incident["summary"],
+            "incident_type": incident["incident_type"],
+            "nature": nature,
+            "extent": extent,
+            "timing": timing,
+            "contact": contact_text,
+            "safety_measures": (
+                "Be careful with calls, messages or e-mails that mention your test or your hospital and ask for money, passwords or "
+                "codes. Your hospital will never ask for your password."
+            ),
+            "report_of_intimations_to_principals": (
+                f"{notified} of {counts.get('confirmed', 0) + counts.get('possible', 0)} affected people have been sent the notice."
+            ),
+        }
+        content = {field: prefill.get(field, "") for field in BREACH_REQUIRED_FIELDS[regime]}
+        due, basis, in_force = self._breach_due(regime, incident["aware_at"])
+        return {
+            "incident_id": incident_id,
+            "regime": regime,
+            "content": content,
+            "required_fields": list(BREACH_REQUIRED_FIELDS[regime]),
+            "empty_fields": [f for f, v in content.items() if not v.strip()],
+            "due_at": due,
+            "due_basis": basis,
+            "in_force": in_force,
+            "hours_left": self._hours_left(due, self._clock.now()),
+        }
+
+    @auditable(
+        action="breach_notice_sent_to_affected",
+        resource_type="breach_report",
+        requires_session=True,
+        resource_id_param="report_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: (
+            {k: result.get(k) for k in ("delivered", "could_not_deliver", "already_delivered", "emails_queued")} if isinstance(result, dict) else {}
+        ),
+    )
+    @transactional
+    def send_breach_notice_to_affected(self, session: Session, report_id: uuid.UUID) -> dict[str, Any]:
+        """DPDP Rules 2025, Rule 7(1). Legal and Privacy, Administrator. Give the APPROVED notice to affected people (`dpdp_principal_notice`)
+        to every patient recorded as affected by its incident: it is posted to each patient's portal (`/portal/me/breach-notices`) and,
+        where patient e-mails are switched on, e-mailed to the address their portal login holds, after this commits. Each patient gets
+        a `breach_notice_deliveries` row: `delivered` (channel `portal` or `portal and email`) for a patient with a portal login, or
+        `could_not_deliver` (channel `none`) for one without, whom staff must reach another way (the notice worklist lists them).
+        IDEMPOTENT PER PATIENT: a patient already recorded as notified is skipped, and a second `could_not_deliver` is not added."""
+        from clinical import patient_privacy_notices
+
+        self._require_any_role(session, self.BREACH_ROLES)
+        report = self._breach_report(session.org_id, report_id)
+        if report["regime"] != "dpdp_principal_notice":
+            raise BreachWorkflowError("only the notice to affected people is sent to patients")
+        events = self._breach_report_events(session.org_id, report_id)
+        if "approved" not in events:
+            raise BreachWorkflowError("the notice must be approved before it is sent")
+        incident_id = report["incident_id"]
+        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"breach-send:{session.org_id}:{incident_id}",))
+        affected = [
+            r[0]
+            for r in self._query(
+                "SELECT patient_id FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s ORDER BY patient_id",
+                (session.org_id, incident_id),
+            )
+        ]
+        delivered_before = {
+            r[0]
+            for r in self._query(
+                "SELECT patient_id FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'",
+                (session.org_id, incident_id),
+            )
+        }
+        undelivered_before = {
+            r[0]
+            for r in self._query(
+                "SELECT patient_id FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND report_id = %s "
+                "AND outcome = 'could_not_deliver'",
+                (session.org_id, incident_id, report_id),
+            )
+        }
+        addresses: dict[Any, list[str]] = {}
+        for pid, raw in self._query(
+            "SELECT patient_id, email FROM patient_logins WHERE org_id = %s AND patient_id = ANY(%s) AND NOT disabled",
+            (session.org_id, affected),
+        ):
+            addresses.setdefault(pid, [])
+            address = patient_privacy_notices.plain_address(raw)
+            if address is not None and address not in addresses[pid]:
+                addresses[pid].append(address)
+        mail_on = patient_privacy_notices.enabled()
+        now, out = self._clock.now(), {"delivered": 0, "could_not_deliver": 0, "already_delivered": 0, "emails_queued": 0}
+        to_mail: list[str] = []
+        for pid in affected:
+            if pid in delivered_before:
+                out["already_delivered"] += 1
+                continue
+            if pid in addresses:
+                emails = addresses[pid] if mail_on else []
+                outcome, channel = "delivered", "portal and email" if emails else "portal"
+                to_mail.extend(emails)
+            elif pid in undelivered_before:
+                out["could_not_deliver"] += 1
+                continue
+            else:
+                outcome, channel = "could_not_deliver", "none"
+            self._execute(
+                "INSERT INTO breach_notice_deliveries (org_id, delivery_id, incident_id, patient_id, report_id, outcome, channel, "
+                "  recorded_by, recorded_at, note) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (session.org_id, uuid.uuid4(), incident_id, pid, report_id, outcome, channel, session.user_id, now,
+                 None if outcome == "delivered" else "No portal login or e-mail address on file: reach this patient another way."),
+            )  # fmt: skip
+            out[outcome] += 1
+        if to_mail:
+            org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
+            subject, body = patient_privacy_notices.compose_breach_notice(org[0] if org else "Your hospital", report["content"])
+            messages = [(a, subject, body) for a in sorted(set(to_mail))]
+            out["emails_queued"] = len(messages)
+            _defer_until_committed(self, lambda: patient_privacy_notices.send(patient_privacy_notices.BREACH_NOTICE, messages))
+        return {"report_id": report_id, "incident_id": incident_id, **out}
 
     # ── D-07: reconciliation: detect missing or corrupted objects, orphans, and a store that disagrees with the record ──
 

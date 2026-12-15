@@ -338,6 +338,16 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/decision", {"decision": "approved", "note": "w139"}),
     ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/submission", {"happened_at": "2020-01-01T00:00:00+00:00", "note": "w139"}),
     ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/acknowledgement", {"happened_at": "2020-01-01T00:00:00+00:00", "reference": "w139", "note": "w139"}),
+    # INDIA PRIVACY (migration 0060): the data contact, erasure on approval, the guardian login and the breach notice routes, behind `_get_session`.
+    ("GET", "/admin/data-contact", None),
+    ("PUT", "/admin/data-contact", {"name": "w139", "title": "w139", "email": "w139@example.org"}),
+    ("POST", f"/admin/data-principal-requests/{_UNKNOWN_UUID}/erasure-approval", {"note": "w139"}),
+    ("GET", "/admin/erasures", None),
+    ("POST", "/admin/erasures/run-due", None),
+    ("POST", f"/admin/erasures/{_UNKNOWN_UUID}/cancellation", {"reason": "w139"}),
+    ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/guardians/{_UNKNOWN_UUID}/portal-login", {"email": "w139@example.org"}),
+    ("GET", f"/review/breach-incidents/{_UNKNOWN_UUID}/draft", None),
+    ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/send-to-affected", None),
     ("GET", "/review/retraction-reviews", None),
     ("GET", f"/review/retractions/{_UNKNOWN_UUID}/review-history", None),
     ("POST", f"/review/retractions/{_UNKNOWN_UUID}/review-assignment", {"assignee_id": _UNKNOWN_UUID}),
@@ -1901,7 +1911,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
         # 162: 159 + the three hospital-network routes (migration 0051).
         # 156: 146 + the ten GEPER support routes (migration 0049, `/admin/support`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 184, "a staff route left the list without being probed"
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 193, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1936,7 +1946,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1472, observed  # 184 x 8 (+1 Administrator patient lookup by hospital number); 183 x 8 (+4 hospital-computer routes, migration 0058, and +3 pipeline-run routes, migration 0057); 176 x 8 (+3 staff-alert routes, migration 0056); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1544, observed  # 193 x 8 (+1 Administrator patient lookup by hospital number); 192 x 8 (+9 India privacy staff routes, migration 0059); 183 x 8 (+4 hospital-computer routes, migration 0058, and +3 pipeline-run routes, migration 0057); 176 x 8 (+3 staff-alert routes, migration 0056); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2048,6 +2058,11 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("GET", "/admin/network-ranges"): 200,  # migration 0051: the organisation's own list (no target)
                 ("GET", "/admin/computers"): 200,  # migration 0058: the organisation's own computers (no target)
                 ("GET", "/admin/staff-requests"): 200,  # migration 0052: the organisation's staff requests (no target)
+                # migration 0060 (India privacy): the organisation's own data contact, erasures and due-erasure run (no target)
+                ("GET", "/admin/data-contact"): 200,
+                ("PUT", "/admin/data-contact"): 200,
+                ("GET", "/admin/erasures"): 200,
+                ("POST", "/admin/erasures/run-due"): 200,
             }
             if (method, path) in own_shape:
                 made = _call(client, method, path, credential, body)

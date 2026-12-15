@@ -15,6 +15,11 @@ WHAT IT DOES NOT DO, ON PURPOSE.
   * It prints counts, never a record identifier. Each tombstone is audited by the purge itself (`retention_purge`, one audit_log row per artefact, actor 'System').
 
 The dry run executes the real purge and ROLLS BACK, so it reports exactly what `--apply` would do at that moment.
+
+INDIA PRIVACY (migration 0060): the same run also carries out every APPROVED erasure whose 48-hour warning period has passed
+(`run_due_erasures`, in every organisation that has one, whether or not it configured a retention policy). That is the one place this
+command removes data: the identity and contact data an erasure names (portal sign-in, sessions' device details, guardians' contact
+details). Clinical records are still only ever tombstoned.
 Exit: 0 done (or nothing to do), 1 a pair failed (it is rolled back; the others still ran), 2 unusable input / not configured.
 """
 
@@ -43,6 +48,9 @@ def run(principal: Any, connection: Any, *, apply: bool, only_org: Optional[uuid
     connection.rollback()  # the schedule read opened a transaction; start each pair clean
     orgs = [uuid.UUID(o) for o in configured if only_org is None or uuid.UUID(o) == only_org]
     report: Dict[str, Any] = {"mode": "apply" if apply else "dry_run", "organisations_configured": len(orgs), "results": [], "failed": 0}
+    if hasattr(principal, "complete_due_erasures"):
+        report["erasures"] = run_due_erasures(principal, connection, apply=apply, only_org=only_org)
+        report["failed"] += report["erasures"]["failed"]
     if not orgs:
         report["note"] = "no retention policy is configured" if not configured else "no configured organisation matches the filter"
         return report
@@ -66,6 +74,28 @@ def run(principal: Any, connection: Any, *, apply: bool, only_org: Optional[uuid
                 report["failed"] += 1
             report["results"].append(entry)
     return report
+
+
+def run_due_erasures(principal: Any, connection: Any, *, apply: bool, only_org: Optional[uuid.UUID] = None) -> Dict[str, Any]:
+    """INDIA PRIVACY (migration 0060; DPDP Act s.12(3), Rules 2025 Rule 8(2)). Carry out every approved erasure whose 48 hours have passed,
+    for EVERY organisation that has one (an erasure does not depend on a retention policy being configured), one organisation per
+    transaction. Each completed erasure is audited by the database function itself. A dry run does the work and rolls it back, so it
+    reports what --apply would do. Counts only, never an identifier."""
+    out: Dict[str, Any] = {"organisations": 0, "completed": 0, "failed": 0}
+    orgs = [o for o in principal.due_erasure_organisations() if only_org is None or o == only_org]
+    connection.rollback()
+    out["organisations"] = len(orgs)
+    for org in orgs:
+        try:
+            out["completed"] += principal.complete_due_erasures(org)
+            if apply:
+                connection.commit()
+            else:
+                connection.rollback()
+        except Exception:  # noqa: BLE001 -- the driver's message can quote SQL or data; counted, never printed
+            connection.rollback()
+            out["failed"] += 1
+    return out
 
 
 def main(argv: Optional[List[str]] = None, env: Optional[Mapping[str, str]] = None) -> int:

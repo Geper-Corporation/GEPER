@@ -314,6 +314,17 @@ class RetentionPrincipal:
             ),
         )
 
+    def due_erasure_organisations(self) -> List[uuid.UUID]:
+        """INDIA PRIVACY (migration 0060): the organisations with an approved erasure whose 48 hours have passed (ids only)."""
+        return [r[0] for r in self._query("SELECT org_id FROM public.erasure_due_organisations()")]
+
+    def complete_due_erasures(self, org_id: uuid.UUID) -> int:
+        """INDIA PRIVACY (migration 0060; DPDP Act s.12(3), Rules 2025 Rule 8(2)): carry out `org_id`'s due erasures through
+        `erasure_complete_due`, which deletes the identity and contact data the law does not require to keep and keeps every clinical
+        record, and audits each one itself. Returns how many were completed. The caller commits."""
+        self._bind(org_id)
+        return len(self._query("SELECT erasure_id FROM public.erasure_complete_due(%s)", (org_id,)))
+
     def list_configured_policies(self) -> List[tuple]:
         """All (org_id, artefact_class, retention_days) rows -- what a scheduler would iterate."""
         if self._tenant_mode == "bound":

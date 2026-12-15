@@ -369,19 +369,19 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
         # SUPPORT TEAM ROLES (0054) widens GEPER's two operator roles to four, which CAN ONLY be done by replacing the role CHECK on
         # `platform_operators` (the mechanism 0020 used): exactly one DROP, of exactly that constraint, re-added in the same migration as
         # `platform_operators_role_known` (checked below), never a table, column, index or function.
-        # INDIA PRIVACY (0059) lets one address hold a person's own portal login AND a guardian's login for a child, which CAN ONLY be done by
+        # INDIA PRIVACY (0060) lets one address hold a person's own portal login AND a guardian's login for a child, which CAN ONLY be done by
         # re-stating the two uniqueness rules of `patient_logins` with the guardian (the mechanism 0030 used): exactly two DROPs, of
         # `patient_logins_org_email_unique` and `patient_logins_one_per_patient`, each re-added under THE SAME NAME in the same migration
         # (checked below), never a table, column, index or function.
-        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39, 50, 54, 59}, dropping
-        body_0059 = "\n".join(
+        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39, 50, 54, 60}, dropping
+        body_0060 = "\n".join(
             line
-            for line in next(m for m in migrate.discover() if m.version == 59).sql.splitlines()
+            for line in next(m for m in migrate.discover() if m.version == 60).sql.splitlines()
             if not line.strip().startswith("--")
         ).upper()
-        assert body_0059.count("DROP ") == 2, body_0059
+        assert body_0060.count("DROP ") == 2, body_0060
         for constraint in ("PATIENT_LOGINS_ORG_EMAIL_UNIQUE", "PATIENT_LOGINS_ONE_PER_PATIENT"):
-            assert f"DROP CONSTRAINT {constraint};" in body_0059 and f"ADD CONSTRAINT {constraint} UNIQUE NULLS NOT DISTINCT" in body_0059
+            assert f"DROP CONSTRAINT {constraint};" in body_0060 and f"ADD CONSTRAINT {constraint} UNIQUE NULLS NOT DISTINCT" in body_0060
         body_0054 = "\n".join(
             line
             for line in next(m for m in migrate.discover() if m.version == 54).sql.splitlines()

@@ -1266,6 +1266,25 @@ class SupportTicketSummaryOut(BaseModel):
     reply_count: int
     #: when the ticket was first imported from an offline hospital's file, or null for a ticket raised on GEPER's servers
     imported_at: Optional[_dt.datetime] = None
+    #: GEPER's internal notes on the ticket (migration 0059); never shown to the hospital
+    note_count: Optional[int] = None
+    #: the response-time state against GEPER's targets (migration 0059)
+    sla: Optional["SupportSlaOut"] = None
+
+
+class SupportSlaOut(BaseModel):
+    first_response_at: Optional[_dt.datetime] = None
+    first_response_due_at: Optional[_dt.datetime] = None
+    resolution_due_at: Optional[_dt.datetime] = None
+    resolved_at: Optional[_dt.datetime] = None
+    #: first_response (no GEPER reply yet), resolution, or done (resolved or closed)
+    stage: str
+    due_at: Optional[_dt.datetime] = None
+    #: on_track | due_soon | overdue | paused (waiting on the hospital) | met | missed | none (no target for the priority)
+    state: str
+
+
+SupportTicketSummaryOut.model_rebuild()
 
 
 class SupportTicketListOut(BaseModel):
@@ -1422,12 +1441,16 @@ def list_support_tickets(
     organisation: Optional[uuid.UUID] = Query(default=None, alias="org_id"),
     assigned_to: Optional[uuid.UUID] = Query(default=None),
     unassigned: bool = Query(default=False),
+    q: Optional[str] = Query(default=None, max_length=200),
+    sla: Optional[str] = Query(default=None, max_length=16, pattern=r"^(overdue|due_soon|at_risk)$"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=1_000_000),
     token: Optional[str] = Depends(_cookie),
 ) -> SupportTicketListOut:
+    if q is not None and "\x00" in q:
+        raise HTTPException(status_code=422, detail="invalid_support_query")
     with _operator(token) as (access, op):
-        rows = access.list_support_tickets(op, status_filter, organisation, assigned_to, unassigned, limit, offset)
+        rows = access.search_support_tickets(op, status_filter, organisation, assigned_to, unassigned, q, sla, limit, offset)
     return SupportTicketListOut(
         tickets=[SupportTicketSummaryOut(**r, reference=_support_reference(r["ticket_id"])) for r in rows]
     )
@@ -1518,6 +1541,154 @@ def set_support_status(
     with _operator(token) as (access, op):
         row = access.set_support_status(op, ticket_id, payload.status)
     return _support_ticket(row, support_mail.GEPER_STATUS)
+
+
+# ── the support desk's basics (migration 0059): internal notes, metrics, response-time targets and the help notes Soma answers from ─────
+
+
+class SupportNoteRequest(_Body):
+    #: an internal note for GEPER's support team; never shown to the hospital, emailed or put in a reply file
+    body: str = Field(min_length=1, max_length=5000)
+
+
+class SupportNoteOut(BaseModel):
+    note_id: uuid.UUID
+    body: str
+    operator_id: uuid.UUID
+    author_name: Optional[str] = None
+    created_at: _dt.datetime
+
+
+class SupportNoteListOut(BaseModel):
+    notes: List[SupportNoteOut]
+
+
+class SupportSlaTargetOut(BaseModel):
+    first_response_minutes: int
+    resolution_minutes: int
+
+
+class SupportSlaTargetsOut(BaseModel):
+    targets: Dict[str, SupportSlaTargetOut]
+
+
+class SupportMetricsCountOut(BaseModel):
+    org_id: Optional[uuid.UUID] = None
+    organisation_name: Optional[str] = None
+    operator_id: Optional[uuid.UUID] = None
+    name: Optional[str] = None
+    open: Optional[int] = None
+    replies: Optional[int] = None
+
+
+class SupportMetricsOut(BaseModel):
+    days: int
+    since: _dt.datetime
+    generated_at: _dt.datetime
+    raised: int
+    solved: int
+    median_first_response_minutes: Optional[float] = None
+    median_resolution_minutes: Optional[float] = None
+    first_response_met: int
+    first_response_missed: int
+    resolution_met: int
+    resolution_missed: int
+    open_total: int
+    unassigned_open: int
+    overdue_now: int
+    due_soon_now: int
+    open_by_status: Dict[str, int]
+    open_by_priority: Dict[str, int]
+    open_by_hospital: List[SupportMetricsCountOut]
+    open_by_assignee: List[SupportMetricsCountOut]
+    replies_by_operator: List[SupportMetricsCountOut]
+    targets: Dict[str, SupportSlaTargetOut]
+
+
+class SupportHelpNoteOut(BaseModel):
+    file: str
+    title: str
+    #: draft, approved or reviewed (reviewed counts as approved). Only approved notes are used by Soma
+    status: str
+    approved: bool
+    text: str
+
+
+class SupportHelpNoteListOut(BaseModel):
+    notes: List[SupportHelpNoteOut]
+    #: where the notes live; a note is approved by changing its `status:` line there (a reviewed change to the repository)
+    directory: str
+
+
+@router.get(
+    "/support/tickets/{ticket_id}/notes",
+    response_model=SupportNoteListOut,
+    summary="GEPER's internal notes on a ticket (support team only; never shown to the hospital)",
+    responses=_SUPPORT_REFUSALS,
+)
+def list_support_notes(ticket_id: uuid.UUID, token: Optional[str] = Depends(_cookie)) -> SupportNoteListOut:
+    with _operator(token) as (access, op):
+        rows = access.support_notes(op, ticket_id)
+    return SupportNoteListOut(notes=[SupportNoteOut(**r) for r in rows])
+
+
+@router.post(
+    "/support/tickets/{ticket_id}/notes",
+    response_model=SupportNoteListOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add an internal note (a support agent, lead or admin; audited without its text; sends nothing to the hospital)",
+    responses={**_SUPPORT_REFUSALS, 403: {"description": "`role_not_permitted` (a support viewer)"}},
+)
+def add_support_note(
+    ticket_id: uuid.UUID, payload: SupportNoteRequest, token: Optional[str] = Depends(_cookie)
+) -> SupportNoteListOut:
+    with _operator(token) as (access, op):
+        rows = access.add_support_note(op, ticket_id, payload.body)
+    return SupportNoteListOut(notes=[SupportNoteOut(**r) for r in rows])
+
+
+@router.get(
+    "/support/metrics",
+    response_model=SupportMetricsOut,
+    summary="The support desk's numbers over the last `days` days and right now (aggregates only)",
+    responses={401: {"description": "Authentication failed"}},
+)
+def support_metrics(
+    days: int = Query(default=30, ge=1, le=365), token: Optional[str] = Depends(_cookie)
+) -> SupportMetricsOut:
+    with _operator(token) as (access, op):
+        row = access.support_metrics(op, days)
+    return SupportMetricsOut(**row)
+
+
+@router.get(
+    "/support/sla-targets",
+    response_model=SupportSlaTargetsOut,
+    summary="GEPER's response-time targets per priority, in minutes (CLINICAL_SUPPORT_SLA_TARGETS)",
+    responses={401: {"description": "Authentication failed"}},
+)
+def support_sla_targets(token: Optional[str] = Depends(_cookie)) -> SupportSlaTargetsOut:
+    from clinical import support_tickets as st
+
+    with _operator(token) as (access, op):
+        access.require(op, "ticket_read")
+    return SupportSlaTargetsOut(targets=st.sla_targets())
+
+
+@router.get(
+    "/support/help-notes",
+    response_model=SupportHelpNoteListOut,
+    summary="Every Soma help note with its status, for review. Read only: a note is approved by a reviewed change to its file",
+    responses={401: {"description": "Authentication failed"}},
+)
+def support_help_notes(token: Optional[str] = Depends(_cookie)) -> SupportHelpNoteListOut:
+    with _operator(token) as (access, op):
+        access.require(op, "ticket_read")
+    directory = support_soma.help_dir()
+    return SupportHelpNoteListOut(
+        notes=[SupportHelpNoteOut(**n) for n in support_soma.list_help_notes(directory)],
+        directory="soma-chatbot/knowledge/geper-help" if directory == support_soma.HELP_DIR_DEFAULT else directory.name,
+    )
 
 
 # ── Soma for support staff (clinical/support_soma.py): a summary, similar solved tickets and a DRAFT reply from APPROVED help notes. Each

@@ -1,9 +1,9 @@
-# 56. India privacy defaults (migration 0059): prototype defaults a lawyer must confirm
+# 56. India privacy defaults (migration 0060): prototype defaults a lawyer must confirm
 
 **These are engineering defaults, chosen so the five features work end to end. None of them is legal advice, and none has been reviewed by a
 lawyer.** Each section below says what the system does by default and the question a lawyer must answer before a hospital relies on it.
 The numbers live in one place in the code, `clinical/india_privacy.py` (and, where the database enforces them, in
-`clinical/migrations/0059_india_privacy.sql`), so a change after review is a small, visible edit.
+`clinical/migrations/0060_india_privacy.sql`), so a change after review is a small, visible edit.
 
 The patient-facing words are plain on purpose. The law references are in the code comments and here, not in what the patient reads.
 

@@ -2567,7 +2567,7 @@
       },
       "GuardianPortalLoginBody": {
         "additionalProperties": false,
-        "description": "INDIA PRIVACY (migration 0059; Rule 10): the address the guardian signs in with. It may also be their own patient login.",
+        "description": "INDIA PRIVACY (migration 0060; Rule 10): the address the guardian signs in with. It may also be their own patient login.",
         "properties": {
           "email": {
             "title": "Email",
@@ -4995,7 +4995,7 @@
         "type": "object"
       },
       "PortalActingAs": {
-        "description": "INDIA PRIVACY (migration 0059; DPDP Rules 2025, Rule 10): the session is a parent's or guardian's, acting for the child whose record\nthis is, until `until` (the day before the child's 18th birthday, or an earlier end of the guardian's authorisation).",
+        "description": "INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10): the session is a parent's or guardian's, acting for the child whose record\nthis is, until `until` (the day before the child's 18th birthday, or an earlier end of the guardian's authorisation).",
         "properties": {
           "guardian_name": {
             "title": "Guardian Name",
@@ -5657,7 +5657,7 @@
         "type": "object"
       },
       "PortalPatientResponse": {
-        "description": "The patient's own record. NO IDENTIFIER IS ACCEPTED TO PRODUCE THIS, and\nthe fields are the whole of what a `patients` row holds -- plus `acting_as`, which is about the SESSION: null for the patient's\nown login, and who is acting for a guardian's login (migration 0059).",
+        "description": "The patient's own record. NO IDENTIFIER IS ACCEPTED TO PRODUCE THIS, and\nthe fields are the whole of what a `patients` row holds -- plus `acting_as`, which is about the SESSION: null for the patient's\nown login, and who is acting for a guardian's login (migration 0060).",
         "properties": {
           "acting_as": {
             "anyOf": [

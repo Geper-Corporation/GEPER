@@ -1122,7 +1122,7 @@ class TestEveryOrganisationScopedTable:
         # MIGRATION 0047: `knowledge_documents` and `knowledge_chunks` are read by both roles: two more
         # MIGRATION 0051: `staff_network_ranges` is read by both roles: one more
         # MIGRATION 0049: the four support tables are read by both roles: four more
-        assert readable == (75 if role == "web" else 74)  # MIGRATION 0059: two more tables read by both roles; MIGRATIONS 0057 and 0058: one more table each read by both roles; MIGRATION 0056 (staff alerts): one more table read by both roles; MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
+        assert readable == (75 if role == "web" else 74)  # MIGRATION 0060: two more tables read by both roles; MIGRATIONS 0057 and 0058: one more table each read by both roles; MIGRATION 0056 (staff alerts): one more table read by both roles; MIGRATION 0053: one more table read by both roles; MIGRATION 0052: two more tables read by both roles; MIGRATIONS 0035 and 0036: three more tables read by both roles; 0038 and 0040 one each
 
     @pytest.mark.parametrize("role", ["web", "worker"])
     def test_bound_to_a_no_table_accepts_an_update_a_delete_or_an_insert_for_b(
@@ -1820,7 +1820,7 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'patient_logins'"
             )
         }
-        # 0059: `guardian_id` (a guardian's login for a child, Rule 10) is written once, at creation, and updated by nobody
+        # 0060: `guardian_id` (a guardian's login for a child, Rule 10) is written once, at creation, and updated by nobody
         for column in login_columns - {"auth_verified_at", "phone", "phone_verified_at", "guardian_id"}:
             assert ("patient_logins", "r", column, "UPDATE") in held, column
         assert ("patient_logins", "r", "guardian_id", "UPDATE") not in held
@@ -1933,9 +1933,9 @@ class TestTheNewRolesHoldWhatTheLegacyRoleHeld:
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (relname == "patient_erasures" and privilege == "UPDATE" and attname in ("cancelled_by", "cancelled_at", "cancel_reason"))
             ):
-                continue  # MIGRATION 0059: two NEW tables: both roles read and insert; only an erasure's cancellation columns change (completion is a definer function's)
+                continue  # MIGRATION 0060: two NEW tables: both roles read and insert; only an erasure's cancellation columns change (completion is a definer function's)
             if (relname, attname, privilege) == ("patient_logins", "guardian_id", "SELECT"):
-                continue  # MIGRATION 0059: a NEW column the request roles read (whose login is a guardian's); never updated
+                continue  # MIGRATION 0060: a NEW column the request roles read (whose login is a guardian's); never updated
             if relname == "support_access_grants" and (
                 (attname is None and privilege in ("SELECT", "INSERT"))
                 or (privilege == "UPDATE" and attname in ("ended_at", "ended_by_kind", "ended_by_user", "end_reason"))

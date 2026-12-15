@@ -337,7 +337,7 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/decision", {"decision": "approved", "note": "w139"}),
     ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/submission", {"happened_at": "2020-01-01T00:00:00+00:00", "note": "w139"}),
     ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/acknowledgement", {"happened_at": "2020-01-01T00:00:00+00:00", "reference": "w139", "note": "w139"}),
-    # INDIA PRIVACY (migration 0059): the data contact, erasure on approval, the guardian login and the breach notice routes, behind `_get_session`.
+    # INDIA PRIVACY (migration 0060): the data contact, erasure on approval, the guardian login and the breach notice routes, behind `_get_session`.
     ("GET", "/admin/data-contact", None),
     ("PUT", "/admin/data-contact", {"name": "w139", "title": "w139", "email": "w139@example.org"}),
     ("POST", f"/admin/data-principal-requests/{_UNKNOWN_UUID}/erasure-approval", {"note": "w139"}),
@@ -2057,7 +2057,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("GET", "/admin/network-ranges"): 200,  # migration 0051: the organisation's own list (no target)
                 ("GET", "/admin/computers"): 200,  # migration 0058: the organisation's own computers (no target)
                 ("GET", "/admin/staff-requests"): 200,  # migration 0052: the organisation's staff requests (no target)
-                # migration 0059 (India privacy): the organisation's own data contact, erasures and due-erasure run (no target)
+                # migration 0060 (India privacy): the organisation's own data contact, erasures and due-erasure run (no target)
                 ("GET", "/admin/data-contact"): 200,
                 ("PUT", "/admin/data-contact"): 200,
                 ("GET", "/admin/erasures"): 200,

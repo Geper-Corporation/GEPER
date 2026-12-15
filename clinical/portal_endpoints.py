@@ -251,7 +251,7 @@ PORTAL_DATA_SUMMARY_SCOPE_NOTICE = (
 
 
 class PortalActingAs(BaseModel):
-    """INDIA PRIVACY (migration 0059; DPDP Rules 2025, Rule 10): the session is a parent's or guardian's, acting for the child whose record
+    """INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10): the session is a parent's or guardian's, acting for the child whose record
     this is, until `until` (the day before the child's 18th birthday, or an earlier end of the guardian's authorisation)."""
 
     kind: Literal["guardian"]
@@ -264,7 +264,7 @@ class PortalPatientResponse(BaseModel):
     """
     The patient's own record. NO IDENTIFIER IS ACCEPTED TO PRODUCE THIS, and
     the fields are the whole of what a `patients` row holds -- plus `acting_as`, which is about the SESSION: null for the patient's
-    own login, and who is acting for a guardian's login (migration 0059).
+    own login, and who is acting for a guardian's login (migration 0060).
     """
 
     patient_id: str
@@ -962,7 +962,7 @@ class PortalConsentItem(BaseModel):
     recorded_at: str
     withdrawn_at: Optional[str] = None
     status: Literal["active", "withdrawn", "replaced"]
-    # INDIA PRIVACY (migration 0059): the version of the privacy notice the consent was given under; null for older consents
+    # INDIA PRIVACY (migration 0060): the version of the privacy notice the consent was given under; null for older consents
     notice_version: Optional[str] = None
 
 
@@ -1260,7 +1260,7 @@ def list_my_data_principal_requests(
     return [_portal_dpr(r) for r in rows]
 
 
-# ─── INDIA PRIVACY (migration 0059): the data contact, the privacy notice, erasure, breach notices ───────────────────────────────
+# ─── INDIA PRIVACY (migration 0060): the data contact, the privacy notice, erasure, breach notices ───────────────────────────────
 # DPDP Rules 2025, Rules 9, 3, 8 and 7(1). Every route takes no patient identifier; a miss is the anonymous refusal, as everywhere here.
 
 

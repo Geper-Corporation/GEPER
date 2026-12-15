@@ -40,8 +40,10 @@ ROLLBACK_0053 = ROLLBACK_0023.with_name("0053_support_access_actions.rollback.sq
 ROLLBACK_0054 = ROLLBACK_0023.with_name("0054_support_team_roles.rollback.sql")
 # MIGRATION 0055 (hospital setup for support admins) replaces 0054's permission table, so it is rolled back before 0054.
 ROLLBACK_0055 = ROLLBACK_0023.with_name("0055_hospital_setup_support_admins.rollback.sql")
-# MIGRATION 0056 (staff alerts) is the newest, so it is rolled back first.
+# MIGRATION 0056 (staff alerts) is rolled back next.
 ROLLBACK_0056 = ROLLBACK_0023.with_name("0056_staff_alerts.rollback.sql")
+# MIGRATION 0059 (support desk) is the newest, so it is rolled back first.
+ROLLBACK_0059 = ROLLBACK_0023.with_name("0059_support_desk.rollback.sql")
 
 
 # MIGRATIONS 0029-0031 (guardian consent, request periods, breach ledger) are newer than the cutover, so the snapshot the 0023 rollback restores
@@ -67,7 +69,7 @@ BEGIN
     IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'consents' AND column_name = 'authorised_by') THEN
         GRANT SELECT (authorised_by), INSERT (authorised_by) ON public.consents TO clinical_app;
     END IF;
-    -- migration 0059 (India privacy): the two new tables, the consent's notice columns, whose login is a guardian's, and the three functions
+    -- migration 0060 (India privacy): the two new tables, the consent's notice columns, whose login is a guardian's, and the three functions
     IF to_regclass('public.patient_erasures') IS NOT NULL THEN
         GRANT SELECT, INSERT ON public.data_contact_versions, public.patient_erasures TO clinical_app;
         GRANT UPDATE (cancelled_by, cancelled_at, cancel_reason) ON public.patient_erasures TO clinical_app;
@@ -83,7 +85,9 @@ $$;
 
 def sql() -> str:
     return (
-        ROLLBACK_0056.read_text(encoding="utf-8")
+        ROLLBACK_0059.read_text(encoding="utf-8")
+        + "\n"
+        + ROLLBACK_0056.read_text(encoding="utf-8")
         + "\n"
         + ROLLBACK_0055.read_text(encoding="utf-8")
         + "\n"

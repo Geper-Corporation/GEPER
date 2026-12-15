@@ -1,7 +1,7 @@
 """
 clinical/patient_privacy_notices.py
 ───────────────────────────
-INDIA PRIVACY (migration 0059): the two e-mails the service sends to PATIENTS about their data.
+INDIA PRIVACY (migration 0060): the two e-mails the service sends to PATIENTS about their data.
 
   * the erasure warning (DPDP Rules 2025, Rule 8(2)): what will be deleted, when, what is kept, and how to object;
   * the breach notice (Rule 7(1)): the approved notice to an affected patient.

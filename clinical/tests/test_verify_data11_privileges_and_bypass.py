@@ -131,8 +131,13 @@ EXPECTED_EXECUTE = {
     "platform_support_action_reset_sign_in(uuid,uuid,bytea)": {PLATFORM},
     "platform_support_action_set_setting(uuid,text,text)": {PLATFORM},
     "_support_action_grant(uuid)": set(),
+    "platform_support_search(text,uuid,uuid,boolean,text,text,jsonb,integer,integer)": {PLATFORM},  # 0059: the support desk
+    "platform_support_notes(uuid)": {PLATFORM},
+    "platform_support_note_add(uuid,text)": {PLATFORM},
+    "platform_support_metrics(integer,jsonb)": {PLATFORM},
+    "_support_sla(support_tickets,jsonb,timestamp with time zone)": set(),
     "_platform_role_allows(text,text)": set(),  # 0054: the support team permission table and its gate (internal)
-    # 0059 (India privacy): the guardian-login check (sign-in and every portal request), the due-erasure run and its work list
+    # 0060 (India privacy): the guardian-login check (sign-in and every portal request), the due-erasure run and its work list
     "patient_login_guardian(uuid,uuid,timestamp with time zone)": {WEB, WORKER, AUTH},
     "erasure_complete_due(uuid)": {WEB, WORKER, RETENTION},
     "erasure_due_organisations()": {RETENTION},
@@ -238,6 +243,7 @@ def _dummy(argtype: str, w):
         "bigint": 1,  # MIGRATION 0024
         "boolean": True,
         "jsonb": "{}",
+        "support_tickets": None,  # MIGRATION 0059: `_support_sla` takes a ticket row
     }[argtype]
 
 
@@ -246,8 +252,8 @@ class TestTheExecuteMatrixIsExact:
         found = {_signature(k) for k in definer_functions(world.conn)}
         assert found == set(EXPECTED_EXECUTE), found ^ set(EXPECTED_EXECUTE)
         assert (
-            len(found) == 124
-        )  # 0059: + 3 (patient_login_guardian, erasure_complete_due, erasure_due_organisations). 0054: + 2 internal (the support team permission table and its gate). 0053: + 4 support-fix functions (3 operator, 1 internal). 0049: + 12 GEPER support functions (9 operator, 3 internal). 0044: + 14 hospital directory functions (5 operator, 4 public, 5 internal). 0032: rate_limit_hit (BE-008). 12 from 0022, 18 from 0023 (the 16th, provisioning_may_insert, is the R-7 fix; the 17th and 18th, auth_role_assignments and auth_recovery_request_details, are VF-14), 1 earlier trigger function = 31; + 38 from 0024 (22 platform [21 + the WP1b read-policy predicate], 5 tenant, 3 authenticator, 8 internal) = 69; + 11 from 0025 (9 platform, 2 internal) = 80  # +1 for 0037 (platform_set_organisation_timezone): 87 -> 88
+            len(found) == 129
+        )  # 0060: + 3 (patient_login_guardian, erasure_complete_due, erasure_due_organisations). 0054: + 2 internal (the support team permission table and its gate). 0053: + 4 support-fix functions (3 operator, 1 internal). 0049: + 12 GEPER support functions (9 operator, 3 internal). 0044: + 14 hospital directory functions (5 operator, 4 public, 5 internal). 0032: rate_limit_hit (BE-008). 12 from 0022, 18 from 0023 (the 16th, provisioning_may_insert, is the R-7 fix; the 17th and 18th, auth_role_assignments and auth_recovery_request_details, are VF-14), 1 earlier trigger function = 31; + 38 from 0024 (22 platform [21 + the WP1b read-policy predicate], 5 tenant, 3 authenticator, 8 internal) = 69; + 11 from 0025 (9 platform, 2 internal) = 80  # +1 for 0037 (platform_set_organisation_timezone): 87 -> 88
 
     def test_the_catalogue_grants_each_role_exactly_the_expected_set_and_public_holds_none(self, world):
         conn = world.conn
@@ -287,9 +293,9 @@ class TestTheExecuteMatrixIsExact:
         trigger_functions = 2  # call_sets_require_redaction_audit (earlier) and 0024's sessions_require_active_organisation: a trigger function cannot be called directly
         # six roles (0024 added clinical_platform) x 80 functions (WP1b: one more; 0025: eleven more); every (role, function) pair that is not a grant, minus the trigger functions, is called and refused; 0032 (BE-008) adds rate_limit_hit (87); 0037 adds platform_set_organisation_timezone (88)
         # 0049 (support tickets and support access) adds twelve platform definer functions (114)
-        # 115 with platform_support_import (offline hospitals' signed ticket files); 119 with 0053's four support-fix functions; 121 with 0054's permission table and gate
-        # 124 with 0059's three India privacy functions
-        assert refused == called == 7 * 124 - sum(len(v) for v in EXPECTED_EXECUTE.values()) - 7 * trigger_functions
+        # 115 with platform_support_import (offline hospitals' signed ticket files); 119 with 0053's four support-fix functions; 121 with 0054's permission table and gate; 126 with 0059's support desk (four operator functions and the response-time helper)
+        # 129 with 0060's three India privacy functions
+        assert refused == called == 7 * 129 - sum(len(v) for v in EXPECTED_EXECUTE.values()) - 7 * trigger_functions
 
 
 class TestTheDefinerFunctionsAreHardened:

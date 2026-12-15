@@ -751,7 +751,7 @@ def create_order(
         raise _forbidden()
     except NotFoundError:
         raise _not_found()
-    except PatientRestrictedError as exc:  # migration 0059: an approved erasure restricts the record
+    except PatientRestrictedError as exc:  # migration 0060: an approved erasure restricts the record
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -849,7 +849,7 @@ class PatientView(BaseModel):
     created_at: str
     disabled: bool
     mrn: Optional[str] = None  # the hospital's own record number, when one is recorded
-    # INDIA PRIVACY (migration 0059): `erasure_scheduled` or `erased` while an approved erasure is in force: no new order (the banner)
+    # INDIA PRIVACY (migration 0060): `erasure_scheduled` or `erased` while an approved erasure is in force: no new order (the banner)
     restriction: Optional[str] = None
 
 
@@ -1453,7 +1453,7 @@ def withdraw_guardian_authorisation(
 
 
 class GuardianPortalLoginBody(BaseModel):
-    """INDIA PRIVACY (migration 0059; Rule 10): the address the guardian signs in with. It may also be their own patient login."""
+    """INDIA PRIVACY (migration 0060; Rule 10): the address the guardian signs in with. It may also be their own patient login."""
 
     model_config = ConfigDict(extra="forbid")
     email: str

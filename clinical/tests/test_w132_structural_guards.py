@@ -879,7 +879,7 @@ class TestTheRouteCensus:
             ("/alerts", ("GET",)),
             ("/alerts/read-all", ("POST",)),
             ("/alerts/{alert_id}/read", ("POST",)),
-            # Migration 0059 (INDIA PRIVACY, prototype defaults): the data contact, erasure on approval, breach notices, guardian logins.
+            # Migration 0060 (INDIA PRIVACY, prototype defaults): the data contact, erasure on approval, breach notices, guardian logins.
             ("/portal/me/data-contact", ("GET",)),  # Rule 9: who answers questions about the patient's data (no identifier)
             ("/portal/me/consent-notice", ("GET",)),  # the privacy notice consents are recorded under (no identifier)
             ("/portal/me/erasure", ("GET",)),  # the patient's approved erasure, when, what is deleted and kept (no identifier)
@@ -958,7 +958,7 @@ class TestTheRouteCensus:
         # 218: 215 + 3 for pipeline runs (migration 0057: start and list a sample's runs, and its FASTQ sets).
         # 224: 218 + 6 for hospital computers (migration 0058).
         # 225: 224 + 1 for the patient's downloadable report (`GET /portal/me/reports/{report_id}/document`, the sealed summary as a PDF).
-        # 240: 227 + 13 for the India privacy defaults (migration 0059: four portal reads, six /admin routes, the guardian login, the breach
+        # 240: 227 + 13 for the India privacy defaults (migration 0060: four portal reads, six /admin routes, the guardian login, the breach
         # draft and the send to affected patients).
         # 227: + the patient's "forgot my password" (`POST /portal/password-reset` and its `/complete`).
         assert len(census) == 240, census

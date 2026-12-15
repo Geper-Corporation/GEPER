@@ -1,7 +1,7 @@
 """
 clinical/privacy_endpoints.py
 ─────────────────────────────
-INDIA PRIVACY (migration 0059; clinical/india_privacy.py): the staff routes for the hospital's data contact and for erasure. Each route is a
+INDIA PRIVACY (migration 0060; clinical/india_privacy.py): the staff routes for the hospital's data contact and for erasure. Each route is a
 TRANSLATION: HTTP in, one DataAccess method, HTTP out. No SQL here. PROTOTYPE DEFAULTS a lawyer must confirm:
 docs/india_readiness/56_INDIA_PRIVACY_DEFAULTS.md.
 

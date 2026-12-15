@@ -59,7 +59,7 @@ _PATIENT_OF = {
     "guardian": "SELECT patient_id FROM guardians WHERE org_id = %(o)s AND guardian_id = %(i)s",
     "guardian_authorisation": "SELECT patient_id FROM guardian_authorisations WHERE org_id = %(o)s AND authorisation_id = %(i)s",
     "patient_login": "SELECT patient_id FROM patient_logins WHERE org_id = %(o)s AND patient_login_id = %(i)s",
-    # migration 0059 (India privacy): an approved erasure names one patient
+    # migration 0060 (India privacy): an approved erasure names one patient
     "patient_erasure": "SELECT patient_id FROM patient_erasures WHERE org_id = %(o)s AND erasure_id = %(i)s",
 }
 # Resource types naming ONE staff account.
@@ -71,7 +71,7 @@ _NO_PERSON = {
     "system_update", "knowledge_document", "support_ticket", "staff_network_range", "staff_request", "staff_computer",
     "staff_alert", "data_contact",
 }  # fmt: skip
-# data_contact: the business contact a hospital publishes for questions about patients' data (migration 0059, Rule 9): a member of staff's
+# data_contact: the business contact a hospital publishes for questions about patients' data (migration 0060, Rule 9): a member of staff's
 # published work contact, not a patient, and its audit rows carry no contact details.
 # staff_alert: a member of staff's own reminder that something needs them (migration 0053); it names a kind and ids, never a patient.
 # staff_request: a member of staff's question to their own Administrators (migration 0052) is about using the service, not a patient; the

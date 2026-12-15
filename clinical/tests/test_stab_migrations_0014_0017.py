@@ -89,7 +89,7 @@ def _digest(connection, tables):
     # the added columns.
     # MIGRATIONS 0041 and 0042 add the nullable `orders.cancellation_reason` and `patient_logins.phone` / `phone_verified_at` (NULL on every existing row).
     # MIGRATION 0029 likewise adds the nullable `consents.authorised_by` (the backing guardian authorisation of a minor's consent); it is NULL on every existing row.
-    # MIGRATION 0059 adds the nullable `consents.notice_version` / `notice_sha256` and `patient_logins.guardian_id` (NULL on every existing row).
+    # MIGRATION 0060 adds the nullable `consents.notice_version` / `notice_sha256` and `patient_logins.guardian_id` (NULL on every existing row).
     added = "ARRAY['auth_verified_at','mfa_enrolment_code_hash','mfa_enrolment_code_expires_at','mfa_recovery_requested_by','mfa_recovery_requested_at','authorised_by','cancellation_reason','phone','phone_verified_at','notice_version','notice_sha256','guardian_id']"
     added_organisations = "ARRAY[" + ",".join(f"'{c}'" for c in ADDED_BY_0024_TO_ORGANISATIONS) + "]"
     out = {}

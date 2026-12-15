@@ -721,7 +721,7 @@ class TestTheReviewRoutesAreRegisteredOnceBehindTheStaffSession:
         "/review/breach-reports/{report_id}/decision": ("POST",),
         "/review/breach-reports/{report_id}/submission": ("POST",),
         "/review/breach-reports/{report_id}/acknowledgement": ("POST",),
-        # INDIA PRIVACY (migration 0059): the pre-filled breach report draft (a read) and the approved notice given to affected patients
+        # INDIA PRIVACY (migration 0060): the pre-filled breach report draft (a read) and the approved notice given to affected patients
         "/review/breach-incidents/{incident_id}/draft": ("GET",),
         "/review/breach-reports/{report_id}/send-to-affected": ("POST",),
     }
@@ -771,7 +771,7 @@ class TestTheReviewRoutesAreRegisteredOnceBehindTheStaffSession:
         ]
         assert (
             len(handlers) == 58
-        )  # 58: 56 + the breach report draft and the send to affected patients (migration 0059); 56: 55 + the corrected-report route (amendment); 55: 54 + the report document a sign-off reads (staff UI route 3); 54: 53 + the staff report list (one read); 53: 51 + the staff cancel-request inbox (one read); 52: 50 + the two option-B1 patient-summary routes (migration 0040: preview, seal); 50: 48 + the two BE-011 read routes (due-soon, evidence-bundle); five writes and the three reads, plus the overnight-sprint routes (RPT-06/21/11/01, RPT-04, RPT-01) and RPT-13's audit read, plus the report-render gate and the three DPDP Data Principal request routes (migration 0027)
+        )  # 58: 56 + the breach report draft and the send to affected patients (migration 0060); 56: 55 + the corrected-report route (amendment); 55: 54 + the report document a sign-off reads (staff UI route 3); 54: 53 + the staff report list (one read); 53: 51 + the staff cancel-request inbox (one read); 52: 50 + the two option-B1 patient-summary routes (migration 0040: preview, seal); 50: 48 + the two BE-011 read routes (due-soon, evidence-bundle); five writes and the three reads, plus the overnight-sprint routes (RPT-06/21/11/01, RPT-04, RPT-01) and RPT-13's audit read, plus the report-render gate and the three DPDP Data Principal request routes (migration 0027)
         for handler in handlers:
             calls = [
                 n

@@ -672,7 +672,7 @@ class GuardianConsentRequired(GuardianConsentError):
 
 
 class PatientRestrictedError(ValueError):
-    """INDIA PRIVACY (migration 0059): the patient's record is restricted by an approved erasure, so the act (a new order) is refused."""
+    """INDIA PRIVACY (migration 0060): the patient's record is restricted by an approved erasure, so the act (a new order) is refused."""
 
 
 class BreachWorkflowError(ValueError):
@@ -2482,7 +2482,7 @@ class PatientSession:
     # DATA-11 cutover. The bearer token (base64url text) this object was validated from: carried so the data-access layer can ask
     # the database to bind the tenant FROM THE TOKEN on every transaction. Never compared, never printed, never part of equality.
     token: Optional[str] = field(default=None, compare=False, repr=False)
-    # INDIA PRIVACY (migration 0059; DPDP Rules 2025, Rule 10): WHO IS ACTING when the login is a parent's or guardian's login for a
+    # INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10): WHO IS ACTING when the login is a parent's or guardian's login for a
     # child. Set by `patient_session_valid` from `patient_login_guardian`; None for the patient's own login. Every audit row written for a
     # call made with this session names the guardian (`acting_guardian_id`), and the portal shows `acting_as`.
     acting_guardian_id: Optional[uuid.UUID] = field(default=None, compare=False, repr=False)
@@ -2685,8 +2685,8 @@ ORG_SCOPED_TABLES = (
     "breach_report_events",
     "breach_affected_persons",
     "breach_notice_deliveries",
-    "data_contact_versions",  # 0059 (India privacy, Rule 9)
-    "patient_erasures",  # 0059 (India privacy, erasure with the 48-hour warning)
+    "data_contact_versions",  # 0060 (India privacy, Rule 9)
+    "patient_erasures",  # 0060 (India privacy, erasure with the 48-hour warning)
     "idempotency_keys",
     # Migration 0046 (staff UI route 4): every statement against it binds `org_id = %s`.
     "analysis_requests",
@@ -2834,6 +2834,14 @@ TABLES_EXEMPT_FROM_ORG_SCOPING = {
         "No org_id: per (scope, SHA-256 of the source address or account, fixed window) attempt counts for login throttling, kept at most two windows; "
         "no patient, organisation or credential data. No role holds any privilege on the table: it is reached only through the rate_limit_hit definer "
         "function (migration 0032), executable by clinical_auth and clinical_platform alone."
+    ),
+    # Migration 0059 (the support desk): GEPER's internal notes on a support ticket. They belong to GEPER's support team, not to the hospital,
+    # and must never be readable by a hospital role, so the table has no org_id of its own (the hospital is the ticket's, reached by
+    # ticket_id inside the platform's definer functions only). data_access.py issues zero statements against it and no hospital role holds
+    # any privilege on it (asserted by the migration and clinical/tests/test_support_desk.py).
+    "support_ticket_notes": (
+        "GEPER support's internal notes on a ticket, platform-side only: no org_id column, no hospital role holds any privilege, "
+        "data_access.py issues zero statements against it; reachable only through the platform_support_note* definer functions."
     ),
 }
 
@@ -8551,7 +8559,7 @@ class DataAccess:
         now = self._clock.now()
         # INDIA-READINESS / DPDP s.9: a MINOR's consent needs a valid guardian authorisation for this scope (see `_guardian_gate`)
         authorised_by = self._guardian_gate(session.org_id, patient_id, scope, now)
-        # INDIA PRIVACY (migration 0059; DPDP Act s.5, s.6): the privacy notice the consent is given under, by version and SHA-256
+        # INDIA PRIVACY (migration 0060; DPDP Act s.5, s.6): the privacy notice the consent is given under, by version and SHA-256
         from clinical import india_privacy
 
         self._execute(
@@ -8640,7 +8648,7 @@ class DataAccess:
         )
         if patient is None:
             raise NotFoundError(f"Patient {patient_id} not found")
-        # INDIA PRIVACY (migration 0059; DPDP Act s.12(3)): an approved erasure RESTRICTS the record: no new order
+        # INDIA PRIVACY (migration 0060; DPDP Act s.12(3)): an approved erasure RESTRICTS the record: no new order
         if self._patient_restriction(session.org_id, patient_id) is not None:
             raise PatientRestrictedError("This patient's record is restricted because an erasure was approved. No new order can be placed.")
 
@@ -9643,7 +9651,7 @@ class DataAccess:
             r.pop("submitted_by_user", None)
         return out
 
-    # ── INDIA PRIVACY (migration 0059): what the patient portal shows about the patient's data (clinical/india_privacy.py) ──
+    # ── INDIA PRIVACY (migration 0060): what the patient portal shows about the patient's data (clinical/india_privacy.py) ──
 
     @auditable(
         action="portal_data_contact_read",
@@ -12350,7 +12358,7 @@ class DataAccess:
         The returned session carries patient_id. Nothing downstream asks the
         caller which patient this is.
 
-        INDIA PRIVACY (migration 0059; Rule 10): one address may hold the person's OWN login and a GUARDIAN's login for a child in the
+        INDIA PRIVACY (migration 0060; Rule 10): one address may hold the person's OWN login and a GUARDIAN's login for a child in the
         same organisation. When the password opens more than one of them, nothing is chosen for the person: `OrganisationChoiceRequiredError`
         lists them (each with `account_id` and a `label` such as "As guardian of Asha"), and the person signs in again naming
         `account_id`. A guardian's login is refused, after the password, on or after the child's 18th birthday and once the guardian has
@@ -12476,7 +12484,7 @@ class DataAccess:
     def _patient_login_among_accounts(
         self, rows: Sequence[tuple], email: str, org_id: uuid.UUID, password: str, ip_address: Optional[str], now: Any
     ) -> tuple:
-        """INDIA PRIVACY (migration 0059): several logins of ONE organisation share this address (the person's own and guardian logins
+        """INDIA PRIVACY (migration 0060): several logins of ONE organisation share this address (the person's own and guardian logins
         for children). The password is compared with each unlocked one; the single login it opens is returned (it is then checked again,
         like any login). None opened: the failed attempt is counted on each compared login and the generic refusal follows. Several
         opened: nobody is chosen for the person (`OrganisationChoiceRequiredError` lists the accounts). The decorator of `patient_login`
@@ -12703,7 +12711,7 @@ class DataAccess:
                 "recorded_at": r[1],
                 "withdrawn_at": r[2],
                 "status": "withdrawn" if r[2] is not None else "replaced" if r[3] else "active",
-                # migration 0059: the privacy notice the consent was given under; None for a consent recorded before notices were versioned
+                # migration 0060: the privacy notice the consent was given under; None for a consent recorded before notices were versioned
                 "notice_version": r[4],
             }
             for r in rows
@@ -12857,7 +12865,7 @@ class DataAccess:
           * if the SAME password opens credentials in several active organisations nothing is chosen for the person:
             `OrganisationChoiceRequiredError` names those organisations. Identities are never merged;
           * a failed attempt is counted only when no candidate matched, against the candidates whose real hash was compared;
-          * INDIA PRIVACY (migration 0059): one address may also hold guardian logins for children. When the password opens several
+          * INDIA PRIVACY (migration 0060): one address may also hold guardian logins for children. When the password opens several
             accounts the choice lists each ACCOUNT (`account_id`, `label`), and `account_id` (the answer to that choice) names the one.
         """
         address = email.strip() if isinstance(email, str) else ""
@@ -13001,7 +13009,7 @@ class DataAccess:
         )
 
     def _guardian_login_state(self, patient_login_id: uuid.UUID, org_id: uuid.UUID, at: Any) -> Optional[tuple]:
-        """INDIA PRIVACY (migration 0059; Rule 10): (guardian_id, guardian name, relationship, child's first name, until, usable) for a
+        """INDIA PRIVACY (migration 0060; Rule 10): (guardian_id, guardian name, relationship, child's first name, until, usable) for a
         guardian's login, None for a patient's own. Read through the definer function `patient_login_guardian`, so the authenticator and
         the request role need no privilege on patients or on the guardian tables."""
         row = self._query_one(
@@ -13210,7 +13218,7 @@ class DataAccess:
         # relax it and that is a ruling nobody has made), so it is refused here
         # with a message that says so, as well as by the UNIQUE constraint.
         existing = self._query_one(
-            # a guardian's login for a child (migration 0059) is not the patient's own and does not block it
+            # a guardian's login for a child (migration 0060) is not the patient's own and does not block it
             "SELECT patient_login_id FROM patient_logins WHERE org_id = %s AND patient_id = %s AND guardian_id IS NULL",
             (session.org_id, patient_id),
         )
@@ -13650,7 +13658,7 @@ class DataAccess:
         row = self.get_patient(session, patient_id)
         if row is not None:
             row["mrn"] = self._patient_mrn(session, patient_id)
-            # INDIA PRIVACY (migration 0059): 'erasure_scheduled' or 'erased' while an approved erasure is in force (the screen's banner)
+            # INDIA PRIVACY (migration 0060): 'erasure_scheduled' or 'erased' while an approved erasure is in force (the screen's banner)
             row["restriction"] = self._patient_restriction(session.org_id, patient_id)
         return row
 
@@ -25605,7 +25613,7 @@ class DataAccess:
     )
     @transactional
     def create_guardian_portal_login(self, session: Session, patient_id: uuid.UUID, guardian_id: uuid.UUID, email: str) -> dict[str, Any]:
-        """INDIA PRIVACY (migration 0059; DPDP Rules 2025, Rule 10). Administrator. A portal login a parent or lawful guardian uses FOR A
+        """INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10). Administrator. A portal login a parent or lawful guardian uses FOR A
         CHILD: only for a guardian of THIS patient who holds a VERIFIED, unwithdrawn and unexpired authorisation, and only while the patient
         is under 18. The login has no usable password: the guardian signs in with Google or Microsoft (the verified address), or an
         Administrator sets a hand-over password through the existing patient-password route. It stops working on the child's 18th birthday
@@ -25823,7 +25831,7 @@ class DataAccess:
         )
         return self._dpr_rows(session.org_id, None, request_id)[0]
 
-    # ── INDIA PRIVACY (migration 0059): the data contact, erasure on approval, guardian logins (see clinical/india_privacy.py) ──
+    # ── INDIA PRIVACY (migration 0060): the data contact, erasure on approval, guardian logins (see clinical/india_privacy.py) ──
     # PROTOTYPE DEFAULTS a lawyer must confirm: docs/india_readiness/56_INDIA_PRIVACY_DEFAULTS.md.
 
     DATA_CONTACT_READ_ROLES = ("Administrator", "Legal and Privacy", "Auditor")
@@ -25922,7 +25930,7 @@ class DataAccess:
         return self._erasure_row_view(rows[0]) if rows else {"erasure_id": erasure_id}
 
     def _patient_restriction(self, org_id: uuid.UUID, patient_id: uuid.UUID) -> Optional[str]:
-        """'erasure_scheduled' or 'erased' while an erasure is in force for the patient (migration 0059), else None."""
+        """'erasure_scheduled' or 'erased' while an erasure is in force for the patient (migration 0060), else None."""
         row = self._query_one(
             "SELECT completed_at FROM patient_erasures WHERE org_id = %s AND patient_id = %s AND cancelled_at IS NULL", (org_id, patient_id)
         )
@@ -26072,7 +26080,7 @@ class DataAccess:
     @transactional
     def run_due_erasures(self, session: Session) -> dict[str, Any]:
         """Administrator. Carry out every erasure of the organisation whose 48 hours have passed, NOW (the retention run does the same on
-        its schedule: `clinical.retention_run`). The work is `erasure_complete_due` (migration 0059), on the DATABASE clock, so neither
+        its schedule: `clinical.retention_run`). The work is `erasure_complete_due` (migration 0060), on the DATABASE clock, so neither
         this route nor a client clock can bring a deletion forward. Each completed erasure writes its own audit row. Returns the ids."""
         self._require_role(session, "Administrator")
         rows = self._query("SELECT erasure_id, patient_id FROM public.erasure_complete_due(%s)", (session.org_id,))

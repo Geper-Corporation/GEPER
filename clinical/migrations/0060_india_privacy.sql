@@ -1,4 +1,4 @@
--- clinical/migrations/0059_india_privacy.sql
+-- clinical/migrations/0060_india_privacy.sql
 -- ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 -- INDIA PRIVACY DEFAULTS (DPDP Act 2023 and the DPDP Rules 2025). PROTOTYPE DEFAULTS: a lawyer must confirm each of them before a
 -- hospital relies on it (docs/india_readiness/56_INDIA_PRIVACY_DEFAULTS.md lists every default and the question it leaves open).
@@ -23,7 +23,7 @@
 -- SECURITY DEFINER function that acts only on approved, uncancelled erasures whose 48 hours have passed. `guardian_id` on
 -- `patient_logins` is readable by web, worker and the authenticator and updatable by nobody.
 --
--- ROLLBACK: clinical/migrations_rollback/0059_india_privacy.rollback.sql (refuses while any erasure or guardian login is recorded).
+-- ROLLBACK: clinical/migrations_rollback/0060_india_privacy.rollback.sql (refuses while any erasure or guardian login is recorded).
 --
 -- MIGRATION-ASSERT: to_regclass('data_contact_versions') IS NOT NULL AND to_regclass('patient_erasures') IS NOT NULL
 -- MIGRATION-ASSERT: NOT has_table_privilege('clinical_web', 'data_contact_versions', 'UPDATE') AND NOT has_table_privilege('clinical_web', 'data_contact_versions', 'DELETE')

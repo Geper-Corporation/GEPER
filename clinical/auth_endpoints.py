@@ -153,7 +153,7 @@ class PatientLoginRequest(BaseModel):
     # organisations that answer named, and is never trusted without the password proof.
     org_id: Optional[uuid.UUID] = None
     password: str = Field(max_length=1024)
-    # INDIA PRIVACY (migration 0059): OPTIONAL, sent only to answer 409 `organisation_choice_required` when the password opened several
+    # INDIA PRIVACY (migration 0060): OPTIONAL, sent only to answer 409 `organisation_choice_required` when the password opened several
     # ACCOUNTS (for example the person's own and a guardian's login for a child): the chosen entry's `account_id`. Never trusted
     # without the password proof.
     account_id: Optional[uuid.UUID] = None

@@ -333,7 +333,7 @@ class TestNothingIsTransmitted:
 
         walk(app.routes)
         # BE-011 added two READ routes: due-soon and evidence-bundle (neither sends anything; the check below still applies).
-        # 16 with the India privacy defaults (migration 0059): the pre-filled draft (a read), the patient's own notices (a portal read), and ONE
+        # 16 with the India privacy defaults (migration 0060): the pre-filled draft (a read), the patient's own notices (a portal read), and ONE
         # route that gives the APPROVED notice to affected PATIENTS (DPDP Rules 2025, Rule 7(1): portal, and e-mail when switched on). That one is
         # the only route allowed to "send", and it sends only a `dpdp_principal_notice` a different person approved; nothing is ever transmitted
         # to CERT-In or the Board (test_india_privacy_defaults.py proves the gate).

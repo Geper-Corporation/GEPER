@@ -1,5 +1,5 @@
 # ruff: noqa: F811
-"""INDIA PRIVACY DEFAULTS (migration 0059; clinical/india_privacy.py). PROTOTYPE DEFAULTS, proven as a MECHANISM only:
+"""INDIA PRIVACY DEFAULTS (migration 0060; clinical/india_privacy.py). PROTOTYPE DEFAULTS, proven as a MECHANISM only:
 
   * the data contact (Rule 9): an Administrator publishes it, versioned; the portal shows the latest, or null;
   * the consent notice: every consent recorded now carries the notice version and hash; older ones read null;

@@ -1,7 +1,7 @@
 """
 clinical/india_privacy.py
 ─────────────────────────
-INDIA PRIVACY DEFAULTS (migration 0059). The values below are PROTOTYPE DEFAULTS chosen by engineering so the features work end to end.
+INDIA PRIVACY DEFAULTS (migration 0060). The values below are PROTOTYPE DEFAULTS chosen by engineering so the features work end to end.
 A lawyer must confirm or replace each one before a hospital relies on it; docs/india_readiness/56_INDIA_PRIVACY_DEFAULTS.md lists them
 with the question each leaves open. Nothing here is a statement of what the law requires.
 
@@ -51,7 +51,7 @@ def consent_notice() -> dict:
 # The database refuses a shorter period (patient_erasures_warning_period); a longer one is allowed.
 ERASURE_WARNING_HOURS = 48
 
-# What `erasure_complete_due` (migration 0059) deletes. Keep the two lists in step with that function.
+# What `erasure_complete_due` (migration 0060) deletes. Keep the two lists in step with that function.
 ERASURE_DELETES = (
     "Your patient portal sign-in: your email address, mobile number and password",
     "The devices and internet addresses used to sign in to the portal",
@@ -67,7 +67,7 @@ ERASURE_KEEPS = (
 )
 
 # ── a guardian's sign-in for a child (Rule 10) ────────────────────────────────────────────────────────────────────────────────
-# The same figure is in `patient_login_guardian` (migration 0059). It is the DPDP Act's age (s.2(f)), not the organisation's
+# The same figure is in `patient_login_guardian` (migration 0060). It is the DPDP Act's age (s.2(f)), not the organisation's
 # configurable age of majority for consent (`guardian_consent_policy_versions.age_of_majority`): the login ends on the 18th birthday.
 GUARDIAN_LOGIN_AGE_LIMIT = 18
 

@@ -334,7 +334,7 @@ app.include_router(staff_request_admin_router)
 # Migration 0056: STAFF ALERTS. Each member of staff's own list of alerts (a failed analysis, a report ready for sign-off, a new order),
 # shown on their screen by the hospital portal (`/alerts`); see clinical/staff_alert_endpoints.py and clinical/staff_alerts.py.
 app.include_router(staff_alert_router)
-# Migration 0059: INDIA PRIVACY. The hospital's data contact (Rule 9) and erasure on approval (s.12(3), Rule 8(2)) for Administrators and
+# Migration 0060: INDIA PRIVACY. The hospital's data contact (Rule 9) and erasure on approval (s.12(3), Rule 8(2)) for Administrators and
 # Legal and Privacy (`/admin/data-contact`, `/admin/data-principal-requests/{id}/erasure-approval`, `/admin/erasures/*`); see
 # clinical/privacy_endpoints.py.
 app.include_router(privacy_router)

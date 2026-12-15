@@ -147,7 +147,8 @@ class TestStructure:
         # 196: 183 + 13 for the India privacy defaults (migration 0060): four portal reads on `portal_endpoints.py`, the guardian login on
         # `clinic_endpoints.py`, the breach draft and the send to affected patients on `review_endpoints.py`, and the six handlers of the new
         # `privacy_endpoints.py` (on `router`).
-        assert count == 196, f"the census of route handlers changed: {count} (was 196)"
+        # 197: 196 + an Administrator finding a patient by exact hospital number for a portal login (`find_patient_by_mrn_for_login`).
+        assert count == 197, f"the census of route handlers changed: {count} (was 197)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

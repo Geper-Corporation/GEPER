@@ -156,6 +156,7 @@ AUTHENTICATED_STAFF_ROUTES = (
     # session-lifecycle state here would be the first staff refusal that
     # varied while a patient identifier was in the URL.
     ("POST", f"/admin/patients/{_UNKNOWN_UUID}/logins", {"email": "x@y.example", "password": "a password"}),
+    ("POST", "/admin/patients/lookup", {"mrn": "H-1"}),
     # w156 (WAVE 6). Report retraction. It is the SECOND route on this surface
     # gated on a role that is not Administrator (`/admin/audit` is Auditor;
     # this one is Approver), which is why `_ADMIN_ROUTES_NOT_GATED_ON_ADMINISTRATOR`
@@ -1910,7 +1911,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 146: 143 + the corrected-report route and the two corrected-report notice routes (D8).
         # 162: 159 + the three hospital-network routes (migration 0051).
         # 156: 146 + the ten GEPER support routes (migration 0049, `/admin/support`).
-        assert len(AUTHENTICATED_STAFF_ROUTES) == 192, "a staff route left the list without being probed"
+        assert len(AUTHENTICATED_STAFF_ROUTES) == 193, "a staff route left the list without being probed"
         assert any(path.startswith("/auth/logout") for _, path, _ in AUTHENTICATED_STAFF_ROUTES), (
             "the logout route left the list -- it is the entire reason this class exists"
         )
@@ -1945,7 +1946,7 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1536, observed  # 192 x 8 (+9 India privacy staff routes, migration 0059); 183 x 8 (+4 hospital-computer routes, migration 0058, and +3 pipeline-run routes, migration 0057); 176 x 8 (+3 staff-alert routes, migration 0056); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1544, observed  # 193 x 8 (+1 Administrator patient lookup by hospital number); 192 x 8 (+9 India privacy staff routes, migration 0059); 183 x 8 (+4 hospital-computer routes, migration 0058, and +3 pipeline-run routes, migration 0057); 176 x 8 (+3 staff-alert routes, migration 0056); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 

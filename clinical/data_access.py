@@ -13264,6 +13264,44 @@ class DataAccess:
         return patient_login_id
 
     @auditable(
+        action="patient_found_by_mrn",
+        resource_type="patient",
+        # The subject is the patient found. The MRN itself is an identifier of the person and is never written to the audit row.
+        resource_id_from_result=lambda result: result["patient_id"] if result else None,
+        requires_session=True,
+    )
+    @transactional
+    def find_patient_by_mrn_for_login(self, session: Session, mrn: Any) -> Dict[str, Any]:
+        """
+        For an Administrator setting up a patient's portal login: the patient whose hospital record number (MRN) is EXACTLY `mrn`, in the
+        caller's own organisation. Administrator only.
+
+        An Administrator holds no patient-read role (STAFF_PATIENT_READ_ROLES), so this returns the patient's id and whether a portal login
+        already exists, and nothing else: no name, no date of birth, nothing clinical. It is an exact match, never a search, so it cannot be
+        used to browse the patient list. NotFoundError for a number no patient of this organisation holds (the same answer as an invalid one
+        would get after validation). Audited (`patient_found_by_mrn`, subject the patient) without the MRN.
+        """
+        self._require_role(session, "Administrator")
+        value = self._patient_mrn_value(mrn)
+        row = self._query_one(
+            "SELECT e.patient_id FROM external_identifiers e JOIN patients p ON p.org_id = e.org_id AND p.patient_id = e.patient_id "
+            "WHERE e.org_id = %s AND e.id_type = %s AND e.id_value = %s",
+            (session.org_id, PATIENT_MRN_ID_TYPE, value),
+        )
+        if row is None:
+            raise NotFoundError("No patient with that hospital number")
+        patient_id = row[0]
+        login = self._query_one(
+            "SELECT patient_login_id, disabled FROM patient_logins WHERE org_id = %s AND patient_id = %s ORDER BY created_at LIMIT 1",
+            (session.org_id, patient_id),
+        )
+        return {
+            "patient_id": patient_id,
+            "patient_login_id": login[0] if login else None,
+            "portal_login_disabled": bool(login[1]) if login else None,
+        }
+
+    @auditable(
         # The pair mirrors user_disabled / user_enabled, keyed on the same
         # parameter and for the same reason: the two are different events and
         # an audit that spells them the same cannot answer "who turned it back

@@ -516,6 +516,10 @@ class TestTheRouteCensus:
             # `test_w155_patient_administration.py::TestNoPublicPatientSelfRegistration`
             # checks against this same census.
             ("/admin/patients/{patient_id}/logins", ("POST",)),
+            # Finding the patient for that credential: an Administrator gives the EXACT hospital number (in the body, never the path) and gets
+            # back only the patient's id and their login, if any. Same shape: staff session, Administrator gate in the domain method, the
+            # organisation from `Session.org_id`. Not a search, and nothing clinical comes back.
+            ("/admin/patients/lookup", ("POST",)),
             ("/admin/patient-logins/{patient_login_id}/disabled", ("POST",)),
             ("/admin/audit", ("GET",)),
             # Milestone 2, Phase A. THE STAFF DIRECTORY: three read-only, Administrator-only routes, each a single
@@ -961,7 +965,8 @@ class TestTheRouteCensus:
         # 240: 227 + 13 for the India privacy defaults (migration 0060: four portal reads, six /admin routes, the guardian login, the breach
         # draft and the send to affected patients).
         # 227: + the patient's "forgot my password" (`POST /portal/password-reset` and its `/complete`).
-        assert len(census) == 240, census
+        # 241: 240 + 1 for `POST /admin/patients/lookup` (an Administrator finds a patient by exact hospital number; patient id only).
+        assert len(census) == 241, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

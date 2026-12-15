@@ -4486,6 +4486,56 @@
         "title": "PatientLoginRequest",
         "type": "object"
       },
+      "PatientLookupFound": {
+        "description": "The patient's id and whether a portal login exists. Nothing else about the patient.",
+        "properties": {
+          "patient_id": {
+            "title": "Patient Id",
+            "type": "string"
+          },
+          "patient_login_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patient Login Id"
+          },
+          "portal_login_disabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portal Login Disabled"
+          }
+        },
+        "required": [
+          "patient_id"
+        ],
+        "title": "PatientLookupFound",
+        "type": "object"
+      },
+      "PatientLookupRequest": {
+        "description": "The patient's hospital record number (MRN), exactly as the hospital recorded it. In the body, not the path, so it stays out of\naccess logs. Validated inside the domain method, after the role gate.",
+        "properties": {
+          "mrn": {
+            "title": "Mrn",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mrn"
+        ],
+        "title": "PatientLookupRequest",
+        "type": "object"
+      },
       "PatientMrnBody": {
         "additionalProperties": false,
         "properties": {
@@ -11738,6 +11788,110 @@
           }
         },
         "summary": "Clear a patient portal lockout in the CALLER'S OWN organisation",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/patients/lookup": {
+      "post": {
+        "description": "`DataAccess.find_patient_by_mrn_for_login`, and nothing else. An Administrator reads no patient record, so the answer is the\npatient's id (for `POST /admin/patients/{patient_id}/logins`) and the login it already has, if any.",
+        "operationId": "find_patient_by_mrn_for_login_admin_patients_lookup_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientLookupFound"
+                }
+              }
+            },
+            "description": "The patient's id, and their portal login if one exists"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not a valid hospital number"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "No patient of this organisation has that hospital number"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Find the patient with this exact hospital number, to set up their portal login (patient ID only)",
         "tags": [
           "administration"
         ]

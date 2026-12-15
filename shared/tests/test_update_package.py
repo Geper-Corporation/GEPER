@@ -84,7 +84,7 @@ def _portal(folder, version="v1.0.0", script=b"console.log('portal')"):
 
 
 def _pin(path, version, digest):
-    path.write_text(f"repository = kislay-prasad/geper-hospital-portal\nrelease = {version} sha256:{digest}\n")
+    path.write_text(f"repository = Geper-Corporation/geper-hospital-portal\nrelease = {version} sha256:{digest}\n")
     return path
 
 

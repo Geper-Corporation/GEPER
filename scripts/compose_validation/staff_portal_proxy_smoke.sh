@@ -26,7 +26,7 @@ echo 'console.log("staff")' > "$WORK/build/assets/app.js"
 DIGEST="$(python3 -I "$REPO/shared/staff_portal_release.py" digest "$WORK/build")"
 printf '{"format":"geper-staff-portal/v1","version":"v0.0.1","tree_sha256":"%s"}\n' "$DIGEST" > "$WORK/build/portal-release.json"
 tar -czf "$WORK/geper-hospital-portal-v0.0.1.tar.gz" -C "$WORK/build" .
-printf 'repository = kislay-prasad/geper-hospital-portal\nrelease = v0.0.1 sha256:%s\n' "$DIGEST" > "$WORK/PORTAL_RELEASE"
+printf 'repository = Geper-Corporation/geper-hospital-portal\nrelease = v0.0.1 sha256:%s\n' "$DIGEST" > "$WORK/PORTAL_RELEASE"
 python3 -I "$REPO/shared/staff_portal_release.py" --pin "$WORK/PORTAL_RELEASE" fetch --out "$WORK/site" --from-file "$WORK/geper-hospital-portal-v0.0.1.tar.gz"
 chmod 755 "$WORK"
 

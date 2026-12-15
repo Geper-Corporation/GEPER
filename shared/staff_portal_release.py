@@ -4,10 +4,10 @@ shared/staff_portal_release.py
 
 THE HOSPITAL STAFF PORTAL THAT GEPER SERVES AT /staff/ (docs/STAFF_PORTAL_DEPLOYMENT.md).
 
-The staff portal's code lives in its own repository (kislay-prasad/geper-hospital-portal). Each release there publishes its
+The staff portal's code lives in its own repository (Geper-Corporation/geper-hospital-portal). Each release there publishes its
 built static files as one `.tar.gz`. GEPER names exactly ONE of those releases in `deployment/staff-portal/PORTAL_RELEASE`:
 
-    repository = kislay-prasad/geper-hospital-portal
+    repository = Geper-Corporation/geper-hospital-portal
     release = v0.3.0 sha256:<64 hex characters>
 
 Moving GEPER to a new portal version is a change to that one `release` line, reviewed like any other change.
@@ -26,6 +26,7 @@ COMMANDS (stdlib only, Python 3.10+; nothing else from this repository is import
 
     python3 -I shared/staff_portal_release.py show                  # what the pin names
     python3 -I shared/staff_portal_release.py fetch --out DIR       # download the pinned release, check it, unpack it
+        # a private portal repository: set GEPER_STAFF_PORTAL_TOKEN to a read-only token for it (never printed or logged)
     python3 -I shared/staff_portal_release.py fetch --out DIR --from-file portal.tar.gz   # same, from a file you copied
     python3 -I shared/staff_portal_release.py verify DIR            # DIR is exactly the pinned release, or exit 1
     python3 -I shared/staff_portal_release.py digest DIR            # print the tree digest of a built folder
@@ -48,6 +49,7 @@ import stat
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -57,6 +59,9 @@ RELEASE_INFO_NAME = "portal-release.json"
 RELEASE_INFO_FORMAT = "geper-staff-portal/v1"
 DEFAULT_PIN_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "deployment", "staff-portal", "PORTAL_RELEASE")
 SOURCE_URL_ENV = "GEPER_STAFF_PORTAL_SOURCE_URL"  # a mirror: <url>/<version>/<asset> instead of GitHub's release download
+TOKEN_ENV = "GEPER_STAFF_PORTAL_TOKEN"  # a read-only GitHub token, needed once the portal repository is private
+GITHUB_API = "https://api.github.com"
+MAX_RELEASE_JSON_BYTES = 1024 * 1024
 UNPINNED = "unpinned"
 MAX_FILES = 5000
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
@@ -219,9 +224,52 @@ def download_url(pin: Pin, environ: Optional[Dict[str, str]] = None) -> str:
     return f"https://github.com/{pin.repository}/releases/download/{pin.version}/{pin.asset_name}"
 
 
-def _download(url: str, target: str) -> None:
+_urlopen = urllib.request.urlopen  # replaced in tests, so nothing there touches the network
+
+
+def _request(url: str, accept: Optional[str] = None, token: Optional[str] = None) -> urllib.request.Request:
     request = urllib.request.Request(url, headers={"User-Agent": "geper-staff-portal-fetch"})
-    with urllib.request.urlopen(request, timeout=60) as response, open(target, "wb") as out:  # noqa: S310 -- https only, checked above
+    if accept:
+        request.add_header("Accept", accept)
+    if token:
+        # Unredirected: GitHub answers an asset download with a redirect to signed storage, which must not get the token.
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        request.add_unredirected_header("X-GitHub-Api-Version", "2022-11-28")
+    return request
+
+
+def private_asset_url(pin: Pin, token: str) -> str:
+    """The API address of the pinned release's asset, for a private portal repository (GEPER_STAFF_PORTAL_TOKEN)."""
+    if any(ch.isspace() for ch in token):
+        raise PortalReleaseError(f"{TOKEN_ENV} must be one token with no spaces or line breaks")
+    url = f"{GITHUB_API}/repos/{pin.repository}/releases/tags/{urllib.parse.quote(pin.version, safe='')}"
+    try:
+        with _urlopen(_request(url, "application/vnd.github+json", token), timeout=60) as response:  # noqa: S310 -- fixed https
+            raw = response.read(MAX_RELEASE_JSON_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        raise PortalReleaseError(
+            f"GitHub answered HTTP {error.code} for release {pin.version} of {pin.repository}: check that the release exists "
+            f"and that {TOKEN_ENV} can read that repository"
+        ) from None
+    if len(raw) > MAX_RELEASE_JSON_BYTES:
+        raise PortalReleaseError("GitHub's description of the release is larger than expected")
+    try:
+        assets = json.loads(raw.decode("utf-8")).get("assets") or []
+    except (ValueError, AttributeError):
+        raise PortalReleaseError("GitHub's description of the release could not be read") from None
+    for asset in assets:
+        if isinstance(asset, dict) and asset.get("name") == pin.asset_name and isinstance(asset.get("id"), int):
+            return f"{GITHUB_API}/repos/{pin.repository}/releases/assets/{asset['id']}"
+    raise PortalReleaseError(f"release {pin.version} of {pin.repository} has no file named {pin.asset_name}")
+
+
+def _download(url: str, target: str, token: Optional[str] = None) -> None:
+    request = _request(url, "application/octet-stream" if token else None, token)
+    try:
+        opened = _urlopen(request, timeout=60)  # noqa: S310 -- https only, checked above
+    except urllib.error.HTTPError as error:
+        raise PortalReleaseError(f"the download answered HTTP {error.code} ({url})") from None
+    with opened as response, open(target, "wb") as out:
         if urllib.parse.urlsplit(response.geturl()).scheme != "https":
             raise PortalReleaseError("the download was redirected to a plain-http address")
         total = 0
@@ -286,7 +334,12 @@ def fetch(pin: Pin, out_dir: str, *, from_file: Optional[str] = None, replace: b
         if from_file is not None:
             shutil.copyfile(from_file, archive)
         else:
-            _download(download_url(pin, environ), archive)
+            env = os.environ if environ is None else environ
+            token = env.get(TOKEN_ENV, "").strip()
+            if token and not env.get(SOURCE_URL_ENV, "").strip():
+                _download(private_asset_url(pin, token), archive, token=token)
+            else:
+                _download(download_url(pin, environ), archive)
         unpacked = os.path.join(work, "tree")
         os.mkdir(unpacked)
         safe_extract(archive, unpacked)

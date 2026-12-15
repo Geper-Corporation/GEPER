@@ -496,7 +496,7 @@ TOOLS = [
             "name": "inspect_geper_repository",
             "description": (
                 "Read-only inspection of the public GitHub repository "
-                "kislay-prasad/GEPER. Use this to inspect repository metadata, "
+                "Geper-Corporation/GEPER. Use this to inspect repository metadata, "
                 "browse files and folders, read source/documentation files, "
                 "review recent commits, or inspect GitHub Actions workflow runs. "
                 "This tool cannot modify the repository."
@@ -777,7 +777,7 @@ FACTUAL GROUNDING AND CAPABILITY RULES:
 GITHUB REPOSITORY INSPECTION RULES:
 
 30. The GitHub inspection tool is read-only and is restricted to
-    kislay-prasad/GEPER.
+    Geper-Corporation/GEPER.
 31. Use the GitHub tool when asked about current repository files,
     code, documentation, commits, or GitHub Actions workflow runs.
 32. Do not claim a file, feature, test, or workflow exists unless
@@ -1118,7 +1118,7 @@ def collect_github_evidence(question, reuse_existing=False):
         print("[SOMA GitHub] Reusing previously retrieved repository evidence...")
         return LAST_GITHUB_EVIDENCE
 
-    print("\n[SOMA GitHub] Inspecting kislay-prasad/GEPER (read-only)...")
+    print("\n[SOMA GitHub] Inspecting Geper-Corporation/GEPER (read-only)...")
     if LAST_GITHUB_EVIDENCE and isinstance(LAST_GITHUB_EVIDENCE, dict):
         evidence = LAST_GITHUB_EVIDENCE
         evidence.setdefault("files", {})

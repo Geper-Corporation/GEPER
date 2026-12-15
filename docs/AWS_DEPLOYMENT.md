@@ -63,7 +63,7 @@ Nothing below can come from the repository. Gather it before step 1.
 | 4 | The demo venue's public IP address (or a small range) | Kislay | It goes in the Security Group and in `CLINICAL_STAFF_SETUP_NETWORKS`. |
 | 5 | Amazon SES SMTP credentials for `ap-south-1`, with `geper.in` verified in SES and production access requested (section "Email through Amazon SES") | Kislay (DNS) + developer (SES) | Zoho's Forever Free plan has no SMTP, so GEPER sends through SES; replies still arrive in Zoho. Ask for production access on day one: AWS answers within 96 hours. Without the credentials mail stays off (sign-in codes and support emails are not sent; the demo still works with authenticator codes). |
 | 6 | The NCBI API key (account for `dev@geper.in`) | Kislay | Optional; goes in `.env.aws` on the host only. |
-| 7 | A tagged release of `kislay-prasad/geper-hospital-portal`, and its line pasted into `deployment/staff-portal/PORTAL_RELEASE` (a reviewed GEPER change) | Kislay | **Blocker**: until the pin is set the proxy refuses to start (docs/STAFF_PORTAL_DEPLOYMENT.md). |
+| 7 | A tagged release of `Geper-Corporation/geper-hospital-portal`, and its line pasted into `deployment/staff-portal/PORTAL_RELEASE` (a reviewed GEPER change) | Kislay | **Blocker**: until the pin is set the proxy refuses to start (docs/STAFF_PORTAL_DEPLOYMENT.md). |
 | 8 | Two people for the two MFA key shares (D-09) | Kislay + developer | Each keeps one share; see step 6. |
 | 9 | The update-package signing key | Not needed for this deployment | Only for offline hospital packages (docs/OFFLINE_UPDATES.md); keep it in a hardware key or vault, never on this host. |
 | 10 | Soma's voice | Already in the repository | `soma-chatbot/voice_services/voices/soma-male.wav` is the default. Remove it from git history before the repository is shared more widely. |
@@ -166,9 +166,14 @@ sudo mkdir -p /srv/geper/{secrets,vcf,demo,letsencrypt} && sudo chown "$USER": /
 chmod 700 /srv/geper/secrets /srv/geper/demo
 sudo chown 10002:10002 /srv/geper/vcf && sudo chmod 755 /srv/geper/vcf
 
-git clone https://github.com/kislay-prasad/GEPER.git ~/GEPER && cd ~/GEPER
+git clone git@github.com:Geper-Corporation/GEPER.git ~/GEPER && cd ~/GEPER   # private repository: read-only deploy key, below
 cp .env.aws.example .env.aws && chmod 600 .env.aws     # then fill in every <placeholder> (CLINICAL_UID/GID: `id -u`, `id -g`)
 ```
+
+GEPER is a private repository, so the host clones it with a read-only **deploy key**: on the host run
+`ssh-keygen -t ed25519 -N '' -f ~/.ssh/geper_deploy -C geper-aws`, add `~/.ssh/geper_deploy.pub` under GEPER's Settings →
+Deploy keys (leave "Allow write access" off), and point SSH at it with a `Host github.com` entry in `~/.ssh/config`
+(`IdentityFile ~/.ssh/geper_deploy`, `IdentitiesOnly yes`). The key reads this one repository and nothing else.
 
 For Soma on a GPU instance, `nvidia-smi` must show the L4, and `docker run --rm --gpus all ubuntu nvidia-smi` must too.
 
@@ -183,8 +188,14 @@ docker build -t geper:latest .                                                  
 ## Step 5. The hospital portal release
 
 ```bash
-python3 -I shared/staff_portal_release.py fetch --out /srv/geper/staff-portal-release --replace
+GEPER_STAFF_PORTAL_TOKEN="$(cat /srv/geper/secrets/staff_portal_read_token)" \
+  python3 -I shared/staff_portal_release.py fetch --out /srv/geper/staff-portal-release --replace
 ```
+
+The portal repository is private, so the download needs a read-only token: a fine-grained GitHub token whose only access is
+"Contents: read" on `Geper-Corporation/geper-hospital-portal`, kept in `/srv/geper/secrets/staff_portal_read_token` (mode 600)
+and in Secrets Manager. The token is only sent to GitHub's API, never to the storage GitHub redirects the file to. Without a
+token, copy the release file to the host and add `--from-file geper-hospital-portal-vX.Y.Z.tar.gz`; the same checks apply.
 
 This refuses while `deployment/staff-portal/PORTAL_RELEASE` reads `unpinned` (item 7).
 
@@ -418,7 +429,7 @@ ssh -L 8001:127.0.0.1:8001 ubuntu@<Elastic IP>      # or: aws ssm start-session 
 ```
 
 and use `http://localhost:8001` (its cookie is `Secure`, which browsers allow on localhost) for the API. The support console's screens
-(Relay) live in their own repository, `kislay-prasad/geper-support-console`, and are served from the same host as `/platform/`: give it its
+(Relay) live in their own repository, `Geper-Corporation/geper-support-console`, and are served from the same host as `/platform/`: give it its
 own host name (`support.geper.in`) and its own TLS proxy, restricted to GEPER's addresses (that repository's `deploy/nginx-support.conf`
 is a complete example).
 

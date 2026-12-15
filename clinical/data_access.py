@@ -23080,6 +23080,12 @@ class DataAccess:
             "WHERE org_id = %s AND report_id = %s AND tombstoned_at IS NULL ORDER BY returned_at, id",
             (session.org_id, report_id),
         )
+        # The reviewers' own claims (accept, disagree, variant added or not relevant, sole signatory): what the review consisted of.
+        claims = self._query(
+            'SELECT id, claim_type, variant_key, classification, reason, actor_id, "timestamp" FROM reviewer_claims '
+            'WHERE org_id = %s AND report_id = %s AND tombstoned_at IS NULL ORDER BY "timestamp", id',
+            (session.org_id, report_id),
+        )
         resolutions = self._query(
             "SELECT r.id, r.claim_id, r.action, r.outcome, r.actor_id, r.recorded_at, r.note "
             "FROM claim_resolutions r JOIN reviewer_claims c ON c.org_id = r.org_id AND c.id = r.claim_id "
@@ -23087,6 +23093,18 @@ class DataAccess:
             (session.org_id, report_id),
         )
         return {
+            "claims": [
+                {
+                    "id": c[0],
+                    "claim_type": c[1],
+                    "variant_key": c[2],
+                    "classification": c[3],
+                    "reason": c[4],
+                    "actor_id": c[5],
+                    "recorded_at": c[6],
+                }
+                for c in claims
+            ],
             "returns": [
                 {"id": r[0], "returned_at": r[1], "returned_by": r[2], "reason": r[3], "required_corrections": r[4]}
                 for r in returns

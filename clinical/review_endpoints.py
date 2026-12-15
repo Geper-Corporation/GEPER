@@ -684,7 +684,7 @@ def list_open_disagreements(
 
 @router.get(
     "/reports/{report_id}/review-history",
-    summary="Every return, acknowledgement and resolution recorded for a report (read-only)",
+    summary="Every reviewer claim, return, acknowledgement and resolution recorded for a report (read-only)",
     responses=_COMMON,
 )
 def read_review_history(

@@ -146,6 +146,9 @@ def test_acknowledged_and_resolved_then_a_separate_approver_can_approve_and_the_
     history = dao.get_report_review_history(people["auditor"], report_id)
     assert [r["action"] for r in history["resolutions"]] == ["acknowledged", "resolved"]
     assert history["resolutions"][1]["outcome"] == "claim_rejected"
+    # The reviewers' own claims are in the history too (the staff console's History tab lists them): the disagreement is there.
+    assert claim in [c["id"] for c in history["claims"]]
+    assert "disagree" in [c["claim_type"] for c in history["claims"]]
     assert _claim_ids(conn, report_id) == [claim], "the claim itself is never touched"
 
 

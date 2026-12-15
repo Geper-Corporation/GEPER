@@ -30344,7 +30344,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Every return, acknowledgement and resolution recorded for a report (read-only)",
+        "summary": "Every reviewer claim, return, acknowledgement and resolution recorded for a report (read-only)",
         "tags": [
           "review"
         ]

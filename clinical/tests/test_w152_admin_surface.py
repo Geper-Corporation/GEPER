@@ -1260,6 +1260,9 @@ class TestTheHandlersComposeNoDecoratedCalls:
             # a version that read the patient back to echo its name would
             # commit the enrolment's audit row and then fail.
             "enrol_patient_login",
+            # Finding the patient for that credential by exact hospital number: one read-only decorated call, same-named as the domain
+            # method, returning the patient id and the login only.
+            "find_patient_by_mrn_for_login",
             "set_patient_login_disabled",
             "read_audit",
             # w156 (WAVE 6). Report retraction — the verb did not exist at

@@ -1002,7 +1002,7 @@ class PatientLookupFound(BaseModel):
         404: {"model": ErrorResponse, "description": "No patient of this organisation has that hospital number"},
     },
 )
-def find_patient_for_login(
+def find_patient_by_mrn_for_login(
     body: PatientLookupRequest,
     session: Session = Depends(_get_session),
     dao: DataAccess = Depends(_get_data_access),

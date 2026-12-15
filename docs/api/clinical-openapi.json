@@ -10749,7 +10749,7 @@
     "/admin/patients/lookup": {
       "post": {
         "description": "`DataAccess.find_patient_by_mrn_for_login`, and nothing else. An Administrator reads no patient record, so the answer is the\npatient's id (for `POST /admin/patients/{patient_id}/logins`) and the login it already has, if any.",
-        "operationId": "find_patient_for_login_admin_patients_lookup_post",
+        "operationId": "find_patient_by_mrn_for_login_admin_patients_lookup_post",
         "parameters": [
           {
             "in": "header",

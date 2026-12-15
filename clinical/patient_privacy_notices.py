@@ -99,7 +99,7 @@ def compose_breach_notice(organisation: str, content: Mapping[str, Any]) -> Tupl
 def _smtp_deliver(to: str, subject: str, body: str) -> None:
     user = smtp_settings.user()
     message = EmailMessage()
-    message["From"] = os.environ.get("CLINICAL_SMTP_FROM", "").strip() or user
+    message["From"] = smtp_settings.sender()
     message["To"] = to
     message["Subject"] = subject
     message.set_content(body)

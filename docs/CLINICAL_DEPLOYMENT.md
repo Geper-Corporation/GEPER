@@ -1041,10 +1041,11 @@ scripts/aws_smoke_test.py) says whether the key is set up and the inbox is writa
 **The SMTP password (the support emails and the sign-in codes).** Mail is off unless `CLINICAL_SMTP_HOST`, `CLINICAL_SMTP_USER` and a
 password are all set. The password is a secret: it is never in the repository, in `.env.clinical` or in the Compose file. Mount it as a file
 from GEPER's cloud secret store (India region) and set `CLINICAL_SMTP_PASSWORD_FILE` to its path; a developer's laptop may use
-`CLINICAL_SMTP_PASSWORD` in a git-ignored `.env`. Setting both is refused. A file containing just `off` also means no mail. Use an app
-password that can only send as support@geper.in, or the SMTP key of a sending service such as Zoho ZeptoMail, never a person's mailbox
-password, and change it every few months (delete the old key at the provider after the new one works). A hospital on its own servers
-holds no mail login at all. For delivery, publish for geper.in an SPF record that names the sending service, the DKIM key the service
+`CLINICAL_SMTP_PASSWORD` in a git-ignored `.env`. Setting both is refused. A file containing just `off` also means no mail. On GEPER's AWS servers this is
+Amazon SES's SMTP credentials (docs/AWS_DEPLOYMENT.md, "Email through Amazon SES"); elsewhere an app password that can only send as
+support@geper.in, or the SMTP key of a sending service such as Zoho ZeptoMail. Never a person's mailbox password, and change it every few months (delete the old key at the provider after the new one works). A hospital on its own servers
+holds no mail login at all. For delivery, publish an SPF record that names the sending service (for SES, on its custom MAIL FROM subdomain
+`mail.geper.in`, so the SPF record on geper.in itself stays Zoho's), the DKIM key the service
 gives you, and a DMARC record (start with `p=none` and a report address, move to `p=quarantine` once the reports are clean).
 **Hospital network only (migration 0051).** Staff sign-in and every staff route are refused (403 `outside_hospital_network`) unless
 the caller's address, resolved as above, is inside the organisation's own allow-list, which the Administrator keeps. On a fresh

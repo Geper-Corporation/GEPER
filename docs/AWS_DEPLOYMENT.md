@@ -61,7 +61,7 @@ Nothing below can come from the repository. Gather it before step 1.
 | 2 | Service Quotas: G-instance vCPUs (16) in `ap-south-1` | Developer | Only for Soma. Request early. |
 | 3 | A host name, e.g. `demo.geper.in`, and access to the `geper.in` DNS zone to add one A record | Kislay | Let's Encrypt needs the record to point at the Elastic IP before step 7. |
 | 4 | The demo venue's public IP address (or a small range) | Kislay | It goes in the Security Group and in `CLINICAL_STAFF_SETUP_NETWORKS`. |
-| 5 | SMTP credentials that can send as `support@geper.in`: a Zoho app password or a ZeptoMail SMTP key | Kislay | Never a person's mailbox password. Without it mail stays off (sign-in codes and support emails are not sent; the demo still works with authenticator codes). |
+| 5 | Amazon SES SMTP credentials for `ap-south-1`, with `geper.in` verified in SES and production access requested (section "Email through Amazon SES") | Kislay (DNS) + developer (SES) | Zoho's Forever Free plan has no SMTP, so GEPER sends through SES; replies still arrive in Zoho. Ask for production access on day one: AWS answers within 96 hours. Without the credentials mail stays off (sign-in codes and support emails are not sent; the demo still works with authenticator codes). |
 | 6 | The NCBI API key (account for `dev@geper.in`) | Kislay | Optional; goes in `.env.aws` on the host only. |
 | 7 | A tagged release of `kislay-prasad/geper-hospital-portal`, and its line pasted into `deployment/staff-portal/PORTAL_RELEASE` (a reviewed GEPER change) | Kislay | **Blocker**: until the pin is set the proxy refuses to start (docs/STAFF_PORTAL_DEPLOYMENT.md). |
 | 8 | Two people for the two MFA key shares (D-09) | Kislay + developer | Each keeps one share; see step 6. |
@@ -204,8 +204,8 @@ docker run --rm -u "$(id -u):$(id -g)" -v /srv/geper/secrets:/out --entrypoint p
 docker run --rm -u "$(id -u):$(id -g)" -v /srv/geper/secrets:/out:ro --entrypoint python geper-clinical:slim \
     -m clinical.key_custody verify --share-a /out/clinical_totp_key_share_a --share-b /out/clinical_totp_key_share_b
 
-# The SMTP password (item 5), without it appearing in shell history: `off` until you have it.
-( umask 077; read -rs -p "SMTP app password (or off): " p && printf '%s\n' "$p" > /srv/geper/secrets/clinical_smtp_password; echo )
+# The SES SMTP password (item 5, section "Email through Amazon SES"), without it appearing in shell history: `off` until you have it.
+( umask 077; read -rs -p "SES SMTP password (or off): " p && printf '%s\n' "$p" > /srv/geper/secrets/clinical_smtp_password; echo )
 # The engine keys file starts empty-but-valid; deployment/aws/demo-setup.sh fills it.
 ( umask 077; printf '\n' > /srv/geper/secrets/analysis_sender_api_keys )
 # GEPER support's signing key for ticket files from hospitals on their own servers (64 random hex characters). Made ONCE: changing it
@@ -315,6 +315,82 @@ python3 -I scripts/aws_smoke_test.py --public-host demo.geper.in --credentials /
 
 It exits 1 if any check FAILED. Each failing line names what to fix.
 
+## Email through Amazon SES
+
+GEPER's mail (support ticket emails, staff alerts, sign-in codes, staff password links and, once switched on, patient emails) leaves
+through Amazon SES's SMTP interface in `ap-south-1`, as `support@geper.in`. The `geper.in` mailbox stays on Zoho Mail: the domain's MX
+records are not touched, so replies to `support@geper.in` keep arriving in the Zoho inbox. The code needs nothing SES-specific; it
+connects with STARTTLS on 587 like any SMTP server. Nothing here has been run against a real SES account by the change that wrote it.
+
+Every step below is in the SES console, region **Asia Pacific (Mumbai)**. SES settings are per region: an identity, SMTP credentials
+or production access in another region does nothing here.
+
+1. **Verify the domain (Easy DKIM).** Configuration → Identities → Create identity → *Domain* → `geper.in`. Leave DKIM on *Easy DKIM*,
+   RSA 2048-bit, signatures enabled. In the same form, turn on *Use a custom MAIL FROM domain* with `mail.geper.in` and *Behavior on MX
+   failure* = *Use default MAIL FROM domain*. Create the identity.
+2. **Add the DNS records at the `geper.in` DNS host** (the identity's Authentication tab → *Publish DNS records*, or *Download .csv
+   record set*). Add them **alongside** Zoho's records; remove or edit none of Zoho's:
+
+   | Name | Type | Value | Why |
+   |---|---|---|---|
+   | `<token1>._domainkey.geper.in` (three of these) | CNAME | `<token1>.dkim.<regional zone>.amazonses.com` (copy each exactly from the console) | Easy DKIM. A different selector from Zoho's DKIM record, so both stay valid. When SES sees all three, the domain shows *Verified*. |
+   | `mail.geper.in` | MX | `10 feedback-smtp.ap-south-1.amazonses.com` | SES's bounce address (the custom MAIL FROM). Exactly one MX on this name. |
+   | `mail.geper.in` | TXT | `"v=spf1 include:amazonses.com ~all"` | SPF for SES. |
+
+   **SPF.** Do not add `include:amazonses.com` to the SPF record on `geper.in` itself. SES's SPF check is made against the MAIL FROM
+   (envelope) domain, which is now `mail.geper.in`, so SES gets its own SPF record there and Zoho's SPF record on `geper.in` stays as
+   it is. A domain may have only one SPF record, which is why SES's goes on the subdomain. `mail.geper.in` must not be used to send or
+   receive mail itself.
+
+   **DMARC.** If `geper.in` has a DMARC record, SES mail passes it through the SES DKIM signature on `geper.in`, and through SPF too,
+   because `mail.geper.in` is a subdomain of the From domain (relaxed alignment, the default). If there is none yet, add one once both
+   Zoho and SES mail show `dkim=pass`: start with `_dmarc.geper.in TXT "v=DMARC1; p=none; rua=mailto:support@geper.in"`.
+
+   DNS can take up to 72 hours to be seen. SES emails the AWS account's address when the identity and the MAIL FROM state change.
+3. **Request production access the same day.** Account dashboard → *View Get set up page* → *Request production access*: mail type
+   *Transactional*, website `https://geper.in`, a contact address (`dev@geper.in`), and the acknowledgement that mail only goes to people
+   who asked for it and bounces and complaints are handled. AWS Support answers within 96 hours. Until then the account is in the
+   **sandbox**: mail goes only to addresses or domains verified in SES, at most 200 messages a day and 1 a second. For the demo you can
+   verify the few addresses that must receive mail (Identities → Create identity → *Email address*).
+4. **Create SMTP credentials.** SMTP settings (note the endpoint, `email-smtp.ap-south-1.amazonaws.com`) → *Create SMTP credentials* →
+   keep or change the IAM user name → *Create user* → copy the SMTP user name and *Show* the SMTP password. They are shown once only. The
+   user name is a 20-character IAM access key id, not an email address; the password is not the IAM secret key. The IAM user gets only
+   `ses:SendRawEmail` (policy `AmazonSesSendingAccess`). To change the password later, delete that IAM user and create new credentials.
+   Never derive them from temporary credentials or from the instance role.
+5. **Store them.** On the host, put the SMTP password in the secret file (step 6) and push it to Secrets Manager:
+
+   ```bash
+   ( umask 077; read -rs -p "SES SMTP password: " p && printf '%s\n' "$p" > /srv/geper/secrets/clinical_smtp_password; echo )
+   GEPER_SECRETS_PREFIX=geper/demo deployment/aws/secrets-sync.sh push     # from your admin session: updates geper/demo/clinical_smtp_password
+   ```
+
+   and in `.env.aws` (never the password):
+
+   ```bash
+   CLINICAL_SMTP_HOST=email-smtp.ap-south-1.amazonaws.com
+   CLINICAL_SMTP_PORT=587
+   CLINICAL_SMTP_USER=<the SES SMTP user name>
+   CLINICAL_SMTP_FROM=support@geper.in
+   CLINICAL_SUPPORT_MAIL_FROM=support@geper.in
+   ```
+
+   **From and replies.** Every email goes out as `support@geper.in`, an address on the verified domain. No Reply-To is set, so a reply
+   goes to the From address, and `geper.in`'s MX records send it to Zoho. If `CLINICAL_SMTP_FROM` is left empty the service still uses
+   `support@geper.in` (never the SMTP user name, which SES would refuse). The Security Group needs no change: outbound traffic is open,
+   and port 587 is not throttled on EC2 the way port 25 is.
+6. **Restart and send a test email.**
+
+   ```bash
+   deployment/aws/geper-compose.sh up -d
+   deployment/aws/geper-compose.sh run --rm --no-deps --entrypoint docker-entrypoint.sh clinical-api python -m clinical.smtp_check
+   deployment/aws/geper-compose.sh run --rm --no-deps --entrypoint docker-entrypoint.sh clinical-api \
+       python -m clinical.smtp_check --send-to dev@geper.in
+   ```
+
+   The first command connects, checks the TLS certificate and logs in, and sends nothing; the second sends one message (in the sandbox,
+   `dev@geper.in` must be verified first, or the domain). Check that it arrives, and in the message source (Zoho: *Show original*) that
+   it says `dkim=pass` for `geper.in` and `spf=pass` for `mail.geper.in`. The smoke test (step 11, `--mail-to`) does the same check.
+
 ## Soma (optional, GPU instance)
 
 ```bash
@@ -385,5 +461,5 @@ This deployment is a demo. These stay open and are not settled by anything here:
 | `deployment/aws/backup.sh` | Nightly database dump to the backup bucket |
 | `deployment/aws/demo-setup.sh` | The synthetic investor demo data |
 | `scripts/aws_smoke_test.py` | The post-deploy smoke test |
-| `clinical/smtp_check.py` | The dry mail check |
+| `clinical/smtp_check.py` | The dry mail check (and one test message with `--send-to`) |
 | `soma-chatbot/deploy/fetch-voice-models.sh` | Soma's speech and voice models, pinned |

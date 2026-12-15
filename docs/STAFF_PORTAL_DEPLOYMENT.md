@@ -1,6 +1,6 @@
 # The staff portal and the API as one site
 
-The hospital staff portal's code lives in its own repository, `kislay-prasad/geper-hospital-portal`. GEPER keeps the backend.
+The hospital staff portal's code lives in its own repository, `Geper-Corporation/geper-hospital-portal`. GEPER keeps the backend.
 They are still shipped as **one site**: GEPER names one portal release, and its proxy serves that release's static files at
 `/staff/` on the same host name as the clinical API.
 
@@ -23,7 +23,7 @@ every other path of the same host makes both rules hold without any cross-origin
 ## The pin
 
 ```
-repository = kislay-prasad/geper-hospital-portal
+repository = Geper-Corporation/geper-hospital-portal
 release = v0.3.0 sha256:<64 hex characters>
 ```
 
@@ -46,6 +46,8 @@ A release is refused whole if the pin is `unpinned` or malformed, the version or
 python3 -I shared/staff_portal_release.py fetch --out ./staff-portal-release --replace
 #    (no internet on the deploy host: copy the release archive over and add --from-file geper-hospital-portal-v0.3.0.tar.gz;
 #     a mirror: GEPER_STAFF_PORTAL_SOURCE_URL=https://mirror.example.in/portal, https only)
+#    The portal repository is private: set GEPER_STAFF_PORTAL_TOKEN to a read-only token for it ("Contents: read" on that one
+#    repository). The fetch then asks GitHub's API for the release file and never sends the token anywhere else.
 
 # 2. The TLS certificate and key for the public host name (full chain; the key readable by uid 101, the proxy's user).
 cp fullchain.pem secrets/staff_tls_cert.pem; cp privkey.pem secrets/staff_tls_key.pem

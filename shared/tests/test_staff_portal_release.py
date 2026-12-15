@@ -41,7 +41,7 @@ def _archive(folder, out):
     return out
 
 
-def _pin_text(version, digest, repository="kislay-prasad/geper-hospital-portal"):
+def _pin_text(version, digest, repository="Geper-Corporation/geper-hospital-portal"):
     return f"# comment\nrepository = {repository}\nrelease = {version} sha256:{digest}  # pinned\n"
 
 
@@ -90,7 +90,7 @@ class TestTheDigest:
 class TestThePin:
     def test_a_pin_parses(self):
         pin = spr.parse_pin(_pin_text("v1.2.3", "a" * 64))
-        assert pin == spr.Pin("kislay-prasad/geper-hospital-portal", "v1.2.3", "a" * 64)
+        assert pin == spr.Pin("Geper-Corporation/geper-hospital-portal", "v1.2.3", "a" * 64)
         assert pin.asset_name == "geper-hospital-portal-v1.2.3.tar.gz"
 
     @pytest.mark.parametrize(
@@ -114,7 +114,7 @@ class TestThePin:
     def test_the_repositorys_own_pin_file_names_the_portal_repository(self):
         with open(spr.DEFAULT_PIN_PATH, encoding="utf-8") as handle:
             text = handle.read()
-        assert "repository = kislay-prasad/geper-hospital-portal" in text
+        assert "repository = Geper-Corporation/geper-hospital-portal" in text
         release_lines = [line for line in text.splitlines() if line.startswith("release")]
         assert len(release_lines) == 1  # moving to a new portal version is a change to this ONE line
         value = release_lines[0].split("=", 1)[1].strip()
@@ -124,13 +124,88 @@ class TestThePin:
     def test_the_download_address_is_the_github_release_asset(self):
         pin = spr.parse_pin(_pin_text("v0.3.0", "a" * 64))
         assert spr.download_url(pin, {}) == (
-            "https://github.com/kislay-prasad/geper-hospital-portal/releases/download/v0.3.0/geper-hospital-portal-v0.3.0.tar.gz"
+            "https://github.com/Geper-Corporation/geper-hospital-portal/releases/download/v0.3.0/geper-hospital-portal-v0.3.0.tar.gz"
         )
         assert spr.download_url(pin, {spr.SOURCE_URL_ENV: "https://mirror.example.in/portal/"}) == (
             "https://mirror.example.in/portal/v0.3.0/geper-hospital-portal-v0.3.0.tar.gz"
         )
         with pytest.raises(spr.PortalReleaseError, match="https"):
             spr.download_url(pin, {spr.SOURCE_URL_ENV: "http://mirror.example.in"})
+
+
+# ───────────────────────────────────────────────────────────── a private portal repository
+
+
+class _Answer(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def geturl(self):
+        return "https://objects.example.invalid/signed"
+
+
+class TestPrivateRepository:
+    """GEPER_STAFF_PORTAL_TOKEN: the release file comes through GitHub's API, and the token never follows the redirect."""
+
+    def _fake(self, monkeypatch, archive_bytes, assets=None, status=None):
+        seen = []
+
+        def fake_urlopen(request, timeout=None):
+            seen.append(request)
+            if status is not None:
+                raise spr.urllib.error.HTTPError(request.full_url, status, "refused", {}, None)
+            if "/releases/tags/" in request.full_url:
+                names = assets if assets is not None else [{"name": spr.asset_name("v0.3.0"), "id": 42}]
+                return _Answer(json.dumps({"assets": names}).encode())
+            return _Answer(archive_bytes)
+
+        monkeypatch.setattr(spr, "_urlopen", fake_urlopen)
+        return seen
+
+    def test_the_release_comes_through_the_api_with_the_token_kept_off_redirects(self, tmp_path, release, monkeypatch):
+        _, archive, pin_file, _ = release
+        seen = self._fake(monkeypatch, archive.read_bytes())
+        info = spr.fetch(spr.load_pin(str(pin_file)), str(tmp_path / "site"), environ={spr.TOKEN_ENV: "tok123"})
+        assert info["version"] == "v0.3.0"
+        assert [r.full_url for r in seen] == [
+            "https://api.github.com/repos/Geper-Corporation/geper-hospital-portal/releases/tags/v0.3.0",
+            "https://api.github.com/repos/Geper-Corporation/geper-hospital-portal/releases/assets/42",
+        ]
+        for request in seen:
+            assert request.unredirected_hdrs["Authorization"] == "Bearer tok123"
+            assert "Authorization" not in request.headers  # urllib copies these to the redirect; the token must not go there
+        assert seen[1].get_header("Accept") == "application/octet-stream"
+
+    def test_a_mirror_wins_over_the_token(self, tmp_path, release, monkeypatch):
+        _, archive, pin_file, _ = release
+        seen = self._fake(monkeypatch, archive.read_bytes())
+        env = {spr.TOKEN_ENV: "tok123", spr.SOURCE_URL_ENV: "https://mirror.example.in/portal"}
+        spr.fetch(spr.load_pin(str(pin_file)), str(tmp_path / "site"), environ=env)
+        assert [r.full_url for r in seen] == ["https://mirror.example.in/portal/v0.3.0/" + spr.asset_name("v0.3.0")]
+        assert "Authorization" not in seen[0].unredirected_hdrs
+
+    def test_a_release_without_the_file_is_refused(self, tmp_path, release, monkeypatch):
+        _, archive, pin_file, _ = release
+        self._fake(monkeypatch, archive.read_bytes(), assets=[{"name": "other.tar.gz", "id": 7}])
+        with pytest.raises(spr.PortalReleaseError, match="no file named"):
+            spr.fetch(spr.load_pin(str(pin_file)), str(tmp_path / "site"), environ={spr.TOKEN_ENV: "tok123"})
+        assert not (tmp_path / "site").exists()
+
+    def test_a_refused_token_names_the_setting_but_never_the_token(self, tmp_path, release, monkeypatch):
+        _, archive, pin_file, _ = release
+        self._fake(monkeypatch, archive.read_bytes(), status=404)
+        with pytest.raises(spr.PortalReleaseError) as caught:
+            spr.fetch(spr.load_pin(str(pin_file)), str(tmp_path / "site"), environ={spr.TOKEN_ENV: "tok123"})
+        assert "HTTP 404" in str(caught.value) and spr.TOKEN_ENV in str(caught.value) and "tok123" not in str(caught.value)
+
+    def test_a_token_with_a_line_break_is_refused(self, tmp_path, release, monkeypatch):
+        _, archive, pin_file, _ = release
+        self._fake(monkeypatch, archive.read_bytes())
+        with pytest.raises(spr.PortalReleaseError, match="no spaces"):
+            spr.private_asset_url(spr.load_pin(str(pin_file)), "tok\n123")
 
 
 # ───────────────────────────────────────────────────────────── fetch and verify

@@ -12,10 +12,10 @@ from soma.local_only import LeavesServers, refuse_outside
 
 
 # SOMA-1 GitHub Inspector V2 — read-only + disk cache.
-# Fixed scope: kislay-prasad/GEPER.
+# Fixed scope: Geper-Corporation/GEPER.
 
 GITHUB_API = "https://api.github.com"
-GITHUB_OWNER = "kislay-prasad"
+GITHUB_OWNER = "Geper-Corporation"
 GITHUB_REPO = "GEPER"
 TIMEOUT = 25
 MAX_FILE_SIZE = 1_000_000

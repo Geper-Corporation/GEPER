@@ -42,7 +42,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 - `soma_agent.py` — terminal program, model conversation and tool routing.
 - `soma/` — GEPER backend client, VCF intake, comparison, reports and the chat session.
 - `clinvar_tool.py`, `local_clinvar_tool.py`, `variant_validator.py` — ClinVar lookups and identity checks.
-- `github_inspector_v2.py` — read-only GitHub API inspector for `kislay-prasad/GEPER`.
+- `github_inspector_v2.py` — read-only GitHub API inspector for `Geper-Corporation/GEPER`.
 - `tests/` — automated tests using synthetic data only.
 - `setup.ps1`, `requirements.txt` — Windows setup.
 
@@ -275,7 +275,7 @@ $env:SOMA_GEPER_SRC = "C:\path\to\GEPER"
 
 ## GitHub repository inspection
 
-The inspector reads the public `kislay-prasad/GEPER` repository. It does not write to GEPER. An optional GitHub token can be supplied through the `GITHUB_TOKEN` environment variable to increase API rate limits. Never commit tokens.
+The inspector reads the `Geper-Corporation/GEPER` repository. It does not write to GEPER. Once that repository is private, set `GITHUB_TOKEN` to a read-only token for it (before that, a token only raises API rate limits). Never commit tokens.
 
 ## Safety and privacy
 

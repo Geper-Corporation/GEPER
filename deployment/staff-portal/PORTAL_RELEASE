@@ -3,5 +3,5 @@
 # line the portal's release notes print, for example:
 #   release = v0.3.0 sha256:<64 hex characters>
 # `unpinned` means no portal release exists yet: deploys and full update packages refuse until a release is pinned.
-repository = kislay-prasad/geper-hospital-portal
+repository = Geper-Corporation/geper-hospital-portal
 release = v0.1.1 sha256:ffaffb5d90a2c07c91988bbadc21a9f46da796217f002675d9fe8f211e73a1f4

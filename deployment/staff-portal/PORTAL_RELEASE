@@ -4,4 +4,4 @@
 #   release = v0.3.0 sha256:<64 hex characters>
 # `unpinned` means no portal release exists yet: deploys and full update packages refuse until a release is pinned.
 repository = kislay-prasad/geper-hospital-portal
-release = v0.1.0 sha256:9f97bbf93fe36f60affd250ed80cfb2bad6a51d7b32a9196a08e74df27d1db75
+release = v0.1.1 sha256:ffaffb5d90a2c07c91988bbadc21a9f46da796217f002675d9fe8f211e73a1f4

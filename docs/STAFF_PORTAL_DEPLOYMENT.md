@@ -10,7 +10,7 @@ They are still shipped as **one site**: GEPER names one portal release, and its 
 | The proxy (`docker-compose.clinical.staff-portal.yml`, `deployment/staff-portal/templates/`) | ready; CI runs the real nginx image against a stand-in API |
 | The portal inside signed offline update packages (`shared/update_package.py`) | ready; every full package carries it, tested in CI |
 | GEPER's published API description (`docs/api/clinical-openapi.json`) | ready; CI fails when it is out of date |
-| A portal release to pin | ready: v0.1.0 is pinned |
+| A portal release to pin | ready: v0.1.1 is pinned |
 | The portal repository's release and contract-check workflows | in that repository (`.github/workflows/release.yml`, `ci.yml`) |
 
 ## Why one host

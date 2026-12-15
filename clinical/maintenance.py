@@ -10,6 +10,10 @@ the migrations); no application role can run any of this.
                                                   `clinical_private.operator_binding`
   python -m clinical.maintenance verify-reports   VF-23, READ-ONLY, the post-restore step: recomputes the approval seal of EVERY report (or of one organisation,
                                                   `--org UUID`) and re-checks the presented-artefact records; exit 1 on any failure, `--json` / `--json-out FILE` for machines
+  python -m clinical.maintenance reset-computers  RECOVERY for "registered hospital computers only" (migration 0058): withdraws EVERY registered computer and
+                                                  waiting registration code of one organisation (`--org UUID`), on the request of one of its Administrators
+                                                  (`--administrator EMAIL`), so the organisation is back in set-up and that Administrator can sign in from any
+                                                  hospital computer and register computers again. Without `--yes` it only says what it would do. Audited.
 
 LIFECYCLE OF `clinical_private.tenant_binding`. A row is written for each transaction that binds a tenant. The binder removes its own backend's
 earlier rows IN-BAND each time it binds (a backend runs one transaction at a time), so under normal operation the table holds about one row per
@@ -34,6 +38,15 @@ themselves are re-hashed by `scripts/dr_verify_artifacts.py verify`; this is the
 prints no report content: only organisation and report identifiers, the name of the failed check and counts. A "no_match" is "does not verify", not proof of tampering.
 Exit 0 = all verified (an empty database passes), 1 = at least one failure, 2 = refused (no DSN; a connection that row-level security would restrict; an unknown `--org`),
 4 = database error. Use the table-owner or administrative DSN.
+
+RESET-COMPUTERS. When every registered computer has lost its key cookie (browser data wiped, browsers replaced) nobody can reach the sign-in page,
+an Administrator included, and the in-app "Withdraw" needs a signed-in Administrator. This is the way back in. It needs the administrative DSN (no
+application role can run it) and names an ACTIVE, non-system user of that organisation who holds an unrevoked Administrator role: the withdrawn rows
+record that Administrator as `removed_by` (the column refers to a user of the organisation), and one `audit_log` row (`staff_computers_reset`,
+`actor_role` "Operator", details: counts and `via`) records the reset. The rows are kept, exactly as the in-app withdrawal keeps them. Nothing else
+changes: the network rule, passwords and authenticator codes still apply, and in set-up only an Administrator can sign in. Check who asked before
+running it (call the Administrator back on a number you already hold). Exit 0 = done (or, without `--yes`, the dry run), 2 = refused (no DSN; a
+connection that row-level security would restrict; unknown organisation; no such Administrator), 4 = database error.
 
 Nothing else here touches a clinical row. The DSN is read from the environment (`CLINICAL_BOOTSTRAP_DSN`), never from an argument, and is never printed.
 """
@@ -254,13 +267,18 @@ def _print_verify_summary(result: Dict[str, Any]) -> None:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m clinical.maintenance", description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("status", "purge-bindings", "verify-reports"))
+    parser.add_argument("command", choices=("status", "purge-bindings", "verify-reports", "reset-computers"))
     parser.add_argument("--max-rows", type=int, default=DEFAULT_MAX_ROWS)
     parser.add_argument("--max-age-hours", type=float, default=DEFAULT_MAX_AGE_HOURS)
     parser.add_argument("--org", type=uuid.UUID, default=None, help="verify-reports: only this organisation (default: every organisation)")
     parser.add_argument("--json", action="store_true", dest="json_stdout", help="verify-reports: print only the machine-readable JSON result")
     parser.add_argument("--json-out", default=None, help="verify-reports: also write the machine-readable JSON result to this file")
+    parser.add_argument("--administrator", default=None, help="reset-computers: the email address of the Administrator who asked for the reset")
+    parser.add_argument("--yes", action="store_true", help="reset-computers: really withdraw the computers (without it: a dry run)")
     args = parser.parse_args(argv)
+    if args.command == "reset-computers" and (args.org is None or not args.administrator):
+        print("clinical.maintenance: reset-computers needs --org UUID and --administrator EMAIL.", file=sys.stderr)
+        return 2
 
     dsn = os.environ.get(DSN_ENV)
     if not dsn:
@@ -272,6 +290,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         with psycopg.connect(dsn, autocommit=False, connect_timeout=10) as connection:
             if args.command == "verify-reports":
                 return _run_verify_reports(connection, args)
+            if args.command == "reset-computers":
+                return _run_reset_computers(connection, args)
             if args.command == "purge-bindings":
                 removed = purge_bindings(connection)
                 operator_removed = purge_operator_bindings(connection)
@@ -315,6 +335,83 @@ def _run_verify_reports(connection, args: argparse.Namespace) -> int:
     else:
         _print_verify_summary(result)
     return 0 if result["consistent"] else 1
+
+
+RESET_ACTION = "staff_computers_reset"
+RESET_VIA = "clinical.maintenance reset-computers"
+
+
+class ResetRefused(Exception):
+    """reset-computers refuses (exit 2); the message is safe to print."""
+
+
+def reset_computers(connection, org_id: uuid.UUID, administrator_email: str, *, apply: bool) -> Dict[str, Any]:
+    """Withdraw every registered computer and waiting code of `org_id` in the name of the Administrator `administrator_email`. With `apply` False
+    nothing is written (the transaction is rolled back). Returns {registered, waiting, applied}. Raises ResetRefused."""
+    with connection.cursor() as cur:
+        cur.execute(
+            "SELECT relrowsecurity AND NOT (SELECT rolbypassrls OR rolsuper FROM pg_roles WHERE rolname = current_user) "
+            "AND pg_get_userbyid(relowner) <> current_user FROM pg_class WHERE oid = 'staff_computers'::regclass"
+        )
+        if cur.fetchone()[0]:
+            raise ResetRefused("this database role is subject to row-level security on staff_computers; use the table-owner or administrative DSN")
+        cur.execute("SELECT 1 FROM organisations WHERE org_id = %s", (org_id,))
+        if cur.fetchone() is None:
+            raise ResetRefused("no organisation with that id")
+        cur.execute(
+            "SELECT u.user_id FROM users u WHERE u.org_id = %s AND lower(u.email) = lower(%s) AND NOT u.disabled AND NOT u.is_system_account "
+            "AND EXISTS (SELECT 1 FROM role_assignments r WHERE r.org_id = u.org_id AND r.user_id = u.user_id AND r.role = 'Administrator' "
+            "AND r.revoked_at IS NULL)",
+            (org_id, administrator_email.strip()),
+        )
+        row = cur.fetchone()
+        if row is None:
+            raise ResetRefused("no active Administrator of that organisation has that email address")
+        admin_id = row[0]
+        cur.execute(
+            "SELECT count(*) FILTER (WHERE registered_at IS NOT NULL), count(*) FILTER (WHERE registered_at IS NULL) "
+            "FROM staff_computers WHERE org_id = %s AND removed_at IS NULL",
+            (org_id,),
+        )
+        registered, waiting = (int(v) for v in cur.fetchone())
+        if apply:
+            cur.execute(
+                "UPDATE staff_computers SET removed_by = %s, removed_at = now() WHERE org_id = %s AND removed_at IS NULL",
+                (admin_id, org_id),
+            )
+            cur.execute(
+                'INSERT INTO audit_log (org_id, user_id, "timestamp", actor_role, action, resource_type, resource_id, outcome, details, ip_address) '
+                "VALUES (%s, %s, now(), %s, %s, %s, %s, %s, %s, NULL)",
+                (
+                    org_id,
+                    admin_id,
+                    "Operator",
+                    RESET_ACTION,
+                    "organisation",
+                    str(org_id),
+                    "success",
+                    json.dumps({"registered_withdrawn": registered, "waiting_withdrawn": waiting, "via": RESET_VIA}),
+                ),
+            )
+            connection.commit()
+        else:
+            connection.rollback()
+    return {"registered": registered, "waiting": waiting, "applied": apply}
+
+
+def _run_reset_computers(connection, args: argparse.Namespace) -> int:
+    try:
+        result = reset_computers(connection, args.org, args.administrator, apply=args.yes)
+    except ResetRefused as exc:
+        connection.rollback()
+        print(f"clinical.maintenance: REFUSED: {exc}.", file=sys.stderr)
+        return 2
+    counts = f"{result['registered']} registered computer(s) and {result['waiting']} waiting code(s)"
+    if result["applied"]:
+        print(f"reset-computers ({args.org}): withdrew {counts}; the organisation is back in set-up (only an Administrator can sign in).")
+    else:
+        print(f"reset-computers ({args.org}): DRY RUN: would withdraw {counts}. Run again with --yes to do it.")
+    return 0
 
 
 if __name__ == "__main__":

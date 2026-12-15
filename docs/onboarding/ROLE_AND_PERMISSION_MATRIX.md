@@ -337,9 +337,12 @@ Derived from `clinical.app` (228 method+path pairs) by `scripts/compose_validati
 | POST | `/platform/organisations/{org_id}/reactivation-requests` | operator session (platform cookie) |  | yes |  |
 | POST | `/platform/organisations/{org_id}/suspension` | operator session (platform cookie) |  | yes |  |
 | GET | `/platform/support/assignees` | operator session (platform cookie) |  |  |  |
+| GET | `/platform/support/help-notes` | operator session (platform cookie) |  |  |  |
 | POST | `/platform/support/import` | operator session (platform cookie) |  |  |  |
 | GET | `/platform/support/inbox` | operator session (platform cookie) |  |  |  |
 | POST | `/platform/support/inbox/import` | operator session (platform cookie) |  |  |  |
+| GET | `/platform/support/metrics` | operator session (platform cookie) |  |  |  |
+| GET | `/platform/support/sla-targets` | operator session (platform cookie) |  |  |  |
 | GET | `/platform/support/tickets` | operator session (platform cookie) |  |  |  |
 | GET | `/platform/support/tickets/{ticket_id}` | operator session (platform cookie) |  |  |  |
 | GET | `/platform/support/tickets/{ticket_id}/access/errors` | operator session (platform cookie) |  |  |  |
@@ -351,6 +354,8 @@ Derived from `clinical.app` (228 method+path pairs) by `scripts/compose_validati
 | POST | `/platform/support/tickets/{ticket_id}/assignment` | operator session (platform cookie) |  |  |  |
 | GET | `/platform/support/tickets/{ticket_id}/attachment` | operator session (platform cookie) |  |  |  |
 | GET | `/platform/support/tickets/{ticket_id}/help-note-draft` | operator session (platform cookie) |  |  |  |
+| GET | `/platform/support/tickets/{ticket_id}/notes` | operator session (platform cookie) |  |  |  |
+| POST | `/platform/support/tickets/{ticket_id}/notes` | operator session (platform cookie) |  |  |  |
 | POST | `/platform/support/tickets/{ticket_id}/replies` | operator session (platform cookie) |  |  |  |
 | GET | `/platform/support/tickets/{ticket_id}/reply-file` | operator session (platform cookie) |  |  |  |
 | POST | `/platform/support/tickets/{ticket_id}/soma/reply-draft` | operator session (platform cookie) |  |  |  |

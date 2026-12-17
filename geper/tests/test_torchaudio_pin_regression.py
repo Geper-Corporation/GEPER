@@ -104,14 +104,16 @@ class TestStartupValidatorCatchesTorchaudioMismatch(unittest.TestCase):
 
     def test_check_torchaudio_passes_when_it_is_absent(self):
         """The supported state: nothing registers ops against another torch's ABI (QA-F02)."""
-        import sys as _sys
-
-        saved = _sys.modules.pop("torchaudio")
+        # Dropping the fake from sys.modules is not enough: _is_importable falls back to
+        # find_spec, which still finds a real torchaudio if the host has one installed.
+        real_is_importable = self.ve._is_importable
+        self.ve._is_importable = lambda name: False if name == "torchaudio" else real_is_importable(name)
         try:
             result = self.ve.check_torchaudio()
         finally:
-            _sys.modules["torchaudio"] = saved
+            self.ve._is_importable = real_is_importable
         self.assertEqual(result.status, "PASS")
+        self.assertIn("not installed", result.detail)
 
     def test_cross_package_compatibility_check_flags_any_installed_build(self):
         result = self.ve.check_dependency_compatibility()

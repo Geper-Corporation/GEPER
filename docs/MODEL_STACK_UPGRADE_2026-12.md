@@ -163,23 +163,39 @@ Two things to weigh against it:
 
 - **GEPER degrades gracefully.** The engine catches load failures and returns
   `score: None`, which is "model unavailable", not an error.
-- **DNABERT-2 does not actually produce a score on this machine under *either*
-  version.** On Windows its code needs `triton`, which has no Windows wheel, so
-  it never loads at all. In Linux on CPU it loads under 4.56.2 but inference
-  then fails (its flash-attention path). On Linux GPU it additionally needs a C
-  compiler at runtime for triton's JIT, absent from `python:3.12-slim-bookworm`.
+- **DNABERT-2 produces no score on this machine under *either* version, for a
+  reason that has nothing to do with transformers.** Its vendored
+  flash-attention Triton kernel calls `tl.dot(q, k, trans_b=True)`, and current
+  Triton (3.9.0) has removed that argument, so inference fails to compile. That
+  was confirmed on the GPU under the **old** pins (torch 2.7.1 + transformers
+  4.56.2 + cu126 + gcc), which is as close to a working baseline as this machine
+  can get:
 
-So the upgrade turns "loads, then fails at inference" into "fails at load" on
-the one platform where it got that far. Either way no score is produced. **A
-working DNABERT-2 baseline was never obtained**, and whether the production
-image can run it at all is untested here.
+  ```
+  DNABERT-2 inference failed: at 114:14:  qk += tl.dot(q, k, trans_b=True)
+  ```
+
+  Every configuration tried: Windows (either version) — `triton` has no Windows
+  wheel, so the model never loads; Linux CPU — loads under 4.56.2, inference
+  fails; Linux CPU under 5.27.1 — fails at load (`pad_token_id`); Linux GPU
+  under 4.56.2 without a compiler — load fails for want of `cc`; Linux GPU under
+  4.56.2 with gcc — loads, then the kernel above fails to compile.
+
+So the upgrade moves the failure earlier (load instead of inference) on the
+platforms where it got that far, but DNABERT-2 was **already producing no
+score**, and the Triton incompatibility would keep it that way even on
+transformers 4. **A working DNABERT-2 baseline was never obtained**, and whether
+the production image can run it at all is untested here.
 
 ## 7. What was NOT verified
 
-- **No image was built** from the regenerated lock. The lock was installed in a
+- **No image was built** from the regenerated lock. The lock WAS installed in a
   clean venv on `python:3.12-slim-bookworm@sha256:44cf1793…` with
-  `--require-hashes --no-deps` and checked there (section 8), but that is not an
-  image build.
+  `--require-hashes --no-deps`: every package resolved and installed from the
+  listed hashes, and `pip check` reported only the four documented conflicts
+  (mmsplice's three missing `--no-deps` dependencies, which predate this change,
+  plus borzoi-pytorch's and enformer-pytorch's transformers ceilings). No
+  torchaudio is present. That is not an image build.
 - **Evo2** was not run. The Colab notebook's comment that torch 2.7.1 was Arc
   Institute's documented flash-attn combination is no longer true of this pin;
   neither `evo2` nor `vtx` declares a torch ceiling, but nothing here proves

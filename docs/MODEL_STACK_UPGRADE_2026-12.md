@@ -233,7 +233,37 @@ Targeted checks on the new pins: `test_verify_environment_is_run.py`,
 `test_transformers_pin_matches_image.py`, `test_torchaudio_pin_regression.py`
 and `test_ops_n04_model_stack_lock.py` -- 28 passed.
 
-### One real defect this run caught
+### The tenant-isolation e2e failures, and what they really were
+
+CI failed three tests in `geper/api/tests/test_e2e_fastq_to_report.py` on this
+branch while master was green. Reproduced locally on the SAME tree: old pins 43
+passed, new pins 3 failed. Bisected as single variables in the old image:
+
+| change | result |
+|---|---|
+| torch 2.14.1 + torchvision 0.29.1 alone | 43 passed |
+| torchaudio uninstalled alone | 43 passed |
+| transformers 5.27.1 alone (old torch) | **3 failed** |
+| transformers 5.27.1 with `--no-deps`, so it cannot import | 43 passed |
+
+The cause is NOT tenant isolation. `login_cookie()` logs in through the SHARED
+`TestClient`, so the login answer leaves `clinical_session` in the client's
+cookie jar. Every tenant uses that one cookie name, so a later
+`cookies={STAFF_COOKIE: ...}` was sent *alongside* the jar's copy -- two
+`clinical_session` cookies in one request -- and which one the server honours is
+left to the HTTP stack. Tenant A's requests were being read as the tenant that
+logged in last: A's own report answered 404, and A's reads were audited under B
+(hence six `denied` rows where the test expects three).
+
+The ambiguity is present under BOTH version sets; the upgrade only changed which
+duplicate wins. Tenant isolation itself never leaked -- B was denied in every
+run, on both version sets. The test was over-denying its own tenant, not
+under-denying a foreign one.
+
+Fixed in the fixture: clear the shared jar after taking the cookie, so each
+request carries exactly one session. 43 passed on new pins AND on old pins.
+
+### One more defect this run caught
 
 The first new-pins run failed six tests in `test_verify_environment_is_run.py`:
 a comment added to `GEPER_Colab.ipynb` here named `verify_environment.py`, and

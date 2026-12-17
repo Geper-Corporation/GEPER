@@ -211,4 +211,44 @@ the production image can run it at all is untested here.
 
 ## 8. Test results
 
-(To be filled in by the run on the new pins before this branch is reviewed.)
+Run in a container built from `audit/2026-12-17/Dockerfile.qa` with the new pins
+(`geper-qa-torch:2026-12-17`: torch 2.14.1+cpu, transformers 5.27.1, tensorflow
+2.22.0), on a writable copy of the tree with the shared package installed
+(`pip install -e .` — the tests that spawn the CLI as a subprocess need it).
+
+Both columns are the SAME tree (this branch), so any difference is the installed
+versions alone.
+
+| suite | old pins (torch 2.7.1 / transformers 4.56.2) | new pins (2.14.1 / 5.27.1) |
+|---|---|---|
+| `kim_pipeline` | 1548 passed, 9 skipped | **1548 passed, 9 skipped** (399 subtests) |
+| `geper` | 1 failed, 7609 passed, 481 skipped, 3004 subtests | **1 failed, 7609 passed, 481 skipped, 3004 subtests** |
+
+Identical, down to the subtest count. The single failure is the same on both:
+`api/tests/test_vf16_processing_container_hardening.py::test_a_permission_error_on_the_secret_names_the_uid_and_never_the_content`,
+which also fails on master in this container (it depends on the uid the
+container runs as), so it is pre-existing and unrelated to the pins.
+
+Targeted checks on the new pins: `test_verify_environment_is_run.py`,
+`test_transformers_pin_matches_image.py`, `test_torchaudio_pin_regression.py`
+and `test_ops_n04_model_stack_lock.py` -- 28 passed.
+
+### One real defect this run caught
+
+The first new-pins run failed six tests in `test_verify_environment_is_run.py`:
+a comment added to `GEPER_Colab.ipynb` here named `verify_environment.py`, and
+`_verify_cell_index()` counts the notebook's code cells that mention that file
+and requires exactly one. The comment was reworded to describe the check without
+naming the file. (`test_torchaudio_pin_regression.py`'s cross-package test fails
+when that file is run ALONE in this container -- the stub torch it installs
+breaks a real `import torchvision` -- but it fails that way on master too, and
+passes in the full-suite run.)
+
+### A harness artefact worth recording
+
+The first new-pins run of `kim_pipeline` reported 2 failures
+(`test_cli_offline_mode_makes_no_outbound_network_calls` and
+`test_cmd_vcf_wires_clinvar_gnomad_reporting`). Both fail **identically in the
+old image**, because the copied tree had no installed `shared` package, so the
+subprocess the tests launch died with `No module named 'shared'`. Not an upgrade
+effect; both pass once the package is installed.

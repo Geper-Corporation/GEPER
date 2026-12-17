@@ -4,8 +4,15 @@ torch `2.7.1` → `2.14.1`, transformers `4.56.2` → `5.27.1`, torchvision
 `0.22.1` → `0.29.1`, torchaudio removed.
 
 This file records what the new pins were verified against, and — just as
-importantly — what they were **not**. Nothing below is a claim about an image
-build: **no image was built from the regenerated lock.**
+importantly — what they were **not**.
+
+**Update, 2026-12-17: the image was built from this lock.** `docker build` on the
+root `Dockerfile` at `a6288d8` succeeded in 188s, 6.1GB, and the installed stack
+inside it is the locked one: torch `2.14.1+cpu`, transformers `5.27.1`,
+torchvision `0.29.1+cpu`, torchmetrics `1.9.0`, numpy `2.5.5`, **no torchaudio**.
+`geper.pipeline.interpretation` imports there, so the ACMG path survives the
+transformers 4 → 5 major jump at import time. Section 7 says what that still does
+not cover — above all that no weights were loaded, so no inference ran.
 
 ## 1. Why
 
@@ -189,13 +196,20 @@ the production image can run it at all is untested here.
 
 ## 7. What was NOT verified
 
-- **No image was built** from the regenerated lock. The lock WAS installed in a
-  clean venv on `python:3.12-slim-bookworm@sha256:44cf1793…` with
+- ~~**No image was built**~~ **The image was built on 2026-12-17** (CPU variant),
+  after this file was first written. Before that, the lock had only been installed
+  in a clean venv on `python:3.12-slim-bookworm@sha256:44cf1793…` with
   `--require-hashes --no-deps`: every package resolved and installed from the
   listed hashes, and `pip check` reported only the four documented conflicts
   (mmsplice's three missing `--no-deps` dependencies, which predate this change,
-  plus borzoi-pytorch's and enformer-pytorch's transformers ceilings). No
-  torchaudio is present. That is not an image build.
+  plus borzoi-pytorch's and enformer-pytorch's transformers ceilings).
+
+  The build then confirmed the rest: freebayes compiles from source in the builder
+  stage (v1.3.10), bwa, samtools 1.16.1, bcftools 1.16 and tabix 1.16 are all on
+  `PATH`, and the venv holds exactly the locked set with no torchaudio. What it
+  still does NOT cover: **no model weights were loaded, so no inference ran**, and
+  this is the `+cpu` lock — the CUDA pins for a GPU host are a separate set and
+  remain unbuilt.
 - **Evo2** was not run. The Colab notebook's comment that torch 2.7.1 was Arc
   Institute's documented flash-attn combination is no longer true of this pin;
   neither `evo2` nor `vtx` declares a torch ceiling, but nothing here proves

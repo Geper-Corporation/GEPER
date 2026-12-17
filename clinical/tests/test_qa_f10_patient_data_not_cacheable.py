@@ -18,6 +18,8 @@ from clinical.route_classes import PrivateRoute, StaffPrivateRoute
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 PATIENT_DATA_PREFIXES = ("/clinic/", "/lab/", "/review/", "/portal/")
+# Answers 204 or a refusal and never a patient's data; it shares the credentials router with the staff `/auth/password`.
+NO_PATIENT_DATA = {("POST", "/portal/password")}
 
 
 def _routes():
@@ -31,7 +33,10 @@ def test_every_route_that_answers_with_patient_data_sets_no_store():
     routes = [r for r in _routes() if r.path.startswith(PATIENT_DATA_PREFIXES)]
     assert routes, "no patient-data routes found: the census no longer reaches the app"
     cacheable = sorted(
-        (sorted(r.methods), r.path) for r in routes if not isinstance(r, (PrivateRoute, StaffPrivateRoute))
+        (sorted(r.methods), r.path)
+        for r in routes
+        if not isinstance(r, (PrivateRoute, StaffPrivateRoute))
+        and not {(m, r.path) for m in r.methods} <= NO_PATIENT_DATA
     )
     assert cacheable == [], f"patient-data routes without a no-store route class: {cacheable}"
 

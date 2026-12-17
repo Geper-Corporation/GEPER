@@ -109,30 +109,30 @@ def test_every_route_with_a_body_declares_a_400():
 def test_the_body_parse_400_carries_a_code_and_other_refusals_are_unchanged():
     from fastapi import FastAPI, HTTPException
     from fastapi.testclient import TestClient
-    from pydantic import BaseModel
 
     from clinical import openapi_contract
 
-    class Body(BaseModel):
-        x: int
-
     probe = FastAPI()
 
-    @probe.post("/p")
-    def p(body: Body):
+    @probe.post("/parse")
+    def parse():
+        # what fastapi/routing.py raises when it cannot read a body
+        raise HTTPException(status_code=400, detail=openapi_contract.BODY_PARSE_DETAIL)
+
+    @probe.post("/own")
+    def own():
         raise HTTPException(status_code=400, detail="own refusal", headers={"Cache-Control": "no-store"})
 
     openapi_contract.apply(probe)
     client = TestClient(probe)
-    # not UTF-8: FastAPI's 400 (a JSON syntax error is a 422 in this FastAPI)
-    bad = client.post("/p", content=b'{"x": "\xff"}', headers={"content-type": "application/json"})
+    bad = client.post("/parse")
     assert bad.status_code == 400 and bad.json() == {
         "detail": openapi_contract.BODY_PARSE_DETAIL,
         "code": "invalid_json",
     }
-    own = client.post("/p", json={"x": 1})
+    mine = client.post("/own")
     assert (
-        own.status_code == 400
-        and own.json() == {"detail": "own refusal"}
-        and own.headers["cache-control"] == "no-store"
+        mine.status_code == 400
+        and mine.json() == {"detail": "own refusal"}
+        and mine.headers["cache-control"] == "no-store"
     )

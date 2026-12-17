@@ -102,25 +102,12 @@ class PrivateRoute(NoEchoRoute):
         exc.headers = {**(exc.headers or {}), **PRIVATE_RESPONSE_HEADERS}
 
 
-class StaffPrivateRoute(BoundedBodyRoute):
+class StaffPrivateRoute(PrivateRoute):
     """
     The route class of the STAFF routers that answer with patient data (`/clinic`, `/lab`, `/review`, and the clinic's genome
-    routes): `PRIVATE_RESPONSE_HEADERS` on every answer and every refusal, as `PrivateRoute` does for the patient surface, so a
-    patient's identity, results or report never sits in a browser or intermediary cache (QA_REPORT.md QA-F10). Unlike
-    `PrivateRoute` it keeps `BoundedBodyRoute`'s ordinary 422 body. Only the caching rule; the other security headers stay the
+    routes): `PRIVATE_RESPONSE_HEADERS` on every answer and every refusal, as on the patient surface, so a patient's identity,
+    results or report never sits in a browser or intermediary cache (QA_REPORT.md QA-F10). It is `PrivateRoute` under the staff
+    name, so it also answers a malformed request with `NoEchoRoute`'s 422 (where and what kind, never the value sent), and it adds
+    no coroutine: `NoEchoRoute`'s wrapper stays the only one here. Only the caching rule; the other security headers stay the
     reverse proxy's job (AUTH-11).
     """
-
-    def get_route_handler(self):
-        original = super().get_route_handler()
-
-        async def handler(request: Request) -> Response:
-            try:
-                response = await original(request)
-            except HTTPException as exc:
-                exc.headers = {**(exc.headers or {}), **PRIVATE_RESPONSE_HEADERS}
-                raise
-            response.headers.update(PRIVATE_RESPONSE_HEADERS)
-            return response
-
-        return handler

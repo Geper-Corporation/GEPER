@@ -174,7 +174,11 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/lab/qc-corrections/{_UNKNOWN_UUID}/decision", {"decision": "approved", "reason": "x"}),
     # QA-BUG-002. The clinician's two decisions after a possible-duplicate 409.
     ("POST", "/clinic/patients/duplicate-registration", {"name": "x", "dob": "1990-01-01", "sex": "F", "reason": "x"}),
-    ("POST", "/clinic/patients/duplicate-resolution", {"name": "x", "dob": "1990-01-01", "sex": "F", "patient_id": _UNKNOWN_UUID, "reason": "x"}),
+    (
+        "POST",
+        "/clinic/patients/duplicate-resolution",
+        {"name": "x", "dob": "1990-01-01", "sex": "F", "patient_id": _UNKNOWN_UUID, "reason": "x"},
+    ),
     # w162. The three clinic routes -- the ordering clinician's surface,
     # `Orderer`-gated inside the domain method. They are here for the reason
     # every row above is, and the derived comparison below is once again what
@@ -185,7 +189,11 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", "/clinic/patients", {"name": "x", "dob": "1990-01-01", "sex": "F"}),
     ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/consents", {"scope": "testing"}),
     ("PUT", f"/clinic/patients/{_UNKNOWN_UUID}/mrn", {"mrn": "w139-1"}),  # the hospital record number (Orderer)
-    ("PATCH", f"/clinic/patients/{_UNKNOWN_UUID}", {"reason": "w139", "name": "x"}),  # correct a patient's details (Orderer)
+    (
+        "PATCH",
+        f"/clinic/patients/{_UNKNOWN_UUID}",
+        {"reason": "w139", "name": "x"},
+    ),  # correct a patient's details (Orderer)
     ("POST", f"/clinic/consents/{_UNKNOWN_UUID}/withdrawal", None),
     # w164. TOTP ENROLMENT. It is here for the reason every row above is, and
     # the derived comparison below is once again what said so -- it reported
@@ -233,7 +241,11 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", f"/clinic/orders/{_UNKNOWN_UUID}/reports", None),  # the reports reached from one order (read-only)
     ("GET", "/lab/samples", None),
     ("GET", f"/lab/samples/{_UNKNOWN_UUID}", None),
-    ("POST", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", {"vcf_path": "/x.vcf", "assembly": "GRCh38", "sample_ref": "S"}),  # staff UI route 4
+    (
+        "POST",
+        f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests",
+        {"vcf_path": "/x.vcf", "assembly": "GRCh38", "sample_ref": "S"},
+    ),  # staff UI route 4
     ("GET", f"/lab/samples/{_UNKNOWN_UUID}/analysis-requests", None),  # staff UI route 4 (read-only)
     ("GET", f"/lab/analysis-requests/{_UNKNOWN_UUID}", None),  # staff UI route 4 (read-only)
     ("POST", f"/lab/samples/{_UNKNOWN_UUID}/pipeline-runs", {}),  # migration 0057: Start analysis
@@ -242,7 +254,11 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/admin/computers", None),  # migration 0058 (Administrator)
     ("POST", "/admin/computers", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0058
     ("POST", "/admin/computers/this", {"name": "Lab bench", "totp_code": "000000"}),  # migration 0058
-    ("POST", f"/admin/computers/{_UNKNOWN_UUID}/remove", None),  # migration 0058 (no code: an unknown computer is the 404 before any code)
+    (
+        "POST",
+        f"/admin/computers/{_UNKNOWN_UUID}/remove",
+        None,
+    ),  # migration 0058 (no code: an unknown computer is the 404 before any code)
     # Genome Analysis, Phase 1: the two read-only staff genome routes.
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes", None),
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/genome/chromosomes/{_UNKNOWN_UUID}", None),
@@ -316,28 +332,76 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("POST", f"/review/data-principal-requests/{_UNKNOWN_UUID}/events", {"event": "acknowledged", "note": "w139"}),
     # INDIA COMPLIANCE ENGINEERING (migrations 0029-0031): guardian consent, request periods and the breach ledger. Each is behind `_get_session`.
     ("GET", "/clinic/guardian-consent-policy", None),
-    ("PUT", "/clinic/guardian-consent-policy", {"mode": "record_only", "age_of_majority": 18, "verification_required": False, "accepted_methods": [], "require_separate_verifier": False, "authorisation_valid_days": None, "legal_basis_note": "w139"}),
+    (
+        "PUT",
+        "/clinic/guardian-consent-policy",
+        {
+            "mode": "record_only",
+            "age_of_majority": 18,
+            "verification_required": False,
+            "accepted_methods": [],
+            "require_separate_verifier": False,
+            "authorisation_valid_days": None,
+            "legal_basis_note": "w139",
+        },
+    ),
     ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/guardians", {"full_name": "w139", "relationship": "mother"}),
-    ("POST", f"/clinic/patients/{_UNKNOWN_UUID}/guardian-authorisations", {"guardian_id": _UNKNOWN_UUID, "scope": "w139", "method": "w139"}),
+    (
+        "POST",
+        f"/clinic/patients/{_UNKNOWN_UUID}/guardian-authorisations",
+        {"guardian_id": _UNKNOWN_UUID, "scope": "w139", "method": "w139"},
+    ),
     ("GET", f"/clinic/patients/{_UNKNOWN_UUID}/guardian-authorisations", None),
-    ("POST", f"/clinic/guardian-authorisations/{_UNKNOWN_UUID}/verification", {"outcome": "verified", "verification_ref": "w139", "note": "w139"}),
+    (
+        "POST",
+        f"/clinic/guardian-authorisations/{_UNKNOWN_UUID}/verification",
+        {"outcome": "verified", "verification_ref": "w139", "note": "w139"},
+    ),
     ("POST", f"/clinic/guardian-authorisations/{_UNKNOWN_UUID}/withdrawal", {"reason": "w139"}),
     ("GET", "/clinic/guardian-reconsent-due", None),
     ("GET", "/review/data-principal-request-periods", None),
     ("PUT", "/review/data-principal-request-periods", {"kind": "access", "due_days": 30, "basis_note": "w139"}),
     ("GET", "/review/breach-incidents", None),
-    ("POST", "/review/breach-incidents", {"title": "w139", "summary": "w139", "incident_type": "w139", "aware_at": "2020-01-01T00:00:00+00:00"}),
+    (
+        "POST",
+        "/review/breach-incidents",
+        {"title": "w139", "summary": "w139", "incident_type": "w139", "aware_at": "2020-01-01T00:00:00+00:00"},
+    ),
     ("GET", "/review/breach-incidents/due-soon", None),
     ("GET", f"/review/breach-incidents/{_UNKNOWN_UUID}", None),
     ("GET", f"/review/breach-incidents/{_UNKNOWN_UUID}/evidence-bundle", None),
-    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/evidence", {"description": "w139", "sha256": "0" * 64, "location_ref": "w139"}),
-    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/affected", {"patients": [{"patient_id": _UNKNOWN_UUID, "basis": "confirmed"}]}),
+    (
+        "POST",
+        f"/review/breach-incidents/{_UNKNOWN_UUID}/evidence",
+        {"description": "w139", "sha256": "0" * 64, "location_ref": "w139"},
+    ),
+    (
+        "POST",
+        f"/review/breach-incidents/{_UNKNOWN_UUID}/affected",
+        {"patients": [{"patient_id": _UNKNOWN_UUID, "basis": "confirmed"}]},
+    ),
     ("GET", f"/review/breach-incidents/{_UNKNOWN_UUID}/notice-worklist", None),
-    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/notice-deliveries", {"patient_id": _UNKNOWN_UUID, "outcome": "delivered", "channel": "w139"}),
-    ("POST", f"/review/breach-incidents/{_UNKNOWN_UUID}/reports", {"regime": "cert_in", "content": {"incident_type": "w139", "description": "w139", "contact": "w139"}}),
+    (
+        "POST",
+        f"/review/breach-incidents/{_UNKNOWN_UUID}/notice-deliveries",
+        {"patient_id": _UNKNOWN_UUID, "outcome": "delivered", "channel": "w139"},
+    ),
+    (
+        "POST",
+        f"/review/breach-incidents/{_UNKNOWN_UUID}/reports",
+        {"regime": "cert_in", "content": {"incident_type": "w139", "description": "w139", "contact": "w139"}},
+    ),
     ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/decision", {"decision": "approved", "note": "w139"}),
-    ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/submission", {"happened_at": "2020-01-01T00:00:00+00:00", "note": "w139"}),
-    ("POST", f"/review/breach-reports/{_UNKNOWN_UUID}/acknowledgement", {"happened_at": "2020-01-01T00:00:00+00:00", "reference": "w139", "note": "w139"}),
+    (
+        "POST",
+        f"/review/breach-reports/{_UNKNOWN_UUID}/submission",
+        {"happened_at": "2020-01-01T00:00:00+00:00", "note": "w139"},
+    ),
+    (
+        "POST",
+        f"/review/breach-reports/{_UNKNOWN_UUID}/acknowledgement",
+        {"happened_at": "2020-01-01T00:00:00+00:00", "reference": "w139", "note": "w139"},
+    ),
     # INDIA PRIVACY (migration 0060): the data contact, erasure on approval, the guardian login and the breach notice routes, behind `_get_session`.
     ("GET", "/admin/data-contact", None),
     ("PUT", "/admin/data-contact", {"name": "w139", "title": "w139", "email": "w139@example.org"}),
@@ -359,7 +423,11 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/patient-summary", None),
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/patient-summary", None),
     ("GET", f"/review/reports/{_UNKNOWN_UUID}/final-report/{_UNKNOWN_UUID}", None),
-    ("GET", f"/review/reports/{_UNKNOWN_UUID}/retracted-final-report/{_UNKNOWN_UUID}", None),  # RPT-13: audit-only read of a retracted report
+    (
+        "GET",
+        f"/review/reports/{_UNKNOWN_UUID}/retracted-final-report/{_UNKNOWN_UUID}",
+        None,
+    ),  # RPT-13: audit-only read of a retracted report
     # D-07: five more staff routes (legal holds and the final-artefact reconciliation).
     ("POST", f"/review/reports/{_UNKNOWN_UUID}/legal-holds", {"reason": "w139", "scope": "w139"}),
     ("POST", f"/review/legal-holds/{_UNKNOWN_UUID}/release-request", {"reason": "w139"}),
@@ -384,14 +452,27 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", "/admin/system/update-status", None),  # the admin version page: the offline update status (read-only)
     # Soma's knowledge base (migration 0047, prototype): behind the same staff session dependency.
     ("POST", "/knowledge/search", {"search_text": "tubes"}),
-    ("POST", "/knowledge/documents", {"title": "T", "source_label": "S", "version_label": "v1", "language": "en", "chunks": []}),
+    (
+        "POST",
+        "/knowledge/documents",
+        {"title": "T", "source_label": "S", "version_label": "v1", "language": "en", "chunks": []},
+    ),
     ("POST", f"/knowledge/documents/{_UNKNOWN_UUID}/approve", None),
     ("GET", "/knowledge/documents", None),
     ("POST", f"/knowledge/documents/{_UNKNOWN_UUID}/retire", None),
     # Migration 0049: the Administrator's GEPER support tickets, behind the same staff session dependency.
     ("GET", "/admin/support/contact", None),
     ("GET", "/admin/support/tickets", None),
-    ("POST", "/admin/support/tickets", {"subject": "Reports do not load", "category": "reports", "priority": "normal", "description": "The list is empty."}),
+    (
+        "POST",
+        "/admin/support/tickets",
+        {
+            "subject": "Reports do not load",
+            "category": "reports",
+            "priority": "normal",
+            "description": "The list is empty.",
+        },
+    ),
     ("GET", f"/admin/support/tickets/{_UNKNOWN_UUID}", None),
     ("GET", f"/admin/support/tickets/{_UNKNOWN_UUID}/attachment", None),
     ("POST", f"/admin/support/tickets/{_UNKNOWN_UUID}/replies", {"body": "Any news?"}),
@@ -417,7 +498,11 @@ AUTHENTICATED_STAFF_ROUTES = (
     ("GET", f"/admin/staff-requests/{_UNKNOWN_UUID}", None),
     ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/replies", {"body": "Done."}),
     ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/resolve", None),
-    ("POST", f"/admin/staff-requests/{_UNKNOWN_UUID}/escalate", {"subject": "S", "category": "access", "priority": "normal", "description": "D"}),
+    (
+        "POST",
+        f"/admin/staff-requests/{_UNKNOWN_UUID}/escalate",
+        {"subject": "S", "category": "access", "priority": "normal", "description": "D"},
+    ),
     # Migration 0053: each member of staff's own alerts, behind the same staff session dependency.
     ("GET", "/alerts", None),
     ("POST", "/alerts/read-all", None),
@@ -1946,7 +2031,9 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         # 728 with ONB-53 (option C): the two retention-policy probes (91 x 8).
         # 776 (97 x 8): the analysis-layer result routes, the report-render gate probe and the three Data Principal request routes.
         # 944 (118 x 8): the 21 staff routes of INDIA COMPLIANCE ENGINEERING (guardian consent, request periods, breach ledger).
-        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1544, observed  # 193 x 8 (+1 Administrator patient lookup by hospital number); 192 x 8 (+9 India privacy staff routes, migration 0059); 183 x 8 (+4 hospital-computer routes, migration 0058, and +3 pipeline-run routes, migration 0057); 176 x 8 (+3 staff-alert routes, migration 0056); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
+        assert len(observed) == 8 * len(AUTHENTICATED_STAFF_ROUTES) == 1544, (
+            observed
+        )  # 193 x 8 (+1 Administrator patient lookup by hospital number); 192 x 8 (+9 India privacy staff routes, migration 0059); 183 x 8 (+4 hospital-computer routes, migration 0058, and +3 pipeline-run routes, migration 0057); 176 x 8 (+3 staff-alert routes, migration 0056); 173 x 8 (+11 staff-request routes, migration 0052); 162 x 8 (+3 hospital-network routes, migration 0051); 159 x 8 (+3 offline ticket file routes); 156 x 8 (+10 GEPER support routes, migration 0049); 146 x 8 (+1 corrected-report route, +2 notice routes); 143 x 8 (+1 patient detail correction); 142 x 8 (+5 knowledge-base routes, migration 0047); 137 x 8 (+1 patient MRN); 136 x 8 (+1 admin version page); 135 x 8 (+3 analysis-request routes, staff UI route 4); 132 x 8 (+3 read-only staff-screen routes, +1 report document, staff UI route 3); 128 x 8 (128 = 125 + the two option-B1 patient-summary routes, migration 0040, + the staff cancel-request inbox)
         assert len(set(observed.values())) == 1, {k: (s, b[:120]) for k, (s, b) in observed.items()}
         assert set(observed.values()) == {THE_REFUSAL}, observed
 
@@ -2045,12 +2132,18 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 ("GET", "/admin/invitations"): 200,
                 ("GET", "/admin/staff"): 200,
                 ("GET", "/admin/activity"): 200,
-                ("GET", "/admin/system/update-status"): 200,  # the admin version page (no target; `not_configured` in tests)
+                (
+                    "GET",
+                    "/admin/system/update-status",
+                ): 200,  # the admin version page (no target; `not_configured` in tests)
                 ("PATCH", "/admin/organisation"): 200,
                 ("GET", "/admin/organisation/retention-policy"): 200,  # ONB-53 (option C)
                 ("GET", "/admin/support/contact"): 200,  # migration 0049: the GEPER support contact (no target)
                 ("GET", "/admin/support/tickets"): 200,  # migration 0049: the organisation's own tickets (no target)
-                ("POST", "/admin/support/tickets"): 201,  # migration 0049: raising a ticket names no target; it creates one
+                (
+                    "POST",
+                    "/admin/support/tickets",
+                ): 201,  # migration 0049: raising a ticket names no target; it creates one
                 # offline ticket files: refused with 409 on an installation with a live link (the default), before any target is looked up
                 ("GET", f"/admin/support/tickets/{_UNKNOWN_UUID}/export"): 409,
                 ("POST", "/admin/support/import-reply"): 409,
@@ -2069,23 +2162,33 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 assert (made.status_code, made.content) != THE_REFUSAL, (path, made.text)
                 assert made.status_code == own_shape[(method, path)], (method, path, made.text)
                 continue
-            if (method, path) in (("POST", "/admin/network-ranges"), ("POST", "/admin/computers"), ("POST", "/admin/computers/this")):
+            if (method, path) in (
+                ("POST", "/admin/network-ranges"),
+                ("POST", "/admin/computers"),
+                ("POST", "/admin/computers/this"),
+            ):
                 # Migration 0051. Adding a staff network needs a fresh code, which this Administrator (no enrolled authenticator) cannot give.
                 # Migration 0058: so does adding a computer, or registering this one; neither names a target.
                 needs_code = _call(client, method, path, credential, body)
                 assert (needs_code.status_code, needs_code.content) != THE_REFUSAL, needs_code.text
-                assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), needs_code.text
+                assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), (
+                    needs_code.text
+                )
                 continue
             if method == "PUT" and path == "/admin/organisation/retention-policy":
                 # ONB-53 (option C). Like the password-reset invitation, it needs a fresh code, which this Administrator (no enrolled authenticator) cannot give.
                 needs_code = _call(client, method, path, credential, body)
                 assert (needs_code.status_code, needs_code.content) != THE_REFUSAL, needs_code.text
-                assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), needs_code.text
+                assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), (
+                    needs_code.text
+                )
                 continue
             if method == "POST" and path.endswith("/password-reset-invitation"):
                 needs_code = _call(client, method, path, credential, body)
                 assert (needs_code.status_code, needs_code.content) != THE_REFUSAL, needs_code.text
-                assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), needs_code.text
+                assert (needs_code.status_code, needs_code.json()) == (403, {"detail": "step_up_failed"}), (
+                    needs_code.text
+                )
                 continue
             if (method, path) == ("POST", "/admin/users"):
                 # AUTH-14. Like `POST /admin/tests` it names no target: with a valid body an Administrator CREATES an account, so
@@ -2203,8 +2306,12 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
         assert (organisation.status_code, organisation.content) != THE_REFUSAL
         assert organisation.status_code == 200, organisation.text
         # HOSPITAL ONBOARDING (migration 0024, WP4): the original four fields stay and the profile fields are added; the operator-only columns are not.
-        assert {"org_id", "name", "created_at", "disabled", "org_code", "status", "editable"} <= set(organisation.json()), organisation.text
-        assert not {"deployment_label", "deployment_notes", "status_reason"} & set(organisation.json()), organisation.text
+        assert {"org_id", "name", "created_at", "disabled", "org_code", "status", "editable"} <= set(
+            organisation.json()
+        ), organisation.text
+        assert not {"deployment_label", "deployment_notes", "status_reason"} & set(organisation.json()), (
+            organisation.text
+        )
 
         logout = client.post("/auth/logout", cookies=credential)
         assert (logout.status_code, logout.content) != THE_REFUSAL

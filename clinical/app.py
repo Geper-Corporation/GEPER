@@ -437,7 +437,9 @@ async def _unique_conflict(request, exc) -> JSONResponse:  # noqa: ARG001
 # else is in the body (no address, range or organisation). An exception handler, like the two above: not middleware.
 @app.exception_handler(StaffNetworkRefusedError)
 async def _outside_hospital_network(request, exc) -> JSONResponse:  # noqa: ARG001
-    return JSONResponse(status_code=403, content=staff_network.refusal_body(exc.code), headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        status_code=403, content=staff_network.refusal_body(exc.code), headers={"Cache-Control": "no-store"}
+    )
 
 
 # HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py): a staff sign-in or session from a browser that is not one of the
@@ -445,7 +447,9 @@ async def _outside_hospital_network(request, exc) -> JSONResponse:  # noqa: ARG0
 # A subclass of the network refusal (so every path that lets that one through lets this one through); its own handler for its own message.
 @app.exception_handler(StaffComputerRefusedError)
 async def _not_a_hospital_computer(request, exc) -> JSONResponse:  # noqa: ARG001
-    return JSONResponse(status_code=403, content=staff_computers.refusal_body(exc.code), headers={"Cache-Control": "no-store"})
+    return JSONResponse(
+        status_code=403, content=staff_computers.refusal_body(exc.code), headers={"Cache-Control": "no-store"}
+    )
 
 
 @app.exception_handler(RecursionError)
@@ -525,7 +529,11 @@ def readyz() -> JSONResponse:
     # Migration 0049: the GEPER support contact address (it also refuses to start the service).
     support_problems = support_tickets.configuration_problems()
     if support_problems:
-        name = "support_email_invalid" if support_problems[0].startswith(support_tickets.SUPPORT_EMAIL_ENV) else "support_settings_invalid"
+        name = (
+            "support_email_invalid"
+            if support_problems[0].startswith(support_tickets.SUPPORT_EMAIL_ENV)
+            else "support_settings_invalid"
+        )
         return _not_ready(name, "; ".join(support_problems))
     # Migration 0051: the hospital-network setup networks are held to the same rule (they also refuse to start the service).
     network_problems = staff_network.configuration_problems()
@@ -544,7 +552,9 @@ def readyz() -> JSONResponse:
     # accepted in production). Pure configuration check: it reads the two files and touches nothing else. Names the check, never a value.
     from clinical import kms as _kms
 
-    key_problem = _kms.key_readiness_problem()  # KMS off: the share design as before; KMS on: the provider must be usable and the shares are optional
+    key_problem = (
+        _kms.key_readiness_problem()
+    )  # KMS off: the share design as before; KMS on: the provider must be usable and the shares are optional
     if key_problem:
         return _not_ready(*key_problem)
 

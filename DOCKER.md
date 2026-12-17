@@ -767,13 +767,25 @@ GEPER_NCBI_API_KEY=your_key_here
 
 ## Verified vs. not yet verified
 
-This machine has 8GB RAM and cannot build or run this image — building
-it installs multi-GB PyTorch/TensorFlow/model-package dependencies, and
-running it loads real model weights. Both are exactly the kind of
-operation this session's own constraints rule out locally (confirmed:
-Docker Desktop is installed on this machine but its daemon isn't
-running, and starting it would consume RAM this session was told to
-avoid — deliberately not started).
+**The image builds.** On 2026-12-17, `docker build -f Dockerfile .` at
+`a6288d8` succeeded: 188 seconds, 6.1GB, on a host whose Docker had 6.2GB
+of RAM and 16 CPUs. Checked by running the image, not by reading the lock:
+
+- the venv holds exactly the locked stack — torch `2.14.1+cpu`
+  (`torch.cuda.is_available()` false, as a `+cpu` pin should be),
+  transformers `5.27.1`, torchvision `0.29.1+cpu`, torchmetrics `1.9.0`,
+  numpy `2.5.5` — and **no torchaudio**;
+- `freebayes v1.3.10` compiled from source in the builder stage, and `bwa`,
+  `samtools 1.16.1`, `bcftools 1.16`, `tabix (htslib) 1.16` are on `PATH`;
+- `import geper` and `from geper.pipeline import interpretation` both work
+  (the latter with the documented `PYTHONPATH=/app:/app/geper`), so the ACMG
+  interpretation path still imports after the transformers 4 → 5 jump.
+
+**Still not verified by that build:** no model weights were loaded, so **no
+inference has been run from this image**, and the GPU/CUDA variant is a
+separate pin set that remains unbuilt. Earlier passes of this file could do
+neither: they ran on a machine with 8GB of RAM and no running Docker daemon,
+so only the static checks below were possible.
 
 **Verified locally, and how:**
 - Dockerfile structure/instruction syntax — careful manual authoring and

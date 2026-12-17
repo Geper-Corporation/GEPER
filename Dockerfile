@@ -11,14 +11,15 @@
 # times. This image bakes all of that in once, so it is a non-issue on any
 # target: Colab, a future server, or a hospital's own infrastructure.
 #
-# NOT YET VERIFIED BY BUILDING/RUNNING (see this repo's DOCKER.md "Verified
-# vs. not yet verified" section for the full list) -- this machine has 8GB
-# RAM and cannot build or run this image (it needs to install and load real
-# multi-GB dependencies). Only static checks were possible here: Dockerfile
-# structure/syntax review, and the requirements-conflict analysis documented
-# inline below (verified against real, live PyPI package metadata fetched
-# during this session -- not assumed). The actual `docker build`/`docker run`
-# needs to happen on Colab or another machine with more resources.
+# BUILD STATUS (see this repo's DOCKER.md "Verified vs. not yet verified" for
+# the full list): this file BUILDS. `docker build` at a6288d8 on 2026-12-17
+# succeeded in 188s for a 6.1GB image, with the locked stack inside it (torch
+# 2.14.1+cpu, transformers 5.27.1, no torchaudio), freebayes v1.3.10 compiled
+# from source, bwa/samtools/bcftools/tabix on PATH, and
+# geper.pipeline.interpretation importing. NOT covered by that build: no model
+# weights were loaded, so NO inference has been run from this image, and the
+# GPU/CUDA variant is a separate pin set that is still unbuilt. Earlier passes
+# could only check this file statically, on a machine with too little RAM.
 # =============================================================================
 #
 # --- Base image choice (asked for explicitly; not picked silently) ---------
@@ -252,7 +253,7 @@ RUN pip install --no-cache-dir "pip==26.3"
 #   * the FINAL authoritative transformers==5.27.1 (see below).
 # Two indexes are named because the +cpu wheels exist only on the PyTorch index; the hashes make that safe (a same-named file from the other
 # index has a different hash and is refused). Install tested in a temporary venv on 2026-11-29 (installed set == lock, `pip check`: only the
-# two documented conflicts); NO image was built (the owner of Docker builds runs the first real build from this file).
+# two documented conflicts). The image was then built from this lock on 2026-12-17 -- see the build-status note at the top of this file.
 # A hash proves "these are the bytes GEPER locked", not publisher authentication.
 COPY geper/requirements-model-stack.lock /tmp/geper-model-stack.lock
 

@@ -282,3 +282,49 @@ The first new-pins run of `kim_pipeline` reported 2 failures
 old image**, because the copied tree had no installed `shared` package, so the
 subprocess the tests launch died with `No module named 'shared'`. Not an upgrade
 effect; both pass once the package is installed.
+
+## 9. huggingface_hub 2.x phones home during a LOCAL cache read
+
+Found by CI, not by the comparison work, and the most consequential behaviour change in this upgrade
+after the pins themselves.
+
+`tests/test_pipe12_w4_esm2_evo2_pins.py::test_a_pristine_cache_verifies_and_every_digest_is_recorded_for_the_run_stamp`
+failed at teardown under the repo's network guard with:
+
+    1 non-loopback network attempt(s) during this test (blocked): ["create_connection ('huggingface.co', 443)"]
+
+The test reads a cache that is already on disk. Nothing in it needs the network. Traced with a socket
+spy, the call is:
+
+    checkpoint_integrity.verify_hf_files
+      -> hf_hub_download(..., local_files_only=True)
+        -> build_hf_headers -> _http_user_agent
+          -> utils._detect_agent.detect_agent -> _get_registry -> _load_registry -> _fetch_registry
+            -> GET {ENDPOINT}/api/agent-harnesses
+
+huggingface_hub 2.x names the AI harness in its user-agent, and fetches a registry of known harnesses
+from the Hub (cached 24h) to do it. Because that happens while BUILDING THE HEADERS, it runs even when
+the request itself never leaves the machine. Measured on 2.7.0; 0.36.2 makes no such call.
+`local_files_only=True` does not suppress it and neither does `HF_HUB_DISABLE_TELEMETRY`. The only
+switch is `constants.HF_HUB_OFFLINE`, read at call time.
+
+Why this matters past CI: an on-site deployment may have no route off the hospital network, so every
+checkpoint verification would block until that connection times out; and a verification of files
+already on disk must not announce anything to a third party.
+
+Fix: `checkpoint_integrity.hub_strictly_offline()`, a context manager that pins `HF_HUB_OFFLINE` for the
+duration of the probe only. The fallback download outside the block is untouched and still fetches when
+a file is genuinely not cached. Applied to the Evo 2 weight path too, which resolves its files the same
+way, and mirrored into `kim_pipeline/pipeline/ai/model_integrity.py` (the verbatim copy).
+
+Verified with `GEPER_BLOCK_NETWORK=1`: 17 passed on the new pins and 17 on the old pins; the new pins
+errored before the fix.
+
+### The formatter conflict the fix exposed
+
+`kim_pipeline/tests/test_vf20_model_integrity.py` compares the KIM copy of the verifier against the
+GEPER original definition by definition. The repo root formats at line-length 120 and `kim_pipeline/`
+at 100, so the first commit to touch that file rewrapped pre-existing shared definitions (`verify_file`
+among them) and broke the comparison on a line the change never touched. The conflict was latent from
+the moment the two configs diverged. `kim_pipeline/pyproject.toml` now excludes that one path, for the
+same reason the root `ruff.toml` excludes files kept verbatim against an upstream.

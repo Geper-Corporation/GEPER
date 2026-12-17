@@ -237,6 +237,8 @@ def _three_prime_indel_description(
 ) -> Optional[str]:
     """del / ins / dup at the 3'-most equivalent position (QA-F04), or None for anything that is not a VCF-anchored indel or
     when the reference cannot be read far enough. Only shifts right, so a left-aligned or an unaligned record gives the same."""
+    deleted: Optional[str]
+    inserted: Optional[str]
     if len(alt) < len(ref) and ref.startswith(alt):
         deleted, start = ref[len(alt) :], pos + len(alt)  # deleted bases occupy start .. start+len-1
         inserted = None
@@ -245,7 +247,11 @@ def _three_prime_indel_description(
         deleted = None
     else:
         return None
-    size = len(deleted or inserted)
+    # Exactly one of the two is set; `moved` is that one, so the length and the sliding unit below are plain `str`.
+    moved = deleted if deleted is not None else inserted
+    if moved is None:  # unreachable: both branches above set one of them
+        return None
+    size = len(moved)
     requested = size + max_shift_bp + 1
     try:
         window = fetch_sequence(chrom, start, start + requested - 1).upper()
@@ -267,7 +273,7 @@ def _three_prime_indel_description(
         s = start + shift
         e = s + size - 1
         return f"{s}del" if s == e else f"{s}_{e}del"
-    shift, unit = 0, inserted
+    shift, unit = 0, moved  # `deleted` is None here, so `moved` is the inserted run
     while shift < len(window) and window[shift] == unit[0]:
         unit = unit[1:] + unit[0]
         shift += 1

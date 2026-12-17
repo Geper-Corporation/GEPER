@@ -183,10 +183,9 @@ def _normalize_chrom_for_catalogue(chrom: str) -> str:
     VCF spelled its CHROM column. Normalize defensively in both
     directions rather than assuming the VCF matches.
     """
-    stripped = chrom.replace("chr", "").replace("Chr", "").replace("CHR", "")
-    if stripped in ("M", "mt", "Mt", "MT"):
-        stripped = "M"
-    return f"chr{stripped}"
+    from pipeline.contig_names import ucsc_contig  # QA-F09: chrm / chrx became catalogue keys that match nothing
+
+    return ucsc_contig(chrom)
 
 
 def resolve_genome_label(assembly: Optional[str]) -> str:

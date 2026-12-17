@@ -475,6 +475,7 @@ def _load_hyenadna_checkpoint(path: str, model_name: str, device: str):
     loaded_ckpt = torch.load(
         weights_path,
         map_location=torch.device(device),
+        weights_only=True,  # QA-F02: explicit, not the torch>=2.6 default, so a torch change cannot turn full unpickling back on
     )
 
     # "State dict surgery": the checkpoint's keys are prefixed with

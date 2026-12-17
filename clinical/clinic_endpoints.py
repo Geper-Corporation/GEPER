@@ -253,13 +253,13 @@ from clinical.data_access import (
     Session,
 )
 from clinical.endpoints import _get_data_access, _get_session
-from clinical.route_classes import BoundedBodyRoute
+from clinical.route_classes import StaffPrivateRoute
 
 # PREFIXED, so that every clinician-facing act is visibly so in the route
 # census and in any access log, and so that a reverse proxy or a future
 # network policy can speak about the whole surface in one rule. It is not an
 # authorisation statement -- see the module docstring.
-router = APIRouter(prefix="/clinic", tags=["clinic"], route_class=BoundedBodyRoute)
+router = APIRouter(prefix="/clinic", tags=["clinic"], route_class=StaffPrivateRoute)
 
 
 # ─── request and response models ─────────────────────────────────────────────
@@ -379,7 +379,9 @@ def _duplicate_409(exc: PossibleDuplicatePatientError) -> HTTPException:
         status_code=status.HTTP_409_CONFLICT,
         detail={
             "message": str(exc),
-            "candidates": [{"patient_id": str(c["patient_id"]), "created_at": c["created_at"].isoformat()} for c in exc.candidates],
+            "candidates": [
+                {"patient_id": str(c["patient_id"]), "created_at": c["created_at"].isoformat()} for c in exc.candidates
+            ],
             "decisions": {
                 "register_anyway": "POST /clinic/patients/duplicate-registration (name, dob, sex, reason)",
                 "use_existing": "POST /clinic/patients/duplicate-resolution (name, dob, sex, patient_id, reason)",
@@ -421,7 +423,9 @@ class DuplicateResolutionRequest(BaseModel):
         400: {"model": ErrorResponse, "description": "Unknown sex code, or a date of birth that is not ISO-8601"},
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
-        409: {"description": "A patient with the same name, date of birth and sex exists in this organisation; a decision is required"},
+        409: {
+            "description": "A patient with the same name, date of birth and sex exists in this organisation; a decision is required"
+        },
     },
 )
 def register_patient(
@@ -485,7 +489,9 @@ def register_patient_despite_duplicate(
         )
     except AuthorizationError:
         raise _forbidden()
-    except PossibleDuplicatePatientError as exc:  # cannot happen with a valid decision; kept so a race never becomes a 500
+    except (
+        PossibleDuplicatePatientError
+    ) as exc:  # cannot happen with a valid decision; kept so a race never becomes a 500
         raise _duplicate_409(exc)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -573,7 +579,9 @@ def record_consent(
         raise _forbidden()
     except NotFoundError:
         raise _not_found()
-    except GuardianConsentRequired as exc:  # DPDP s.9: a minor's consent needs a valid guardian authorisation first (answered after the role gate)
+    except (
+        GuardianConsentRequired
+    ) as exc:  # DPDP s.9: a minor's consent needs a valid guardian authorisation first (answered after the role gate)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except (
         ValueError
@@ -1046,7 +1054,10 @@ def get_patient(
     response_model=PatientDetailsUpdated,
     summary="Correct a patient's name, date of birth or sex (Orderer; reason required; earlier values kept; audited)",
     responses={
-        400: {"model": ErrorResponse, "description": "No field to change, nothing changed, a missing reason, or a bad name, date or sex"},
+        400: {
+            "model": ErrorResponse,
+            "description": "No field to change, nothing changed, a missing reason, or a bad name, date or sex",
+        },
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
@@ -1073,13 +1084,16 @@ def update_patient_details(
             detail={
                 "message": "The corrected details match another patient of this organisation. Nothing was changed.",
                 "candidates": [
-                    {"patient_id": str(c["patient_id"]), "created_at": c["created_at"].isoformat()} for c in exc.candidates
+                    {"patient_id": str(c["patient_id"]), "created_at": c["created_at"].isoformat()}
+                    for c in exc.candidates
                 ],
             },
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-    return PatientDetailsUpdated(patient_id=str(row["patient_id"]), name=row["name"], dob=_iso(row["dob"]), sex=row["sex"])
+    return PatientDetailsUpdated(
+        patient_id=str(row["patient_id"]), name=row["name"], dob=_iso(row["dob"]), sex=row["sex"]
+    )
 
 
 @router.put(
@@ -1091,7 +1105,10 @@ def update_patient_details(
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
-        409: {"model": ErrorResponse, "description": "The MRN is already recorded for another patient in this organisation"},
+        409: {
+            "model": ErrorResponse,
+            "description": "The MRN is already recorded for another patient in this organisation",
+        },
     },
 )
 def set_patient_mrn(
@@ -1350,7 +1367,10 @@ def _guardian_refusal(exc: Exception) -> HTTPException:
     return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
-@router.get("/guardian-consent-policy", summary="The organisation's current guardian-consent policy (the defaults until one is set)")
+@router.get(
+    "/guardian-consent-policy",
+    summary="The organisation's current guardian-consent policy (the defaults until one is set)",
+)
 def read_guardian_consent_policy(
     session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
 ) -> Any:
@@ -1381,13 +1401,27 @@ def set_guardian_consent_policy(
         raise _guardian_refusal(exc)
 
 
-@router.post("/patients/{patient_id}/guardians", status_code=status.HTTP_201_CREATED, summary="Record a patient's guardian (Orderer)")
+@router.post(
+    "/patients/{patient_id}/guardians",
+    status_code=status.HTTP_201_CREATED,
+    summary="Record a patient's guardian (Orderer)",
+)
 def record_guardian(
-    patient_id: str, body: GuardianBody, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
+    patient_id: str,
+    body: GuardianBody,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
 ) -> Any:
     try:
         return jsonable_encoder(
-            dao.record_guardian(session, _target(patient_id), body.full_name, body.relationship, body.contact, body.identity_evidence_ref)
+            dao.record_guardian(
+                session,
+                _target(patient_id),
+                body.full_name,
+                body.relationship,
+                body.contact,
+                body.identity_evidence_ref,
+            )
         )
     except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
         raise _guardian_refusal(exc)
@@ -1414,7 +1448,10 @@ def record_guardian_authorisation(
         raise _guardian_refusal(exc)
 
 
-@router.get("/patients/{patient_id}/guardian-authorisations", summary="A patient's guardians, authorisations, history and the consents each backs")
+@router.get(
+    "/patients/{patient_id}/guardian-authorisations",
+    summary="A patient's guardians, authorisations, history and the consents each backs",
+)
 def list_guardian_authorisations(
     patient_id: str, session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
 ) -> Any:
@@ -1424,7 +1461,10 @@ def list_guardian_authorisations(
         raise _guardian_refusal(exc)
 
 
-@router.post("/guardian-authorisations/{authorisation_id}/verification", summary="Verify or reject an authorisation, once (Administrator, Legal and Privacy)")
+@router.post(
+    "/guardian-authorisations/{authorisation_id}/verification",
+    summary="Verify or reject an authorisation, once (Administrator, Legal and Privacy)",
+)
 def verify_guardian_authorisation(
     authorisation_id: str,
     body: GuardianVerificationBody,
@@ -1433,13 +1473,18 @@ def verify_guardian_authorisation(
 ) -> Any:
     try:
         return jsonable_encoder(
-            dao.verify_guardian_authorisation(session, _target(authorisation_id), body.outcome, body.verification_ref, body.note)
+            dao.verify_guardian_authorisation(
+                session, _target(authorisation_id), body.outcome, body.verification_ref, body.note
+            )
         )
     except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
         raise _guardian_refusal(exc)
 
 
-@router.post("/guardian-authorisations/{authorisation_id}/withdrawal", summary="Withdraw an authorisation and the consents resting on it")
+@router.post(
+    "/guardian-authorisations/{authorisation_id}/withdrawal",
+    summary="Withdraw an authorisation and the consents resting on it",
+)
 def withdraw_guardian_authorisation(
     authorisation_id: str,
     body: GuardianWithdrawalBody,
@@ -1474,12 +1519,16 @@ def create_guardian_portal_login(
     """`DataAccess.create_guardian_portal_login`, and nothing else. Only for a guardian with a verified, unwithdrawn authorisation and a
     patient under 18; the login stops working on the 18th birthday or when the authorisation is withdrawn. 400 when either is not so."""
     try:
-        return jsonable_encoder(dao.create_guardian_portal_login(session, _target(patient_id), _target(guardian_id), body.email))
+        return jsonable_encoder(
+            dao.create_guardian_portal_login(session, _target(patient_id), _target(guardian_id), body.email)
+        )
     except (AuthorizationError, NotFoundError, GuardianConsentError, ValueError) as exc:
         raise _guardian_refusal(exc)
 
 
-@router.get("/guardian-reconsent-due", summary="Guardian-given consents whose patient has since reached the age of majority")
+@router.get(
+    "/guardian-reconsent-due", summary="Guardian-given consents whose patient has since reached the age of majority"
+)
 def list_consents_needing_reconsent(
     session: Session = Depends(_get_session), dao: DataAccess = Depends(_get_data_access)
 ) -> Any:

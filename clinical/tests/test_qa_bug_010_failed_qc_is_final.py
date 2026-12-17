@@ -240,7 +240,8 @@ class TestRolesAndTenants:
             dao.request_qc_correction(world["b"]["labtech"], failed, "cross-tenant")
         with pytest.raises(NotFoundError):
             dao.decide_qc_correction(world["b"]["approver"], request, "approved", "cross-tenant")
-        assert dao.list_qc_corrections(world["b"]["labtech"], failed) == []
+        with pytest.raises(NotFoundError):  # QA-F18: another organisation's sample is not found, not an empty history
+            dao.list_qc_corrections(world["b"]["labtech"], failed)
         assert _sample(dao, world["a"]["labtech"], failed)["qc_status"] == "failed"
 
     def test_the_history_is_staff_readable_only(self, world, dao, failed):
@@ -284,7 +285,17 @@ class TestOverHttp:
         assert listing.status_code == 200 and listing.json()[0]["decision"] == "approved"
         assert _sample(dao, world["a"]["labtech"], failed)["qc_status"] == "passed"
 
-    def test_one_person_holding_both_roles_cannot_close_their_own_request_over_http(self, client, world, dao, conn, failed):
+    def test_another_organisations_or_an_unknown_sample_is_404_like_its_siblings(self, client, world, failed):
+        """QA-F18: hospital B asking for hospital A's real sample id, and anyone asking for a sample that does not exist, get the same
+        404 as `GET /lab/samples/{id}`, not `200 []`."""
+        cross = client.get(f"/lab/samples/{failed}/qc-corrections", cookies=_cookie(client, world, "labtech", "b"))
+        unknown = client.get(f"/lab/samples/{uuid.uuid4()}/qc-corrections", cookies=_cookie(client, world, "labtech"))
+        assert (cross.status_code, unknown.status_code) == (404, 404), (cross.text, unknown.text)
+        assert cross.json() == unknown.json()
+
+    def test_one_person_holding_both_roles_cannot_close_their_own_request_over_http(
+        self, client, world, dao, conn, failed
+    ):
         """Strict requester/approver separation, end to end: an account that is BOTH Lab technician and Approver may request, may not decide
         its own request (generic 403, nothing written), and a DIFFERENT Approver then can."""
         _account(dao, conn, world["a"]["org_id"], "dual-http@a.example", ("Lab technician", "Approver"))
@@ -293,7 +304,9 @@ class TestOverHttp:
         assert made.status_code == 201, made.text
         request_id = made.json()["request_id"]
         own = client.post(
-            f"/lab/qc-corrections/{request_id}/decision", json={"decision": "approved", "reason": "self"}, cookies=cookie
+            f"/lab/qc-corrections/{request_id}/decision",
+            json={"decision": "approved", "reason": "self"},
+            cookies=cookie,
         )
         assert own.status_code == 403, own.text
         with conn.cursor() as cur:
@@ -310,7 +323,9 @@ class TestOverHttp:
 
     def test_an_approver_who_is_not_a_lab_technician_cannot_request(self, client, world, failed):
         refused = client.post(
-            f"/lab/samples/{failed}/qc-corrections", json={"reason": "wrong role"}, cookies=_cookie(client, world, "approver")
+            f"/lab/samples/{failed}/qc-corrections",
+            json={"reason": "wrong role"},
+            cookies=_cookie(client, world, "approver"),
         )
         assert refused.status_code == 403
 

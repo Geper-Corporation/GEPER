@@ -363,7 +363,6 @@ class SequenceContextGenerator:
         stripping and the M-family special case are both
         case-insensitive (round 15: the previous exact-case checks
         missed spellings like all-lowercase 'chrm')."""
-        normalized = chrom[3:] if chrom.lower().startswith("chr") else chrom
-        if normalized.upper() in ("M", "MT"):
-            normalized = "MT"
-        return normalized
+        from pipeline.contig_names import canonical_contig  # QA-F09: chrx / x were left lower-case
+
+        return canonical_contig(chrom)

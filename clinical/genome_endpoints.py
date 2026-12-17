@@ -93,12 +93,22 @@ from clinical.genome_analysis import (
     summarise_run_document,
 )
 from clinical.portal_endpoints import _get_patient_session
-from clinical.route_classes import BoundedBodyRoute
+from clinical.route_classes import PrivateRoute, StaffPrivateRoute
 
 PATIENT_GENOME_ENV = "CLINICAL_ENABLE_PATIENT_GENOME"
 
-portal_genome_router = APIRouter(prefix="/portal/me/genome", tags=["portal"], route_class=BoundedBodyRoute)
-clinic_genome_router = APIRouter(prefix="/clinic/patients", tags=["clinic"], route_class=BoundedBodyRoute)
+portal_genome_router = APIRouter(prefix="/portal/me/genome", tags=["portal"], route_class=PrivateRoute)
+clinic_genome_router = APIRouter(
+    prefix="/clinic/patients",
+    tags=["clinic"],
+    route_class=StaffPrivateRoute,
+    # QA-F08: every route here answers this 404 (see the module docstring); it was not in the contract.
+    responses={
+        404: {
+            "description": "Not found: an unknown patient, another organisation's, or a chromosome or layer that is not shown"
+        }
+    },
+)
 
 _GENOME_NOT_FOUND = "Not found."
 

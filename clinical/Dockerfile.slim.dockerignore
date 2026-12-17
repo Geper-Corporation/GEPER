@@ -82,6 +82,7 @@
 !geper/utils/exceptions.py
 !geper/utils/logger.py
 !geper/utils/ncbi_eutils.py
+!geper/utils/safe_xml.py
 !geper/utils/service_health.py
 !geper/utils/simple_cache.py
 !geper/utils/timezone_utils.py

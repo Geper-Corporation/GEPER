@@ -10,10 +10,10 @@ evidence-source utils module in this codebase.
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional
 
 from pipeline.orphanet.models import OrphanetDisorderAssociation
+from utils import safe_xml
 
 
 def normalize_gene_symbol(symbol: Optional[str]) -> Optional[str]:
@@ -79,7 +79,7 @@ def parse_gene_disorder_xml(path: str) -> "tuple[Dict[str, List[OrphanetDisorder
     by_gene: Dict[str, List[OrphanetDisorderAssociation]] = {}
     data_version: Optional[str] = None
 
-    context = ET.iterparse(path, events=("start", "end"))
+    context = safe_xml.iterparse(path, events=("start", "end"))  # QA-F16: refuses entity declarations
     for event, elem in context:
         if event == "start" and elem.tag == "JDBOR":
             data_version = elem.get("date")

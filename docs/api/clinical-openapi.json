@@ -3512,6 +3512,40 @@
         "title": "NetworkRangeView",
         "type": "object"
       },
+      "NoEchoValidationProblem": {
+        "description": "One entry of `NoEchoRoute`'s 422 for a malformed request: where and what kind, never the value.",
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Loc",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "NoEchoValidationProblem",
+        "type": "object"
+      },
       "NoteRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8768,6 +8802,30 @@
         "title": "TotpEnrolled",
         "type": "object"
       },
+      "UnprocessableResponse": {
+        "description": "The documented 422 of a `NoEchoRoute` route (QA-F08): the handler's own refusal is a string (`invalid_email`, ...), a malformed\nrequest is the list `NoEchoRoute` writes. Declaring only `detail: str` made every malformed-request 422 contradict the contract.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NoEchoValidationProblem"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "UnprocessableResponse",
+        "type": "object"
+      },
       "UpdateDataAge": {
         "properties": {
           "age_days": {
@@ -9728,6 +9786,28 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -10614,6 +10694,28 @@
             },
             "description": "The invitation exists; `activation_token` is shown once (`Cache-Control: no-store`) and is handed over out of band"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -10648,7 +10750,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                  "$ref": "#/components/schemas/UnprocessableResponse"
                 }
               }
             },
@@ -10724,6 +10826,28 @@
             },
             "description": "The new `activation_token`, shown once (`Cache-Control: no-store`)"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -10768,7 +10892,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                  "$ref": "#/components/schemas/UnprocessableResponse"
                 }
               }
             },
@@ -11116,6 +11240,28 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -11302,6 +11448,28 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -11336,7 +11504,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                  "$ref": "#/components/schemas/UnprocessableResponse"
                 }
               }
             },
@@ -11468,6 +11636,28 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -11492,7 +11682,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                  "$ref": "#/components/schemas/UnprocessableResponse"
                 }
               }
             },
@@ -11553,6 +11743,28 @@
         "responses": {
           "204": {
             "description": "The credential's disabled flag is set and, on revoke, its live sessions end"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -11952,6 +12164,28 @@
               }
             },
             "description": "The credential is issued and the issuer is recorded"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -14851,6 +15085,28 @@
           "204": {
             "description": "Recorded"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -14895,7 +15151,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                  "$ref": "#/components/schemas/UnprocessableResponse"
                 }
               }
             },
@@ -14956,6 +15212,28 @@
         "responses": {
           "204": {
             "description": "The user's disabled flag is set and, on disable, their live sessions end"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -15180,6 +15458,28 @@
             },
             "description": "Factor cleared, sessions ended, new enrolment code (shown once)"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -15292,6 +15592,28 @@
         "responses": {
           "204": {
             "description": "Recorded; nothing changes for the account until a DIFFERENT Administrator approves"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -15519,6 +15841,28 @@
               }
             },
             "description": "A one-time `activation_token` for `POST /auth/password-reset/complete`, shown once (`Cache-Control: no-store`)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -16509,6 +16853,28 @@
             },
             "description": "The secret, backup codes and ticket; nothing is stored and no session is opened"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "description": "Authentication failed (any reason: one generic answer)"
           },
@@ -16550,6 +16916,28 @@
           "204": {
             "description": "Enrolled; the session cookie is set (this session has proved the second factor)"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "description": "Authentication failed (any reason: one generic answer)"
           },
@@ -16590,6 +16978,28 @@
         "responses": {
           "204": {
             "description": "Authenticated; the session cookie is set"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "description": "Authentication failed (any reason: one generic answer)"
@@ -17468,6 +17878,24 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`outcome` must be verified or rejected"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -17539,6 +17967,42 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A reason is required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
           },
           "422": {
             "content": {
@@ -17653,6 +18117,46 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not permitted (Administrator only)"
           },
           "422": {
             "content": {
@@ -19342,6 +19846,28 @@
             },
             "description": "The consent is recorded and the recording clinician is recorded with it"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -19434,6 +19960,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "Not found: an unknown patient, another organisation's, or a chromosome or layer that is not shown"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -19505,6 +20034,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "Not found: an unknown patient, another organisation's, or a chromosome or layer that is not shown"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -19566,6 +20098,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not found: an unknown patient, another organisation's, or a chromosome or layer that is not shown"
           },
           "422": {
             "content": {
@@ -19670,6 +20205,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "Not found: an unknown patient, another organisation's, or a chromosome or layer that is not shown"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -19731,6 +20269,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not found: an unknown patient, another organisation's, or a chromosome or layer that is not shown"
           },
           "422": {
             "content": {
@@ -19803,6 +20344,9 @@
             },
             "description": "Successful Response"
           },
+          "404": {
+            "description": "Not found: an unknown patient, another organisation's, or a chromosome or layer that is not shown"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -19864,6 +20408,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
           },
           "422": {
             "content": {
@@ -19934,6 +20496,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A required field is missing or not valid"
           },
           "422": {
             "content": {
@@ -20006,6 +20586,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A required field is missing or not valid"
           },
           "422": {
             "content": {
@@ -20088,6 +20686,46 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not permitted"
           },
           "422": {
             "content": {
@@ -20355,6 +20993,24 @@
               }
             },
             "description": "List of exceptions (open and resolved)"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The order id is not valid"
           },
           "401": {
             "content": {
@@ -22464,6 +23120,24 @@
             },
             "description": "Recorded and queued; the sender hands it to the service. A replayed Idempotency-Key returns the first answer"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`invalid_idempotency_key`"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -22785,6 +23459,24 @@
             },
             "description": "Recorded and queued; the starter runs the pipeline. A replayed Idempotency-Key returns the first answer"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`invalid_idempotency_key`"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -22998,6 +23690,36 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__workflow_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found (absent, malformed or another organisation's)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -23155,6 +23877,28 @@
           },
           "204": {
             "description": "Authenticated; the patient session cookie is set"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "description": "Authentication failed"
@@ -23841,6 +24585,9 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "description": "Authentication failed, or the id is not one of the caller's own released reports: deliberately the same answer as an anonymous request's, so a report's existence is never confirmed"
+          },
           "410": {
             "content": {
               "application/json": {
@@ -23918,6 +24665,24 @@
             },
             "description": "The PDF, as an attachment"
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication failed, or not one of the caller's own released reports: the same answer as an anonymous request's"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -23983,6 +24748,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication failed, or not one of the caller's own released reports: the same answer as an anonymous request's"
           },
           "422": {
             "content": {
@@ -24160,6 +24943,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown request `kind`"
           },
           "422": {
             "content": {
@@ -24349,6 +25150,64 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Authentication failed, or not one of the caller's own orders: the same answer as an anonymous request's"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The order has already been cancelled"
           },
           "422": {
             "content": {
@@ -24663,6 +25522,28 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -24780,6 +25661,24 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Too many password attempts; try again shortly"
           }
         },
         "summary": "Forget the saved number (after `/portal/phone/authorise`): sign-in codes go to e-mail again",
@@ -24977,6 +25876,28 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "409": {
             "content": {
@@ -25338,6 +26259,24 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A required field is missing or not valid"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -25434,6 +26373,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`within_hours` is outside 1..168"
           },
           "401": {
             "content": {
@@ -25624,6 +26581,28 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -25842,6 +26821,24 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`invalid_idempotency_key` or a value that is not valid"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -26031,6 +27028,28 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -26238,6 +27257,24 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "`invalid_idempotency_key` or a value that is not valid"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -26338,6 +27375,28 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -26437,6 +27496,28 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -26628,6 +27709,28 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
           },
           "401": {
             "content": {
@@ -27025,6 +28128,24 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown request `kind` or a period that is not valid"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -27336,7 +28457,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CodedErrorResponse"
+                  "$ref": "#/components/schemas/clinical__review_endpoints__ErrorResponse"
                 }
               }
             },
@@ -27441,6 +28562,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown `event`"
           },
           "401": {
             "content": {
@@ -27573,6 +28712,24 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The artefact store is not configured or could not be examined"
           }
         },
         "summary": "Reconcile the recorded final artefacts with the object store (Administrator, Auditor)",
@@ -27818,6 +28975,24 @@
           "204": {
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A reason is required"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -27922,6 +29097,24 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A reason is required"
           },
           "401": {
             "content": {
@@ -29775,6 +30968,28 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail",
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The request body could not be read (`invalid_json`)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -30719,6 +31934,24 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown `state`"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -30955,6 +32188,24 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "detail"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unknown `state`"
           },
           "401": {
             "content": {

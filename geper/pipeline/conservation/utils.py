@@ -47,11 +47,10 @@ def normalize_chrom(chrom: str) -> str:
     Ensembl-style 'MT' input to the non-existent 'chrMT' contig (round
     15 finding; same M-family special case already handled correctly in
     pipeline.hgvs_utils._strip_chr and models.alphamissense.
-    _normalize_chrom_for_catalogue)."""
-    bare = chrom[3:] if chrom.lower().startswith("chr") else chrom
-    if bare.upper() in ("M", "MT"):
-        return "chrM"
-    return f"chr{bare}"
+    _normalize_chrom_for_catalogue). All of them now use pipeline/contig_names.py (QA-F09: chrx was left lower-case)."""
+    from pipeline.contig_names import ucsc_contig
+
+    return ucsc_contig(chrom)
 
 
 def position_key(chrom: str, pos: int, build: str) -> str:

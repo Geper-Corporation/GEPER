@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .gff_index import GffIndex
+from pipeline.vep import csq
 from pipeline.zygosity.extractor import ZygosityExtractor
 
 logger = logging.getLogger("geper.pipeline.annotation.stage")
@@ -403,6 +404,9 @@ class AnnotatedVariant:
     # can be compared -- see `consequence_classes_disagree` near the top
     # of this file. Detector only; not read by any stage today.
     vep_consequence: str = ""
+    # The most severe CSQ Consequence on any transcript of this allele (QA-F11): `vep_consequence` and `vep_hgvs_c` now describe the
+    # MANE Select transcript (else the canonical one), so a severe consequence elsewhere is kept here.
+    vep_most_severe_consequence: str = ""
     # Annotation scores — populated from INFO field when present
     cadd_phred: Optional[float] = None
     revel_score: Optional[float] = None
@@ -472,22 +476,37 @@ def _parse_csq_header(line: str) -> List[str]:
     return [f.strip() for f in fmt_part.split("|")] if fmt_part else []
 
 
+def _csq_report_entry(
+    info: str,
+    csq_fields: List[str],
+    ref: Optional[str] = None,
+    alts: Optional[List[str]] = None,
+    alt: Optional[str] = None,
+) -> Tuple[Optional[Dict[str, str]], List[Dict[str, str]]]:
+    """The CSQ entry this record's fields are read from, and every entry of the allele: the MANE Select entry, else the canonical
+    one, else the most severe (pipeline/vep/csq.py, QA-F11). Given `ref`/`alts`/`alt`, only that ALT's entries count (QA-F19)."""
+    entries = csq.parse_entries(info, csq_fields)
+    if alt is not None and ref is not None:
+        entries = csq.entries_for_allele(entries, ref, alts or [alt], alt)
+    entry, _basis = csq.reported(entries)
+    return entry, entries
+
+
 def _extract_csq_scores(
     info: str,
     csq_fields: List[str],
+    ref: Optional[str] = None,
+    alts: Optional[List[str]] = None,
+    alt: Optional[str] = None,
 ) -> Tuple[Optional[float], Optional[float], Optional[float], Optional[float]]:
     """Extract (cadd_phred, revel, spliceai_max, am_pathogenicity) from VEP CSQ INFO.
 
-    The `spliceai_max` position always returns `None` now (2026-08-22):
-    SpliceAI parsing was removed for licence reasons (Illumina's
-    pretrained models are CC BY-NC 4.0, the plugin is no longer
-    requested -- see `pipeline/vep/stage.py`). The tuple shape is kept
-    unchanged so callers don't need to change their unpacking.
+    The `spliceai_max` position always returns `None` (2026-08-22): SpliceAI parsing was removed for licence reasons (Illumina's
+    pretrained models are CC BY-NC 4.0, the plugin is no longer requested -- see `pipeline/vep/stage.py`). The tuple shape is kept so
+    callers don't need to change their unpacking.
 
-    FIX 1: Parses the CSQ tag to retrieve pre-computed scores that VEP
-    embeds inside the structured CSQ annotation rather than as plain INFO keys.
-    Uses the most-severe consequence entry (lowest severity rank).
-    Returns (None, None, None, None) when CSQ is absent or has no scores.
+    FIX 1: VEP embeds the scores inside CSQ rather than as plain INFO keys. They are read from the same entry as the HGVS and the
+    consequence (`_csq_report_entry`). Returns (None, None, None, None) when CSQ is absent.
     """
 
     def _f(v: str) -> Optional[float]:
@@ -496,176 +515,73 @@ def _extract_csq_scores(
         except ValueError:
             return None
 
-    csq_raw = ""
-    for part in info.split(";"):
-        if part.startswith("CSQ="):
-            csq_raw = part[4:]
-            break
-    if not csq_raw or not csq_fields:
+    entry, _ = _csq_report_entry(info, csq_fields, ref, alts, alt)
+    if entry is None:
         return None, None, None, None
-
-    best_rank = len(_SEVERITY_ORDER) + 1
-    best_cadd: Optional[float] = None
-    best_revel: Optional[float] = None
-    best_spliceai: Optional[float] = None
-    best_am: Optional[float] = None
-
-    for entry_str in csq_raw.split(","):
-        values = entry_str.split("|")
-        entry: Dict[str, str] = {}
-        for i, val in enumerate(values):
-            if i < len(csq_fields):
-                entry[csq_fields[i]] = val
-
-        consequences = entry.get("Consequence", "").split("&")
-        rank = min(
-            (_SEVERITY_RANK.get(c, len(_SEVERITY_ORDER)) for c in consequences),
-            default=len(_SEVERITY_ORDER),
-        )
-        if rank < best_rank:
-            best_rank = rank
-            best_cadd = _f(entry.get("CADD_PHRED", ""))
-            best_revel = _f(entry.get("REVEL", ""))
-            # SpliceAI parsing REMOVED (licence, same class as OMIM --
-            # Illumina's plugin is no longer requested by
-            # pipeline/vep/stage.py, so this field is never present in
-            # VEP's CSQ output). best_spliceai stays None; kept in the
-            # return tuple's shape so callers don't need to change their
-            # unpacking.
-            best_am = _f(entry.get("AM_PATHOGENICITY", "") or entry.get("am_pathogenicity", ""))
-
-    return best_cadd, best_revel, best_spliceai, best_am
+    return (
+        _f(entry.get("CADD_PHRED", "")),
+        _f(entry.get("REVEL", "")),
+        None,
+        _f(entry.get("AM_PATHOGENICITY", "") or entry.get("am_pathogenicity", "")),
+    )
 
 
-# Severity ranking needed by _extract_csq_scores above — import from top level
-_SEVERITY_ORDER = [
-    "transcript_ablation",
-    "splice_acceptor_variant",
-    "splice_donor_variant",
-    "stop_gained",
-    "frameshift_variant",
-    "stop_lost",
-    "start_lost",
-    "transcript_amplification",
-    "inframe_insertion",
-    "inframe_deletion",
-    "missense_variant",
-    "protein_altering_variant",
-    "splice_region_variant",
-    "incomplete_terminal_codon_variant",
-    "start_retained_variant",
-    "stop_retained_variant",
-    "synonymous_variant",
-    "coding_sequence_variant",
-    "mature_miRNA_variant",
-    "5_prime_UTR_variant",
-    "3_prime_UTR_variant",
-    "non_coding_transcript_exon_variant",
-    "intron_variant",
-    "NMD_transcript_variant",
-    "non_coding_transcript_variant",
-    "upstream_gene_variant",
-    "downstream_gene_variant",
-    "TFBS_ablation",
-    "TFBS_amplification",
-    "TF_binding_site_variant",
-    "regulatory_region_ablation",
-    "regulatory_region_amplification",
-    "feature_elongation",
-    "regulatory_region_variant",
-    "feature_truncation",
-    "intergenic_variant",
-]
-_SEVERITY_RANK = {c: i for i, c in enumerate(_SEVERITY_ORDER)}
+# Ensembl's severity order lives in pipeline/vep/csq.py (shared with the VEP stage, QA-F21); these names are kept for importers.
+_SEVERITY_ORDER = list(csq.SEVERITY_ORDER)
+_SEVERITY_RANK = csq.SEVERITY_RANK
 
 
 def _extract_csq_hgvs(
     info: str,
     csq_fields: List[str],
+    ref: Optional[str] = None,
+    alts: Optional[List[str]] = None,
+    alt: Optional[str] = None,
 ) -> Tuple[str, str]:
-    """FIX 13: Extract HGVSc and HGVSp from the VEP CSQ INFO tag.
+    """FIX 13: (HGVSc, HGVSp) from the reported CSQ entry (MANE Select, else canonical, else most severe; QA-F11).
 
-    Returns (hgvs_c, hgvs_p) strings from the most-severe CSQ entry.
-    Returns ("", "") when CSQ is absent or has no HGVS fields.
-    Never generates NM_xxx:g. — VEP always emits valid c./p. notation.
+    Returns ("", "") when CSQ is absent or has no HGVS fields. A g. description on a transcript ID is dropped (VEP should not emit
+    one; guarded anyway).
     """
-    csq_raw = ""
-    for part in info.split(";"):
-        if part.startswith("CSQ="):
-            csq_raw = part[4:]
-            break
-    if not csq_raw or not csq_fields:
+    entry, _ = _csq_report_entry(info, csq_fields, ref, alts, alt)
+    if entry is None:
         return "", ""
-
-    best_rank = len(_SEVERITY_ORDER) + 1
-    best_hgvs_c = ""
-    best_hgvs_p = ""
-
-    for entry_str in csq_raw.split(","):
-        values = entry_str.split("|")
-        entry: Dict[str, str] = {
-            csq_fields[i]: values[i] for i in range(min(len(csq_fields), len(values)))
-        }
-        consequences = entry.get("Consequence", "").split("&")
-        rank = min(
-            (_SEVERITY_RANK.get(c, len(_SEVERITY_ORDER)) for c in consequences),
-            default=len(_SEVERITY_ORDER),
-        )
-        if rank < best_rank:
-            best_rank = rank
-            hc = entry.get("HGVSc", "") or ""
-            hp = entry.get("HGVSp", "") or ""
-            # Filter out invalid g. notations on transcript IDs
-            if (
-                hc
-                and ":g." in hc
-                and any(hc.upper().startswith(p) for p in ("NM_", "XM_", "NR_", "XR_", "ENST"))
-            ):
-                hc = ""  # invalid — VEP should not emit NM_:g. but guard anyway
-            best_hgvs_c = hc
-            best_hgvs_p = hp
-
-    return best_hgvs_c, best_hgvs_p
+    hc = entry.get("HGVSc", "") or ""
+    hp = entry.get("HGVSp", "") or ""
+    if (
+        hc
+        and ":g." in hc
+        and any(hc.upper().startswith(p) for p in ("NM_", "XM_", "NR_", "XR_", "ENST"))
+    ):
+        hc = ""
+    return hc, hp
 
 
-def _extract_csq_consequence(info: str, csq_fields: List[str]) -> str:
-    """VEP's own most-severe Consequence term from the CSQ INFO tag, kept
-    separate from `var.consequence` -- see that field's docstring on
-    `AnnotatedVariant` -- so the two derivations can be compared rather
-    than one silently overwriting the other.
+def _extract_csq_consequence(
+    info: str,
+    csq_fields: List[str],
+    ref: Optional[str] = None,
+    alts: Optional[List[str]] = None,
+    alt: Optional[str] = None,
+) -> str:
+    """VEP's own Consequence term(s) for the reported CSQ entry, kept separate from `var.consequence` -- see that field's docstring on
+    `AnnotatedVariant` -- so the two derivations can be compared rather than one silently overwriting the other. The same entry as
+    `_extract_csq_hgvs` / `_extract_csq_scores`. Returns "" when CSQ is absent."""
+    entry, _ = _csq_report_entry(info, csq_fields, ref, alts, alt)
+    return entry.get("Consequence", "") if entry else ""
 
-    Returns "" when CSQ is absent, matching `_extract_csq_hgvs`'s empty
-    convention. Reuses the same most-severe-entry selection as
-    `_extract_csq_hgvs` / `_extract_csq_scores` (`_SEVERITY_RANK`) so all
-    three functions pick the identical CSQ row for the same record.
-    """
-    csq_raw = ""
-    for part in info.split(";"):
-        if part.startswith("CSQ="):
-            csq_raw = part[4:]
-            break
-    if not csq_raw or not csq_fields:
-        return ""
 
-    best_rank = len(_SEVERITY_ORDER) + 1
-    best_consequence = ""
-
-    for entry_str in csq_raw.split(","):
-        values = entry_str.split("|")
-        entry: Dict[str, str] = {
-            csq_fields[i]: values[i] for i in range(min(len(csq_fields), len(values)))
-        }
-        raw = entry.get("Consequence", "")
-        consequences = raw.split("&")
-        rank = min(
-            (_SEVERITY_RANK.get(c, len(_SEVERITY_ORDER)) for c in consequences),
-            default=len(_SEVERITY_ORDER),
-        )
-        if rank < best_rank:
-            best_rank = rank
-            best_consequence = raw
-
-    return best_consequence
+def _extract_csq_most_severe_consequence(
+    info: str,
+    csq_fields: List[str],
+    ref: Optional[str] = None,
+    alts: Optional[List[str]] = None,
+    alt: Optional[str] = None,
+) -> str:
+    """The most severe Consequence on ANY transcript of the allele, kept apart from the reported (MANE Select) one (QA-F11)."""
+    _, entries = _csq_report_entry(info, csq_fields, ref, alts, alt)
+    worst = csq.most_severe(entries)
+    return worst.get("Consequence", "") if worst else ""
 
 
 # ─── Cross-derivation consequence check (F3) ─────────────────────────────────
@@ -814,20 +730,31 @@ def _iter_vcf(vcf_path: str, skipped: Optional[List[Dict]] = None):
             except ValueError:
                 qual = None
 
-            # FIX 1: extract VEP-embedded scores from CSQ tag once per record
-            csq_cadd, csq_revel, _csq_spliceai_closed, csq_am = (
-                _extract_csq_scores(info, csq_fields) if csq_fields else (None, None, None, None)
-            )
-            # FIX 13: extract VEP HGVSc and HGVSp from CSQ tag
-            vep_hgvs_c, vep_hgvs_p = _extract_csq_hgvs(info, csq_fields) if csq_fields else ("", "")
-            # F3: VEP's own most-severe Consequence term, captured alongside
-            # (see `consequence_classes_disagree` module-level note).
-            vep_consequence = _extract_csq_consequence(info, csq_fields) if csq_fields else ""
-
+            stripped_alts = [a.strip() for a in alt_alleles]
             for allele_idx, alt in enumerate(alt_alleles):
                 alt = alt.strip()
                 if not alt or alt == ".":
                     continue
+
+                # FIX 1 / FIX 13 / F3: VEP's scores, HGVS and Consequence, read per ALT from that allele's own CSQ entries (QA-F19),
+                # from the MANE Select entry, else the canonical one, else the most severe (QA-F11).
+                allele_key = (ref, stripped_alts, alt)
+                csq_cadd, csq_revel, _csq_spliceai_closed, csq_am = (
+                    _extract_csq_scores(info, csq_fields, *allele_key)
+                    if csq_fields
+                    else (None, None, None, None)
+                )
+                vep_hgvs_c, vep_hgvs_p = (
+                    _extract_csq_hgvs(info, csq_fields, *allele_key) if csq_fields else ("", "")
+                )
+                vep_consequence = (
+                    _extract_csq_consequence(info, csq_fields, *allele_key) if csq_fields else ""
+                )
+                vep_most_severe = (
+                    _extract_csq_most_severe_consequence(info, csq_fields, *allele_key)
+                    if csq_fields
+                    else ""
+                )
 
                 # FIX (Issue 5): filter symbolic ALT=* spanning-deletion
                 # placeholder alleles. These are not real variants — they
@@ -871,6 +798,7 @@ def _iter_vcf(vcf_path: str, skipped: Optional[List[Dict]] = None):
                     vep_hgvs_c=vep_hgvs_c,
                     vep_hgvs_p=vep_hgvs_p,
                     vep_consequence=vep_consequence,
+                    vep_most_severe_consequence=vep_most_severe,
                 )
 
                 # FIX 1: populate scores from CSQ (prefer CSQ over plain INFO)

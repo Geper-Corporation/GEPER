@@ -102,8 +102,8 @@ IS_SYNONYMOUS = True  # p.Glu1725= -- a fact of the HGVS protein change, not mod
 # same fetched sequence -- one real network fetch serves both models.
 WINDOW_LENGTH = 45_000
 half = WINDOW_LENGTH // 2
-region_start = VARIANT_POS - half            # 1-based, inclusive
-region_end = VARIANT_POS + half - 1          # 1-based, inclusive
+region_start = VARIANT_POS - half  # 1-based, inclusive
+region_end = VARIANT_POS + half - 1  # 1-based, inclusive
 offset_in_window = VARIANT_POS - region_start  # 0-based index of the variant base
 
 
@@ -121,21 +121,27 @@ def fetch_ensembl_sequence(chrom: str, start: int, end: int, retries: int = 3) -
     raise RuntimeError(f"Could not fetch Ensembl sequence region {chrom}:{start}-{end}") from last_exc
 
 
-print(f"Fetching real GRCh38 sequence chr{VARIANT_CHROM}:{region_start}-{region_end} "
-      f"({WINDOW_LENGTH} nt) from Ensembl REST ...")
+print(
+    f"Fetching real GRCh38 sequence chr{VARIANT_CHROM}:{region_start}-{region_end} "
+    f"({WINDOW_LENGTH} nt) from Ensembl REST ..."
+)
 ref_window = fetch_ensembl_sequence(VARIANT_CHROM, region_start, region_end).upper()
 assert len(ref_window) == WINDOW_LENGTH, f"expected {WINDOW_LENGTH} nt, got {len(ref_window)}"
 assert ref_window[offset_in_window] == VARIANT_REF, (
     f"Real Ensembl base at chr{VARIANT_CHROM}:{VARIANT_POS} is "
     f"'{ref_window[offset_in_window]}', expected '{VARIANT_REF}' -- coordinate math is wrong."
 )
-print(f"  Confirmed real reference base at the variant position: "
-      f"'{ref_window[offset_in_window]}' (matches ClinVar's ref allele).")
+print(
+    f"  Confirmed real reference base at the variant position: "
+    f"'{ref_window[offset_in_window]}' (matches ClinVar's ref allele)."
+)
 
-alt_window = ref_window[:offset_in_window] + VARIANT_ALT + ref_window[offset_in_window + 1:]
+alt_window = ref_window[:offset_in_window] + VARIANT_ALT + ref_window[offset_in_window + 1 :]
 
-print(f"Real variant: chr{VARIANT_CHROM}:{VARIANT_POS} {VARIANT_REF}>{VARIANT_ALT} "
-      f"(BRCA1 c.5175A>G, p.Glu1725=, VCV000136552, ClinVar 'Likely benign')")
+print(
+    f"Real variant: chr{VARIANT_CHROM}:{VARIANT_POS} {VARIANT_REF}>{VARIANT_ALT} "
+    f"(BRCA1 c.5175A>G, p.Glu1725=, VCV000136552, ClinVar 'Likely benign')"
+)
 print(f"is_synonymous = {IS_SYNONYMOUS}")
 
 # ============================================================
@@ -171,11 +177,14 @@ def keras_init(m):
 
 
 class FeedForward(nn.Module):
-    def __init__(self, dim, hidden_dim, dropout=0.):
+    def __init__(self, dim, hidden_dim, dropout=0.0):
         super().__init__()
         self.net = nn.Sequential(
-            nn.Linear(dim, hidden_dim), nn.GELU(), nn.Dropout(dropout),
-            nn.Linear(hidden_dim, dim), nn.Dropout(dropout),
+            nn.Linear(dim, hidden_dim),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, dim),
+            nn.Dropout(dropout),
         )
 
     def forward(self, x):
@@ -183,12 +192,12 @@ class FeedForward(nn.Module):
 
 
 class Attention(nn.Module):
-    def __init__(self, dim, heads=8, dim_head=64, dropout=0.):
+    def __init__(self, dim, heads=8, dim_head=64, dropout=0.0):
         super().__init__()
         inner_dim = dim_head * heads
         project_out = not (heads == 1 and dim_head == dim)
         self.heads = heads
-        self.scale = dim_head ** -0.5
+        self.scale = dim_head**-0.5
         self.attend = nn.Softmax(dim=-1)
         self.to_qkv = nn.Linear(dim, inner_dim * 3, bias=False)
         self.gate = nn.Linear(dim, inner_dim)
@@ -196,11 +205,11 @@ class Attention(nn.Module):
 
     def forward(self, x):
         qkv = self.to_qkv(x).chunk(3, dim=-1)
-        q, k, v = map(lambda t: rearrange(t, 'b n (h d) -> b h n d', h=self.heads), qkv)
+        q, k, v = map(lambda t: rearrange(t, "b n (h d) -> b h n d", h=self.heads), qkv)
         dots = (torch.matmul(q, k.transpose(-1, -2))) * self.scale
         attn = self.attend(dots)
         out = torch.matmul(attn, v)
-        out = rearrange(out, 'b h n d -> b n (h d)')
+        out = rearrange(out, "b h n d -> b n (h d)")
         out = torch.sigmoid(self.gate(x)) * out
         return self.to_out(out)
 
@@ -222,8 +231,8 @@ class Policy(nn.Module):
 class FixedPositionalEmbedding(nn.Module):
     def __init__(self, dim):
         super().__init__()
-        inv_freq = 1. / (10000 ** (torch.arange(0, dim, 2).float() / dim))
-        self.register_buffer('inv_freq', inv_freq)
+        inv_freq = 1.0 / (10000 ** (torch.arange(0, dim, 2).float() / dim))
+        self.register_buffer("inv_freq", inv_freq)
 
     def forward(self, x):
         t = torch.arange(x.shape[1], device=x.device).type_as(self.inv_freq)
@@ -233,7 +242,7 @@ class FixedPositionalEmbedding(nn.Module):
 
 
 class Transformer(nn.Module):
-    def __init__(self, dim, depth, heads, dim_head, mlp_dim, dropout=0.):
+    def __init__(self, dim, depth, heads, dim_head, mlp_dim, dropout=0.0):
         super().__init__()
         self.dim = dim
         self.layers = nn.ModuleList([])
@@ -241,10 +250,14 @@ class Transformer(nn.Module):
         self.pos_emb = FixedPositionalEmbedding(dim)
         for _ in range(depth):
             self.layerNormLayers.append(nn.ModuleList([nn.LayerNorm(dim), nn.LayerNorm(dim)]))
-            self.layers.append(nn.ModuleList([
-                Attention(dim, heads=heads, dim_head=dim_head, dropout=dropout),
-                FeedForward(dim, mlp_dim, dropout=dropout),
-            ]))
+            self.layers.append(
+                nn.ModuleList(
+                    [
+                        Attention(dim, heads=heads, dim_head=dim_head, dropout=dropout),
+                        FeedForward(dim, mlp_dim, dropout=dropout),
+                    ]
+                )
+            )
 
     def forward(self, state, actions):
         x_in = torch.transpose(state, 1, 2)
@@ -263,19 +276,39 @@ class Transformer(nn.Module):
 
 
 def activation_func(activation):
-    return nn.ModuleDict([
-        ['relu', nn.ReLU(inplace=True)], ['leaky_relu', nn.LeakyReLU(negative_slope=0.01, inplace=True)],
-        ['selu', nn.SELU(inplace=True)], ['none', nn.Identity()],
-    ])[activation]
+    return nn.ModuleDict(
+        [
+            ["relu", nn.ReLU(inplace=True)],
+            ["leaky_relu", nn.LeakyReLU(negative_slope=0.01, inplace=True)],
+            ["selu", nn.SELU(inplace=True)],
+            ["none", nn.Identity()],
+        ]
+    )[activation]
 
 
 class ResidualBlock(nn.Module):
-    def __init__(self, in_channels, out_channels, kernel_size, dilation=1, activation='relu', bn_momentum=0.01):
+    def __init__(self, in_channels, out_channels, kernel_size, dilation=1, activation="relu", bn_momentum=0.01):
         super().__init__()
         self.in_channels, self.out_channels, self.activation = in_channels, out_channels, activation
         paddingAmount = int(dilation * (kernel_size - 1) / 2)
-        self.convlayer1 = nn.Conv1d(in_channels, out_channels, kernel_size, dilation=dilation, stride=1, padding=paddingAmount, padding_mode='zeros')
-        self.convlayer2 = nn.Conv1d(in_channels, out_channels, kernel_size, dilation=dilation, stride=1, padding=paddingAmount, padding_mode='zeros')
+        self.convlayer1 = nn.Conv1d(
+            in_channels,
+            out_channels,
+            kernel_size,
+            dilation=dilation,
+            stride=1,
+            padding=paddingAmount,
+            padding_mode="zeros",
+        )
+        self.convlayer2 = nn.Conv1d(
+            in_channels,
+            out_channels,
+            kernel_size,
+            dilation=dilation,
+            stride=1,
+            padding=paddingAmount,
+            padding_mode="zeros",
+        )
         self.activate = activation_func(activation)
         self.bn1 = nn.BatchNorm1d(in_channels, momentum=bn_momentum)
         self.bn2 = nn.BatchNorm1d(in_channels, momentum=bn_momentum)
@@ -294,9 +327,9 @@ class ResidualBlock(nn.Module):
 class ResComboBlock(nn.Module):
     def __init__(self, in_channels, out_channels, res_W, res_dilation, bn_momentum=0.01):
         super().__init__()
-        self.comboBlock = nn.Sequential(*[
-            ResidualBlock(in_channels, out_channels, res_W, res_dilation, bn_momentum=bn_momentum) for _ in range(4)
-        ])
+        self.comboBlock = nn.Sequential(
+            *[ResidualBlock(in_channels, out_channels, res_W, res_dilation, bn_momentum=bn_momentum) for _ in range(4)]
+        )
 
     def forward(self, x):
         return self.comboBlock(x)
@@ -311,10 +344,12 @@ class SpliceAI(nn.Module):
         res_dilation = [1, 4, 10, 25]
         self.conv_layer_1 = nn.Conv1d(4, self.n_channels, 1, stride=1)
         self.skip_layers = nn.ModuleList([nn.Conv1d(self.n_channels, self.n_channels, 1, stride=1) for _ in range(5)])
-        self.res_layers = nn.ModuleList([
-            ResComboBlock(self.n_channels, self.n_channels, self.res_W[i], res_dilation[i], bn_momentum=bn_momentum)
-            for i in range(4)
-        ])
+        self.res_layers = nn.ModuleList(
+            [
+                ResComboBlock(self.n_channels, self.n_channels, self.res_W[i], res_dilation[i], bn_momentum=bn_momentum)
+                for i in range(4)
+            ]
+        )
 
     def forward(self, features):
         x = self.conv_layer_1(features)
@@ -326,9 +361,23 @@ class SpliceAI(nn.Module):
 
 
 class SpliceFormer(nn.Module):
-    def __init__(self, CL_max, n_channels=32, maxSeqLength=4 * 128, depth=4, n_transformer_blocks=2, heads=4,
-                 dim_head=32, mlp_dim=512, dropout=0.01, returnFmap=False, bn_momentum=0.01,
-                 determenistic=False, crop=True, **kwargs):
+    def __init__(
+        self,
+        CL_max,
+        n_channels=32,
+        maxSeqLength=4 * 128,
+        depth=4,
+        n_transformer_blocks=2,
+        heads=4,
+        dim_head=32,
+        mlp_dim=512,
+        dropout=0.01,
+        returnFmap=False,
+        bn_momentum=0.01,
+        determenistic=False,
+        crop=True,
+        **kwargs,
+    ):
         super().__init__()
         self.n_channels = n_channels
         self.CL_max = CL_max
@@ -339,11 +388,17 @@ class SpliceFormer(nn.Module):
         self.maxSeqLength = maxSeqLength
         self.policy = Policy(n_channels=n_channels)
         self.determenistic = determenistic
-        self.skip_layers = nn.ModuleList([nn.Conv1d(self.n_channels, self.n_channels, 1, stride=1) for _ in range(n_transformer_blocks + 1)])
-        self.transformerBlocks = nn.ModuleList([
-            Transformer(self.n_channels, depth=depth, heads=heads, dim_head=dim_head, mlp_dim=mlp_dim, dropout=dropout)
-            for _ in range(n_transformer_blocks)
-        ])
+        self.skip_layers = nn.ModuleList(
+            [nn.Conv1d(self.n_channels, self.n_channels, 1, stride=1) for _ in range(n_transformer_blocks + 1)]
+        )
+        self.transformerBlocks = nn.ModuleList(
+            [
+                Transformer(
+                    self.n_channels, depth=depth, heads=heads, dim_head=dim_head, mlp_dim=mlp_dim, dropout=dropout
+                )
+                for _ in range(n_transformer_blocks)
+            ]
+        )
 
     def forward(self, features):
         state = self.SpliceAI(features)
@@ -356,7 +411,7 @@ class SpliceFormer(nn.Module):
             skip += self.skip_layers[i + 1](x)
         out = m_1(self.conv_final(skip))
         if self.crop:
-            out = out[:, :, (self.CL_max // 2):-(self.CL_max // 2)]
+            out = out[:, :, (self.CL_max // 2) : -(self.CL_max // 2)]
         return out, acceptor_actions, donor_actions, acceptor_log_probs, donor_log_probs
 
     def select_action(self, state):
@@ -366,12 +421,22 @@ class SpliceFormer(nn.Module):
             donor_logits = policy_logits[:, :, 1]
             acceptor_order = torch.argsort(torch.argsort(acceptor_logits, dim=1), dim=1)
             donor_order = torch.argsort(torch.argsort(donor_logits, dim=1), dim=1)
-            acceptor_logits[acceptor_order - donor_order < 0] = -float('inf')
-            donor_logits[donor_order - acceptor_order <= 0] = -float('inf')
-            acceptor_log_probs, acceptor_actions = torch.topk(acceptor_logits, self.maxSeqLength // 2, dim=1, largest=True, sorted=False)
-            donor_log_probs, donor_actions = torch.topk(donor_logits, self.maxSeqLength // 2, dim=1, largest=True, sorted=False)
+            acceptor_logits[acceptor_order - donor_order < 0] = -float("inf")
+            donor_logits[donor_order - acceptor_order <= 0] = -float("inf")
+            acceptor_log_probs, acceptor_actions = torch.topk(
+                acceptor_logits, self.maxSeqLength // 2, dim=1, largest=True, sorted=False
+            )
+            donor_log_probs, donor_actions = torch.topk(
+                donor_logits, self.maxSeqLength // 2, dim=1, largest=True, sorted=False
+            )
             actions = torch.cat([acceptor_actions, donor_actions], dim=1)
-            return actions.unsqueeze(2).repeat(1, 1, self.n_channels), acceptor_actions, donor_actions, acceptor_log_probs, donor_log_probs
+            return (
+                actions.unsqueeze(2).repeat(1, 1, self.n_channels),
+                acceptor_actions,
+                donor_actions,
+                acceptor_log_probs,
+                donor_log_probs,
+            )
         raise NotImplementedError("Only deterministic (test-time) inference is implemented in this trimmed script.")
 
 
@@ -398,7 +463,8 @@ _NO_EFFECT_THRESHOLD = 0.1
 _MODERATE_EFFECT_THRESHOLD = 0.5
 
 _IN_MAP = np.asarray(
-    [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], dtype=np.float32,
+    [[0, 0, 0, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+    dtype=np.float32,
 )
 _BASE_TO_CODE = {"A": 1, "C": 2, "G": 3, "T": 4}
 
@@ -410,7 +476,7 @@ def sf_prepare_sequence(sequence: str, target_length: int = SPLICEFORMER_TOTAL_I
     if len(sequence) > target_length:
         excess = len(sequence) - target_length
         start = excess // 2
-        return sequence[start: start + target_length]
+        return sequence[start : start + target_length]
     pad_total = target_length - len(sequence)
     pad_left = pad_total // 2
     return ("N" * pad_left) + sequence + ("N" * (pad_total - pad_left))
@@ -444,9 +510,9 @@ def download_file(url: str, dest_path: Path) -> Path:
 print("Loading real SpliceFormer checkpoint (official v1.0.0 release, replicate 0) ...")
 spliceformer_model = SpliceFormer(SPLICEFORMER_CL_MAX, **SPLICEFORMER_MODEL_KWARGS)
 ckpt_path = download_file(SPLICEFORMER_URL, Path("/kaggle/working/weights/spliceformer") / SPLICEFORMER_CHECKPOINT)
-state_dict = torch.load(str(ckpt_path), map_location=DEVICE)
+state_dict = torch.load(str(ckpt_path), map_location=DEVICE, weights_only=True)  # QA-F02
 if all(k.startswith("module.") for k in state_dict):
-    state_dict = {k[len("module."):]: v for k, v in state_dict.items()}
+    state_dict = {k[len("module.") :]: v for k, v in state_dict.items()}
 spliceformer_model.load_state_dict(state_dict)
 spliceformer_model.to(DEVICE)
 spliceformer_model.eval()
@@ -486,9 +552,12 @@ def run_spliceformer(ref_seq: str, alt_seq: str, strand: str = "+") -> dict:
         "classification": classification,
         "confidence": min(1.0, max_abs_delta / 1.0),
         "details": {
-            "strand": strand, "scored_window_nt": out.shape[-1],
-            "acceptor_creation_delta": top_a_creation, "donor_creation_delta": top_d_creation,
-            "acceptor_disruption_delta": top_a_disruption, "donor_disruption_delta": top_d_disruption,
+            "strand": strand,
+            "scored_window_nt": out.shape[-1],
+            "acceptor_creation_delta": top_a_creation,
+            "donor_creation_delta": top_d_creation,
+            "acceptor_disruption_delta": top_a_disruption,
+            "donor_disruption_delta": top_d_disruption,
         },
     }
 
@@ -512,7 +581,10 @@ _COMPLEMENT = str.maketrans("ACGTN", "TGCAN")
 splicebert_cache_dir = Path("/kaggle/working/weights/splicebert")
 splicebert_checkpoint_dir = splicebert_cache_dir / SPLICEBERT_CHECKPOINT
 
-if not ((splicebert_checkpoint_dir / "config.json").is_file() and (splicebert_checkpoint_dir / "pytorch_model.bin").is_file()):
+if not (
+    (splicebert_checkpoint_dir / "config.json").is_file()
+    and (splicebert_checkpoint_dir / "pytorch_model.bin").is_file()
+):
     archive_path = splicebert_cache_dir / "models.tar.gz"
     splicebert_cache_dir.mkdir(parents=True, exist_ok=True)
     print(f"Downloading real SpliceBERT archive (~208 MiB) from {SPLICEBERT_ARCHIVE_URL} ...")
@@ -545,7 +617,9 @@ splicebert_tokenizer = AutoTokenizer.from_pretrained(str(splicebert_checkpoint_d
 splicebert_model = AutoModelForMaskedLM.from_pretrained(str(splicebert_checkpoint_dir))
 splicebert_model.to(DEVICE)
 splicebert_model.eval()
-print(f"SpliceBERT loaded on {DEVICE}. Real checkpoint: {SPLICEBERT_CHECKPOINT} (Zenodo record {SPLICEBERT_ZENODO_RECORD}).")
+print(
+    f"SpliceBERT loaded on {DEVICE}. Real checkpoint: {SPLICEBERT_CHECKPOINT} (Zenodo record {SPLICEBERT_ZENODO_RECORD})."
+)
 
 
 def sb_reverse_complement(sequence: str) -> str:
@@ -559,7 +633,7 @@ def sb_prepare_sequence(sequence: str, target_length: int = SPLICEBERT_MAX_CONTE
     if len(sequence) > target_length:
         excess = len(sequence) - target_length
         start = excess // 2
-        return sequence[start: start + target_length]
+        return sequence[start : start + target_length]
     pad_total = target_length - len(sequence)
     pad_left = pad_total // 2
     return ("N" * pad_left) + sequence + ("N" * (pad_total - pad_left))
@@ -581,8 +655,12 @@ def run_splicebert(ref_seq: str, alt_seq: str, strand: str = "+") -> dict:
     total_differing = len(diffs)
 
     if not positions:
-        return {"score": 0.0, "classification": "no_significant_effect", "confidence": 0.0,
-                "details": {"strand": strand, "num_scored_positions": 0, "num_total_differing_positions": 0}}
+        return {
+            "score": 0.0,
+            "classification": "no_significant_effect",
+            "confidence": 0.0,
+            "details": {"strand": strand, "num_scored_positions": 0, "num_total_differing_positions": 0},
+        }
 
     mask_id = splicebert_tokenizer.mask_token_id
     ref_tokenized = " ".join(list(ref_prepared))
@@ -616,7 +694,8 @@ def run_splicebert(ref_seq: str, alt_seq: str, strand: str = "+") -> dict:
         "classification": classification,
         "confidence": min(1.0, max_abs_change),
         "details": {
-            "strand": strand, "num_scored_positions": len(positions),
+            "strand": strand,
+            "num_scored_positions": len(positions),
             "num_total_differing_positions": total_differing,
             "prob_change_scores": [round(v, 6) for v in prob_changes],
         },
@@ -637,6 +716,7 @@ print("SpliceBERT result:", json.dumps(splicebert_result, indent=2))
 try:
     import subprocess
     import sys as _sys
+
     subprocess.run([_sys.executable, "-m", "pip", "install", "-q", "rna-fm"], check=True)
     import fm
 
@@ -649,14 +729,16 @@ try:
     # A short real RNA window around the same variant (RNA-FM's own
     # published max length is 1024nt; using a 200nt slice here purely
     # to keep this optional demo fast).
-    rna_slice = ref_window[offset_in_window - 100: offset_in_window + 100].replace("T", "U")
+    rna_slice = ref_window[offset_in_window - 100 : offset_in_window + 100].replace("T", "U")
     _, _, tokens = batch_converter([("brca1_window", rna_slice)])
     tokens = tokens.to(DEVICE)
     with torch.no_grad():
         rna_fm_out = rna_fm_model(tokens, repr_layers=[12])
     embedding = rna_fm_out["representations"][12]
-    print(f"RNA-FM loaded and ran successfully on {DEVICE}. "
-          f"Embedding shape: {tuple(embedding.shape)} (real forward pass, not consumed by BP7).")
+    print(
+        f"RNA-FM loaded and ran successfully on {DEVICE}. "
+        f"Embedding shape: {tuple(embedding.shape)} (real forward pass, not consumed by BP7)."
+    )
 except Exception as exc:  # noqa: BLE001
     print(f"RNA-FM demo skipped/failed (does not affect the BP7 result below): {exc}")
 
@@ -673,8 +755,9 @@ except Exception as exc:  # noqa: BLE001
 _DAMAGING_CLASSIFICATIONS = ("large_effect", "moderate_effect")
 
 
-def evaluate_bp7(is_synonymous: bool, mmsplice_result: dict = None,
-                  spliceformer_result: dict = None, splicebert_result: dict = None) -> dict:
+def evaluate_bp7(
+    is_synonymous: bool, mmsplice_result: dict = None, spliceformer_result: dict = None, splicebert_result: dict = None
+) -> dict:
     if not is_synonymous:
         return {"status": "not_triggered", "rationale": "Variant is not synonymous at the protein level."}
 
@@ -684,7 +767,14 @@ def evaluate_bp7(is_synonymous: bool, mmsplice_result: dict = None,
     if mmsplice_result and mmsplice_result.get("predicted"):
         sources.append("MMSplice")
         category = mmsplice_result.get("interpretation_category")
-        if category in ("strong_donor_loss", "strong_acceptor_loss", "exon_skipping", "intron_retention", "strong", "moderate"):
+        if category in (
+            "strong_donor_loss",
+            "strong_acceptor_loss",
+            "exon_skipping",
+            "intron_retention",
+            "strong",
+            "moderate",
+        ):
             mm_damaging = True
             conflicting.append(f"MMSplice: {mmsplice_result.get('interpretation')}.")
         else:
@@ -714,13 +804,17 @@ def evaluate_bp7(is_synonymous: bool, mmsplice_result: dict = None,
         return {
             "status": "not_triggered",
             "rationale": "Variant is synonymous, but " + " and ".join(sources) + " predicts a damaging splice effect.",
-            "conflicting_evidence": conflicting, "sources": sources,
+            "conflicting_evidence": conflicting,
+            "sources": sources,
         }
 
     return {
         "status": "triggered",
-        "rationale": "Variant is synonymous and splice-effect evidence from " + ", ".join(sources) + " does not predict a significant splice-disrupting effect.",
-        "supporting_evidence": supporting, "sources": sources,
+        "rationale": "Variant is synonymous and splice-effect evidence from "
+        + ", ".join(sources)
+        + " does not predict a significant splice-disrupting effect.",
+        "supporting_evidence": supporting,
+        "sources": sources,
     }
 
 
@@ -728,8 +822,12 @@ print("\n" + "=" * 70)
 print("BP7 VERIFICATION -- real BRCA1 c.5175A>G (p.Glu1725=), VCV000136552")
 print("=" * 70)
 print(f"is_synonymous:      {IS_SYNONYMOUS}")
-print(f"SpliceFormer:        classification={spliceformer_result['classification']!r}, score={spliceformer_result['score']:.4f}")
-print(f"SpliceBERT:          classification={splicebert_result['classification']!r}, score={splicebert_result['score']:.4f}")
+print(
+    f"SpliceFormer:        classification={spliceformer_result['classification']!r}, score={spliceformer_result['score']:.4f}"
+)
+print(
+    f"SpliceBERT:          classification={splicebert_result['classification']!r}, score={splicebert_result['score']:.4f}"
+)
 print("(MMSplice intentionally omitted from this focused script -- see module docstring)")
 
 bp7_verdict = evaluate_bp7(

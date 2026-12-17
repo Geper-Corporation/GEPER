@@ -245,13 +245,13 @@ from clinical.data_access import (
     Session,
 )
 from clinical.endpoints import _get_data_access, _get_session
-from clinical.route_classes import BoundedBodyRoute
+from clinical.route_classes import StaffPrivateRoute
 
 # PREFIXED, so that every bench operation is visibly laboratory-operational in
 # the route census and in any access log, and so that a reverse proxy or a
 # future network policy can speak about the whole surface in one rule. It is
 # not an authorisation statement -- see the module docstring.
-router = APIRouter(prefix="/lab", tags=["laboratory"], route_class=BoundedBodyRoute)
+router = APIRouter(prefix="/lab", tags=["laboratory"], route_class=StaffPrivateRoute)
 
 
 # ─── request and response models ─────────────────────────────────────────────
@@ -547,6 +547,11 @@ def decide_qc_correction(
 @router.get(
     "/samples/{sample_id}/qc-corrections",
     summary="The correction history of one sample of the caller's organisation (staff)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
+    },
 )
 def list_qc_corrections(
     sample_id: str,
@@ -558,6 +563,8 @@ def list_qc_corrections(
         rows = dao.list_qc_corrections(session, target)
     except AuthorizationError:
         raise _forbidden()
+    except NotFoundError:
+        raise _not_found()  # QA-F18: was 200 [] for another organisation's or a non-existent sample
     return [
         {k: (str(v) if k == "request_id" else (v.isoformat() if hasattr(v, "isoformat") else v)) for k, v in r.items()}
         for r in rows
@@ -722,7 +729,9 @@ def _analysis_request_view(row) -> dict:
     return AnalysisRequestView(**out).model_dump()
 
 
-def _create_analysis_request(dao: DataAccess, session: Session, sample_id: str, body: AnalysisRequestBody) -> JSONResponse:
+def _create_analysis_request(
+    dao: DataAccess, session: Session, sample_id: str, body: AnalysisRequestBody
+) -> JSONResponse:
     try:
         row = dao.create_analysis_request(session, _target(sample_id), body.vcf_path, body.assembly, body.sample_ref)
     except AuthorizationError:
@@ -740,7 +749,9 @@ def _create_analysis_request(dao: DataAccess, session: Session, sample_id: str, 
     response_model=AnalysisRequestView,
     summary="Ask for a QC-passed sample's VCF to be analysed (Lab technician, Interpreter). Synthetic data only until the DPDP decision",
     responses={
-        202: {"description": "Recorded and queued; the sender hands it to the service. A replayed Idempotency-Key returns the first answer"},
+        202: {
+            "description": "Recorded and queued; the sender hands it to the service. A replayed Idempotency-Key returns the first answer"
+        },
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
@@ -903,7 +914,9 @@ def _start_pipeline_run(dao: DataAccess, session: Session, sample_id: str, body:
     response_model=PipelineRunView,
     summary="Start analysis: run a QC-passed sample's sequencing files through the pipeline (Lab technician, Interpreter)",
     responses={
-        202: {"description": "Recorded and queued; the starter runs the pipeline. A replayed Idempotency-Key returns the first answer"},
+        202: {
+            "description": "Recorded and queued; the starter runs the pipeline. A replayed Idempotency-Key returns the first answer"
+        },
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},

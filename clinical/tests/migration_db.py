@@ -106,12 +106,52 @@ def scratch_database(prefix: str = "w126m") -> Iterator[str]:
     try:
         yield _swap_dbname(dsn, name)
     finally:
-        admin = psycopg.connect(dsn, autocommit=True, connect_timeout=10)
-        try:
-            with admin.cursor() as cur:
+        _drop_scratch_database(psycopg, dsn, name)
+
+
+# QA-F22: in a full shard, `DROP DATABASE ... WITH (FORCE)` twice waited more than 300 s with nothing to say what it waited on (the
+# same tests pass in under 2 s alone). The drop is now bounded, and when the bound is hit the sessions and locks on that database are
+# put in the failure, so the blocker is named.
+DROP_TIMEOUT = "60s"
+
+
+def _drop_scratch_database(psycopg, dsn: str, name: str) -> None:
+    admin = psycopg.connect(dsn, autocommit=True, connect_timeout=10)
+    try:
+        with admin.cursor() as cur:
+            cur.execute(f"SET lock_timeout = '{DROP_TIMEOUT}'")
+            cur.execute(f"SET statement_timeout = '{DROP_TIMEOUT}'")
+            try:
                 cur.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-        finally:
-            admin.close()
+            except (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable) as exc:
+                raise RuntimeError(
+                    f"DROP DATABASE {name} did not finish within {DROP_TIMEOUT}. {_blockers(cur, name)}"
+                ) from exc
+    finally:
+        admin.close()
+
+
+def _blockers(cur, name: str) -> str:
+    """The sessions connected to `name` and the locks on it, for the failure message. Never raises."""
+    try:
+        cur.execute("SET statement_timeout = '10s'")
+        cur.execute(
+            "SELECT pid, usename, application_name, state, wait_event_type, wait_event, backend_xid, left(query, 200) "
+            "FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
+            (name,),
+        )
+        sessions = cur.fetchall()
+        cur.execute(
+            "SELECT l.pid, l.locktype, l.mode, l.granted, a.datname, left(a.query, 200) FROM pg_locks l "
+            "LEFT JOIN pg_stat_activity a ON a.pid = l.pid "
+            "WHERE l.database = (SELECT oid FROM pg_database WHERE datname = %s) "
+            "   OR (l.locktype = 'object' AND l.objid = (SELECT oid FROM pg_database WHERE datname = %s))",
+            (name, name),
+        )
+        locks = cur.fetchall()
+        return f"Sessions on it (pid, user, app, state, wait type, wait event, xid, query): {sessions}. Locks: {locks}."
+    except Exception as exc:  # noqa: BLE001 - diagnostics must not hide the original failure
+        return f"(could not read pg_stat_activity / pg_locks: {type(exc).__name__})"
 
 
 @contextlib.contextmanager

@@ -12,6 +12,7 @@ from __future__ import annotations
 from fastapi import HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from clinical.body_reader import (  # noqa: F401  (re-exported: the body-limit route class lives in body_reader.py, see its docstring)
     DEFAULT_REQUEST_BODY_LIMIT_BYTES,
@@ -19,6 +20,22 @@ from clinical.body_reader import (  # noqa: F401  (re-exported: the body-limit r
     BoundedBodyRoute,
     request_body_limit_bytes,
 )
+
+
+class NoEchoValidationProblem(BaseModel):
+    """One entry of `NoEchoRoute`'s 422 for a malformed request: where and what kind, never the value."""
+
+    loc: list[str | int]
+    msg: str
+    type: str
+
+
+class UnprocessableResponse(BaseModel):
+    """The documented 422 of a `NoEchoRoute` route (QA-F08): the handler's own refusal is a string (`invalid_email`, ...), a malformed
+    request is the list `NoEchoRoute` writes. Declaring only `detail: str` made every malformed-request 422 contradict the contract."""
+
+    detail: str | list[NoEchoValidationProblem]
+
 
 class NoEchoRoute(BoundedBodyRoute):
     """
@@ -49,7 +66,9 @@ class NoEchoRoute(BoundedBodyRoute):
                     for error in exc.errors()[:20]
                 ]
                 response = JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": problems}, headers={"Cache-Control": "no-store"}
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    content={"detail": problems},
+                    headers={"Cache-Control": "no-store"},
                 )
             self.on_response(response)
             return response
@@ -81,3 +100,14 @@ class PrivateRoute(NoEchoRoute):
 
     def on_refusal(self, exc: HTTPException) -> None:
         exc.headers = {**(exc.headers or {}), **PRIVATE_RESPONSE_HEADERS}
+
+
+class StaffPrivateRoute(PrivateRoute):
+    """
+    The route class of the STAFF routers that answer with patient data (`/clinic`, `/lab`, `/review`, and the clinic's genome
+    routes): `PRIVATE_RESPONSE_HEADERS` on every answer and every refusal, as on the patient surface, so a patient's identity,
+    results or report never sits in a browser or intermediary cache (QA_REPORT.md QA-F10). It is `PrivateRoute` under the staff
+    name, so it also answers a malformed request with `NoEchoRoute`'s 422 (where and what kind, never the value sent), and it adds
+    no coroutine: `NoEchoRoute`'s wrapper stays the only one here. Only the caching rule; the other security headers stay the
+    reverse proxy's job (AUTH-11).
+    """

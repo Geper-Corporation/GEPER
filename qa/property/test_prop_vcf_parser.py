@@ -121,7 +121,6 @@ def test_V3_multiallelic_ad_is_indexed_by_original_alt_position(tmp_path):
     assert (vaf["alt_depth"], vaf["depth"]) == (30, 50)
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F06: negative AD / out-of-range or non-finite AF reported as a FOUND VAF")
 @settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
 @given(st.lists(st.integers(-5, 50), min_size=2, max_size=4), st.sampled_from(["AD", "AF"]), st.data())
 def test_V4_found_allele_fraction_is_a_number_in_0_1(tmp_path, depths, key, data):

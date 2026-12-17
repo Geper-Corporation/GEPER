@@ -725,6 +725,11 @@ jobs:
       - name: Run the QA clinical API probes
         run: python -m pytest qa/clinical_api -v -rs
 
+      # QA audit 2026-12-17 (QA_REPORT.md): every API operation, swept for cross-hospital and cross-patient reads with real
+      # sessions on this job's database. QA-F10 (no Cache-Control: no-store on staff reads of patient data) is a strict xfail.
+      - name: Run the QA authorisation matrix (cross-tenant / cross-patient)
+        run: python -m pytest qa/api_fuzz -v -rs
+
   # The on-site report store (CLINICAL_ARTIFACT_STORE=s3-compatible) against a REAL MinIO server, not an emulator. The script runs
   # MinIO as a local process (the pinned release from MinIO's download site with its SHA-256 checked, or built from MinIO's source at
   # that tag; MinIO no longer publishes public container images) with a self-signed certificate (the store refuses plain http),
@@ -801,6 +806,20 @@ jobs:
           python -m pytest -c pytest.ini
           ../qa/pipeline/test_qa_interpretation.py ../qa/pipeline/test_qa_report.py ../qa/pipeline/test_qa_recovery.py
           -v -rs
+
+      # QA audit 2026-12-17 (QA_REPORT.md): Hypothesis properties for contig naming, coordinates, normalisation, HGVS
+      # (cross-checked against biocommons/hgvs), VCF parsing, log privacy and the ACMG class boundaries. Derandomised
+      # (profile "audit"), so a failure reproduces. Confirmed defects are strict xfails naming the finding. hgvs needs
+      # psycopg2, which builds from source against libpq.
+      - name: Install the property-test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpq-dev
+          pip install "hypothesis==6.177.0" "hgvs==1.5.7"
+
+      - name: Run the QA property tests
+        working-directory: .
+        run: python -m pytest qa/property -p no:cacheprovider -v -rs
 
   shared-tests:
     name: shared/ pytest (process control)

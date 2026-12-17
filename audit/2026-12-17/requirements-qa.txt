@@ -1,0 +1,13 @@
+# QA-audit-only tools (2026-12-17 audit, audit/2026-12-17/README.md). Installed into the disposable QA container or a QA venv,
+# NEVER into the application's own requirement files. Unpinned on purpose: the versions that resolved for the audit run
+# are recorded in audit/2026-12-17/qa-tool-versions.txt.
+hypothesis
+pytest-cov
+pytest-timeout
+mutmut
+schemathesis
+locust
+playwright
+axe-playwright-python
+hgvs
+pysam

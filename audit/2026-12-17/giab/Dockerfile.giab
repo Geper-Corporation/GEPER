@@ -1,0 +1,6 @@
+# Audit STEP 6: the QA runner plus FreeBayes (the pipeline's only caller) and tabix. Build after geper-qa:<date>:
+#   docker build -f audit/2026-12-17/giab/Dockerfile.giab --build-arg BASE=geper-qa:2026-12-17 -t geper-qa-giab:2026-12-17 audit/2026-12-17/giab
+ARG BASE=geper-qa:2026-12-17
+FROM ${BASE}
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends freebayes tabix && rm -rf /var/lib/apt/lists/*

@@ -253,13 +253,13 @@ from clinical.data_access import (
     Session,
 )
 from clinical.endpoints import _get_data_access, _get_session
-from clinical.route_classes import BoundedBodyRoute
+from clinical.route_classes import StaffPrivateRoute
 
 # PREFIXED, so that every clinician-facing act is visibly so in the route
 # census and in any access log, and so that a reverse proxy or a future
 # network policy can speak about the whole surface in one rule. It is not an
 # authorisation statement -- see the module docstring.
-router = APIRouter(prefix="/clinic", tags=["clinic"], route_class=BoundedBodyRoute)
+router = APIRouter(prefix="/clinic", tags=["clinic"], route_class=StaffPrivateRoute)
 
 
 # ─── request and response models ─────────────────────────────────────────────

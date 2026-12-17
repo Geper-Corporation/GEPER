@@ -359,7 +359,7 @@ from clinical.data_access import (
     scrub_audit_details,
 )
 from clinical.endpoints import _get_data_access, _get_session, _request_scoped_data_access
-from clinical.route_classes import BoundedBodyRoute, NoEchoRoute
+from clinical.route_classes import BoundedBodyRoute, NoEchoRoute, UnprocessableResponse
 
 # PREFIXED, so that every administrative path is visibly administrative in
 # the route census and in any access log, and so that a reverse proxy or a
@@ -1760,7 +1760,7 @@ router.add_api_route(
             "description": "`organisation_not_active`: a pending or suspended organisation cannot be edited",
         },
         422: {
-            "model": ErrorResponse,
+            "model": UnprocessableResponse,
             "description": "A field outside the allow-list, an empty patch, or a value the database refused",
         },
     },
@@ -1878,7 +1878,7 @@ router.add_api_route(
             "description": "Not permitted, or `step_up_failed` (the caller's fresh `totp_code` is required for every change)",
         },
         422: {
-            "model": ErrorResponse,
+            "model": UnprocessableResponse,
             "description": "`below_clinical_floor`, `above_maximum`, `invalid_value`, or a malformed body",
         },
     },

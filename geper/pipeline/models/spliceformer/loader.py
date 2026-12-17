@@ -218,7 +218,9 @@ def load_checkpoint_into(model, checkpoint_path: Path, device) -> None:
     # PIPE-12: runs for a freshly downloaded checkpoint AND for one reused from the cache. `torch.load` unpickles, so the bytes
     # must be the pinned bytes first. A cached file that no longer matches raises here and is left in place for the operator.
     integrity.verify_file(checkpoint_path, checkpoint_artifact_id(Path(checkpoint_path).name))
-    state_dict = torch.load(str(checkpoint_path), map_location=device)
+    state_dict = torch.load(
+        str(checkpoint_path), map_location=device, weights_only=True
+    )  # QA-F02: tensors only, explicitly
     if all(key.startswith("module.") for key in state_dict):
         state_dict = {key[len("module.") :]: value for key, value in state_dict.items()}
     model.load_state_dict(state_dict)

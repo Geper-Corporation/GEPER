@@ -2280,11 +2280,11 @@ class TestEveryStaffRefusalIsOnePairOnEveryRouteIncludingLogout:
                 assert response.status_code == 200, (path, response.text)
                 assert set(response.json()) == {"items", "total", "limit", "offset"}, (path, response.text)
             elif path.endswith("/qc-corrections"):
-                # QA-BUG-010: the correction HISTORY of a sample is a list read, not a target lookup -- a sample that
-                # is not in the caller's organisation has no history here, so it answers 200 with an empty list and
-                # (like every cross-tenant read) never distinguishes "absent" from "someone else's".
-                assert response.status_code == 200, (path, response.text)
-                assert response.json() == [], (path, response.text)
+                # QA-BUG-010, then QA-F18: the correction history of a sample that is not in the caller's organisation is the
+                # same 404 as every other `/lab/samples/{id}` read (it was `200 []`), and still never distinguishes "absent"
+                # from "someone else's".
+                assert response.status_code == 404, (path, response.text)
+                assert response.json() == {"detail": "Not found."}, (path, response.text)
             elif path.endswith(("/analysis-requests", "/pipeline-runs", "/fastq-sets")):
                 # Staff UI route 4: analysis requests are read by Lab technician, Interpreter, Approver and Auditor; this caller
                 # (Administrator, Orderer) is authenticated with the wrong role -- the role 403, not the anonymous refusal.

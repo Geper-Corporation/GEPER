@@ -65,6 +65,7 @@ from Bio import SwissProt
 
 from config import CONFIG
 from pipeline.provenance import record_stale_fallback, write_dataset_provenance_sidecar
+from utils import safe_xml
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -123,7 +124,7 @@ def _discover_version(dir_url: str) -> Optional[str]:
             dir_url.rstrip("/") + "/RELEASE.metalink", timeout=CONFIG.uniprot.AUTO_FETCH_TIMEOUT_SECS
         )
         response.raise_for_status()
-        root = ET.fromstring(response.text)
+        root = safe_xml.fromstring(response.text)  # QA-F16: refuses entity declarations
         version_el = root.find("m:version", _METALINK_NS)
         return version_el.text.strip() if version_el is not None and version_el.text else None
     except (requests.RequestException, ET.ParseError) as exc:

@@ -741,13 +741,21 @@ def list_my_reports(
     response_model=PortalReportItem,
     summary="One RELEASED report of the authenticated patient's own (410 with the withdrawal or replaced notice once it is withdrawn or replaced)",
     responses={
+        # QA-F20: documented, not changed. Any id that is not one of the caller's own released reports (absent, malformed,
+        # another patient's, or own but not released) gets the same answer as an anonymous request, so nothing about it leaks.
+        401: {
+            "description": (
+                "Authentication failed, or the id is not one of the caller's own released reports: deliberately the same answer as an "
+                "anonymous request's, so a report's existence is never confirmed"
+            )
+        },
         410: {
             "model": Union[PortalWithdrawnReportItem, PortalReplacedReportItem],
             "description": (
                 "The report has been withdrawn and is no longer valid (the withdrawal notice), or it has been replaced by a corrected "
                 "version (the replaced notice, with the corrected version's id once it is released to the patient); nothing of the report"
             ),
-        }
+        },
     },
 )
 def get_my_report(

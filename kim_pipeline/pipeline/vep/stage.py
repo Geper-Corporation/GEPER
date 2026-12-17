@@ -83,51 +83,16 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from pipeline.fastq.errors import FastqPipelineError, _require, _run
+from pipeline.vep import csq
 
 logger = logging.getLogger("geper.pipeline.vep.stage")
 
 _STAGE = "vep_annotation"
 
-# Consequences ordered roughly by severity (most severe first)
-_SEVERITY_ORDER = [
-    "transcript_ablation",
-    "splice_acceptor_variant",
-    "splice_donor_variant",
-    "stop_gained",
-    "frameshift_variant",
-    "stop_lost",
-    "start_lost",
-    "transcript_amplification",
-    "inframe_insertion",
-    "inframe_deletion",
-    "missense_variant",
-    "protein_altering_variant",
-    "splice_region_variant",
-    "incomplete_terminal_codon_variant",
-    "start_retained_variant",
-    "stop_retained_variant",
-    "synonymous_variant",
-    "coding_sequence_variant",
-    "mature_miRNA_variant",
-    "5_prime_UTR_variant",
-    "3_prime_UTR_variant",
-    "non_coding_transcript_exon_variant",
-    "intron_variant",
-    "NMD_transcript_variant",
-    "non_coding_transcript_variant",
-    "upstream_gene_variant",
-    "downstream_gene_variant",
-    "TFBS_ablation",
-    "TFBS_amplification",
-    "TF_binding_site_variant",
-    "regulatory_region_ablation",
-    "regulatory_region_amplification",
-    "feature_elongation",
-    "regulatory_region_variant",
-    "feature_truncation",
-    "intergenic_variant",
-]
-_SEVERITY_RANK = {c: i for i, c in enumerate(_SEVERITY_ORDER)}
+# Ensembl's severity order and the CSQ entry selection live in pipeline/vep/csq.py (shared with the annotation stage); these
+# names are kept for callers that import them from here.
+_SEVERITY_ORDER = list(csq.SEVERITY_ORDER)
+_SEVERITY_RANK = csq.SEVERITY_RANK
 
 
 @dataclass
@@ -147,6 +112,12 @@ class VEPVariantAnnotation:
     revel_score: Optional[float] = None
     spliceai_score: Optional[float] = None
     am_pathogenicity: Optional[float] = None
+    # Which transcript the fields above describe (QA-F11): "mane_select", "canonical" or "most_severe" (pipeline/vep/csq.py).
+    transcript_basis: str = ""
+    # The most severe consequence on any transcript of this allele, and that transcript, kept apart from the reported one so a
+    # severe consequence on a non-MANE transcript stays visible.
+    most_severe_consequence: str = ""
+    most_severe_transcript_id: str = ""
 
 
 @dataclass
@@ -357,7 +328,7 @@ class VEPAnnotationStage:
                 )
 
                 if csq_fields:
-                    self._parse_csq(info, csq_fields, ann)
+                    self._parse_csq(info, csq_fields, ann, alts=alt_field.split(","))
 
                 variants.append(ann)
 
@@ -368,39 +339,20 @@ class VEPAnnotationStage:
         info: str,
         csq_fields: List[str],
         ann: VEPVariantAnnotation,
+        alts: Optional[List[str]] = None,
     ) -> None:
-        """Extract the most severe CSQ entry and populate *ann* in place."""
-        csq_raw = ""
-        for part in info.split(";"):
-            if part.startswith("CSQ="):
-                csq_raw = part[4:]
-                break
-        if not csq_raw:
-            return
-
-        # Each CSQ entry is pipe-delimited; multiple transcripts are comma-separated
-        best_rank = len(_SEVERITY_ORDER) + 1
-        best_entry: Dict[str, str] = {}
-
-        for entry_str in csq_raw.split(","):
-            values = entry_str.split("|")
-            entry: Dict[str, str] = {}
-            for i, val in enumerate(values):
-                if i < len(csq_fields):
-                    entry[csq_fields[i]] = val
-
-            # Determine rank by most-severe consequence term
-            consequences = entry.get("Consequence", "").split("&")
-            rank = min(
-                (_SEVERITY_RANK.get(c, len(_SEVERITY_ORDER)) for c in consequences),
-                default=len(_SEVERITY_ORDER),
-            )
-            if rank < best_rank:
-                best_rank = rank
-                best_entry = entry
-
+        """Populate *ann* in place from the CSQ entries of its own ALT: the MANE Select entry, else the canonical one, else the most
+        severe (pipeline/vep/csq.py); the most severe entry's consequence and transcript are recorded separately."""
+        entries = csq.entries_for_allele(
+            csq.parse_entries(info, csq_fields), ann.ref, alts or [ann.alt], ann.alt
+        )
+        best_entry, basis = csq.reported(entries)
         if not best_entry:
             return
+        ann.transcript_basis = basis
+        worst = csq.most_severe(entries) or {}
+        ann.most_severe_consequence = (worst.get("Consequence", "").split("&") or [""])[0]
+        ann.most_severe_transcript_id = worst.get("Feature", "") or ""
 
         # Pull consequence (first/most severe term)
         consequences = best_entry.get("Consequence", "").split("&")

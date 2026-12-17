@@ -100,6 +100,37 @@ The 332 bandit results, 33 semgrep results, 18 trivy misconfigurations, 10 trivy
 default-rule hits are each listed with file:line in [`audit/2026-12-17/STATIC_FINDINGS.md`](audit/2026-12-17/STATIC_FINDINGS.md).
 The triage of those not promoted to a finding is under [STEP 1](#step-1-static-analysis-and-scans).
 
+## Fix status
+
+Fixed on two branches after this report was written. The High findings are on `fix/qa-high-findings`, and everything else is on
+`fix/qa-smaller-findings`, which is stacked on it. The finding rows above are left as found. Where a fix changed behaviour, the
+audit test that recorded the defect (a strict xfail) now passes and has lost its marker.
+
+| ID | Status | What changed |
+|---|---|---|
+| QA-F01 | Fixed | Database image `pgvector/pgvector:0.8.7-pg16-bookworm@sha256:484e8380…` and Python base `python:3.12-slim-bookworm@sha256:44cf1793…` in compose, Dockerfiles and CI (trivy: pgvector CRITICAL 20 → 4, none of them in PostgreSQL; CVE-2026-31789 gone). Existing databases may need `ALTER EXTENSION vector UPDATE;`. |
+| QA-F05 | Fixed | The ClinVar, dbSNP and PS1/PM5 retry logs name only the exception type and HTTP status (`utils/ncbi_eutils.describe_request_error`), with no `exc_info`, so the URL carrying `api_key=`, `email=` and `term=` is never logged. Rotating the NCBI key, if logs were shipped anywhere, is an operator step. |
+| QA-F03 | Fixed | Minus-strand `c.` deletions and insertions are described as `del` / `ins` (H5 passes). |
+| QA-F06 | Fixed | A negative AD count, and a FORMAT/AF that is not finite or not within 0–1, give an ERROR VAF state. |
+| QA-F10 | Fixed | `StaffPrivateRoute` sends `Cache-Control: no-store` on every `/clinic`, `/lab` and `/review` answer, refusals included. The portal genome routes now use `PrivateRoute` (they were missed). The staff-portal nginx adds `no-store` to any API answer that has no Cache-Control. |
+| QA-F04 | Fixed | With the reference available (the normalisation stage), `to_hgvs_g` describes an indel at its HGVS 3' position and a repeat insertion as `dup`. Without a reference it keeps the VCF-position form. |
+| QA-F12 | Fixed | `geper/tests/test_acmg_class_boundaries.py` pins every class threshold (all net scores −12..14, each side of each boundary, mixed strengths). |
+| QA-F11 | Fixed | The VEP stage and the annotation stage report the MANE Select transcript, else the canonical one, else the most severe (`kim_pipeline/pipeline/vep/csq.py`). The most severe consequence is kept in its own field. |
+| QA-F02 | Partly fixed | Every `torch.load` now passes `weights_only=True` explicitly (the torch 2.7.1 default, now independent of the version). The torch and transformers upgrade is not done: it changes the pinned model stack (`requirements-model-stack.lock`), and checking it needs the model weights and a run of the model-backed tests, neither of which was available here. |
+| QA-F09 | Fixed | One normaliser, `geper/pipeline/contig_names.py`, used by all six sites. Lower-case names map correctly. |
+| QA-F07 | Fixed | Mitochondrial variants are written `NC_012920.1:m.` |
+| QA-F08 | Fixed | All 65 failures of the 2026-12-17 run are addressed by declarations, and no route answers differently. The 422s that answer both a string and a list declare `UnprocessableResponse`. FastAPI's body-parse 400 now carries `code: invalid_json` (so it matches the coded 400 models), and every route with a body declares it. The per-route 400/401/403/404/409/429/503 answers are listed in `clinical/openapi_contract.py`, where a test checks each entry against a mounted route. The inbox route's 400 is declared with the model it really sends. A full Schemathesis re-run is in the test notes of the fix PR. |
+| QA-F13 | Not changed (by design) | Founder decision AUTH-11 (`docs/DEPLOYMENT_SECURITY_HEADERS.md`): security headers are the reverse proxy's job, and the app sets only `Cache-Control`. The staff-portal proxy already sends them. The patient portal's production proxy must send `X-Content-Type-Options`, `Permissions-Policy` and a CSP header with `frame-ancestors 'none'`, which is a deployment check rather than a code change. |
+| QA-F14 | Fixed | The variant-calling stage retypes FreeBayes' FORMAT/GQ to `Integer` and rounds the values, before any derived file is written. |
+| QA-F19 | Fixed | CSQ entries are matched to their ALT through VEP's `Allele` field. A multi-ALT record whose CSQ has no `Allele` field gets no annotation rather than another allele's. |
+| QA-F21 | Fixed | The severity table follows Ensembl's current order and includes `splice_polypyrimidine_tract_variant`, `splice_donor_5th_base_variant`, `splice_donor_region_variant`, `coding_transcript_variant` and `sequence_variant`. |
+| QA-F22 | Fixed (diagnostics) | The scratch-database drop has a 60 s lock and statement timeout. When the timeout is hit, the failure lists the sessions and locks on that database. The underlying blocker is not yet identified. |
+| QA-F15 | Fixed for `variant_normalization.py` | `geper/tests/test_qa_f15_normalization_mutants.py` covers the named surviving mutants: the trim loops, the window length check, the backward-walk window start and the `max_shift_bp` boundary. The `_combine` boundary mutants are covered by QA-F12. A fresh mutmut run was not repeated. |
+| QA-F16 | Fixed | NCBI E-utilities, UniProt and Orphanet XML go through `geper/utils/safe_xml.py`, which refuses entity declarations (defusedxml's main protection, with no new dependency). The two other flagged sites are not parsing: `xml.sax.saxutils.escape` is output escaping, and `scripts/ci_shard.py` reads the CI's own JUnit files. |
+| QA-F17 | Not changed (by design) | The production clinical image (`clinical/Dockerfile.slim`) already runs as UID 10001. The main image stays root by default so the documented `docker run` modes keep working, and `docker-compose.processing.yml` selects UID 10002 (see the Dockerfile's VF-16 note). `clinical/Dockerfile` is superseded and CI checks that it refuses to build. `:latest` there is `ARG BASE_IMAGE=geper:latest`, the image built locally in the previous step, which has no registry digest to pin. `deployment/hyena-dna/Dockerfile` is vendored upstream code. |
+| QA-F18 | Fixed | Another organisation's sample, or one that does not exist, gets the same 404 as `GET /lab/samples/{id}`. |
+| QA-F20 | Fixed | The deliberate anonymous-looking 401 is in the route's documented responses. The behaviour is unchanged, and M5 now checks the declaration. |
+
 ## What passed
 
 ### STEP 1: static analysis and scans

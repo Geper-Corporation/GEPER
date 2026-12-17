@@ -115,9 +115,9 @@ from clinical.data_access import (
 from clinical.endpoints import _get_data_access, _get_session
 from clinical import idempotency
 from clinical.final_report import FinalReportRendererUnavailable, FinalReportRenderFailed
-from clinical.route_classes import BoundedBodyRoute
+from clinical.route_classes import StaffPrivateRoute
 
-router = APIRouter(prefix="/review", tags=["review"], route_class=BoundedBodyRoute)
+router = APIRouter(prefix="/review", tags=["review"], route_class=StaffPrivateRoute)
 
 
 # ─── request and response models ─────────────────────────────────────────────
@@ -1730,7 +1730,10 @@ def list_data_principal_requests(
 @router.get(
     "/data-principal-requests/inbox",
     summary="Staff inbox: open requests of one kind (default patient cancel requests) with what needs attention; sends nothing (Legal and Privacy, Administrator, Auditor)",
-    responses={**_COMMON, 400: {"model": CodedErrorResponse, "description": "Unknown kind"}},
+    responses={
+        **_COMMON,
+        400: {"model": ErrorResponse, "description": "Unknown kind"},
+    },  # QA-F08: `_bad_request` sends no `code`
 )
 def data_principal_request_inbox(
     kind: str = "order_cancellation",

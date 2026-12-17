@@ -26,6 +26,7 @@ from geper.pipeline.fastq.pipeline import FastqPipelineError, _run
 from shared.process_control import spawn_tracked, kill_process_tree_now
 
 from . import freebayes_runner
+from .vcf_conform import conform_gq_to_integer
 from .filtering import FilterThresholds, apply_pass_filter
 from .tool_versions import stamp_tool_versions
 from .vcf_validation import read_fai_lengths, validate_caller_vcf
@@ -212,6 +213,14 @@ class VariantCallingStage:
         # VCF is valid; a missing/truncated/foreign-sample file raises here and the stage never reports completion.
         contigs = read_fai_lengths(reference_fasta)
         validate_caller_vcf(raw_vcf_path, sample_id, contigs, stage="variant_calling.freebayes")
+        # QA-F14: FreeBayes declares GQ as Float; the VCF spec reserves it as Integer. Fixed once here, so every file derived from
+        # the raw calls (normalised, filtered, stamped) is valid for strict consumers.
+        if conform_gq_to_integer(raw_vcf_path):
+            logger.info(
+                "[%s] FORMAT/GQ retyped Float -> Integer (values rounded) in %s",
+                sample_id,
+                raw_vcf_path,
+            )
 
         # FIX 2: bcftools norm — left-align and right-trim indels before annotation.
         # This ensures canonical indel representation so ClinVar, gnomAD, and PGx

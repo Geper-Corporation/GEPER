@@ -118,8 +118,10 @@ _REFSEQ_CHROM_ACCESSIONS: Dict[str, Dict[str, str]] = {
 
 
 def _strip_chr(chrom: str) -> str:
-    normalized = chrom.replace("chr", "").replace("Chr", "").replace("CHR", "")
-    return "MT" if normalized in ("M", "mt", "Mt") else normalized
+    """`chr17` -> `17`, `chrx` -> `X`, every mitochondrial spelling -> `MT` (pipeline/contig_names.py, QA-F09)."""
+    from pipeline.contig_names import canonical_contig
+
+    return canonical_contig(chrom)
 
 
 # The rCRS mitochondrial accession every build maps "MT" to in
@@ -201,12 +203,86 @@ def refseq_chrom_accession(chrom: str, assembly: str) -> Optional[str]:
     return _REFSEQ_CHROM_ACCESSIONS.get(assembly, {}).get(_strip_chr(chrom))
 
 
-def to_hgvs_g(chrom: str, pos: int, ref: str, alt: str, assembly: str = "GRCh38") -> Optional[str]:
-    """Genomic HGVS notation, e.g. 'NC_000017.11:g.43106487T>G'. None if `assembly`/`chrom` has no known RefSeq accession."""
+def to_hgvs_g(
+    chrom: str,
+    pos: int,
+    ref: str,
+    alt: str,
+    assembly: str = "GRCh38",
+    fetch_sequence: Optional[Callable[[str, int, int], str]] = None,
+    max_shift_bp: int = 200,
+) -> Optional[str]:
+    """
+    Genomic HGVS notation, e.g. 'NC_000017.11:g.43106487T>G', or 'NC_012920.1:m.8993T>G' for the mitochondrial genome (HGVS's
+    `m.` prefix, QA-F07). None if `assembly`/`chrom` has no known RefSeq accession.
+
+    With `fetch_sequence(chrom, start, end)` (1-based, inclusive), a deletion or insertion is described at its most 3' position
+    (the HGVS 3' rule) and an insertion that copies the bases just 5' of it as a `dup` (QA-F04): VCF left-aligns indels, HGVS
+    right-aligns them, so `GCA>G` in `GCACACAT` is `g.6_7del`, not `g.2_3del`. Without a fetcher, or when the reference cannot be
+    read within `max_shift_bp`, the VCF-position description is returned unchanged (it names the same change).
+    """
     accession = refseq_chrom_accession(chrom, assembly)
     if accession is None:
         return None
-    return f"{accession}:g.{_format_variant_description(pos, ref.upper(), alt.upper())}"
+    ref, alt = ref.upper(), alt.upper()
+    kind = "m" if is_mitochondrial_chrom(chrom) else "g"
+    description = None
+    if fetch_sequence is not None:
+        description = _three_prime_indel_description(chrom, pos, ref, alt, fetch_sequence, max_shift_bp)
+    return f"{accession}:{kind}.{description or _format_variant_description(pos, ref, alt)}"
+
+
+def _three_prime_indel_description(
+    chrom: str, pos: int, ref: str, alt: str, fetch_sequence: Callable[[str, int, int], str], max_shift_bp: int
+) -> Optional[str]:
+    """del / ins / dup at the 3'-most equivalent position (QA-F04), or None for anything that is not a VCF-anchored indel or
+    when the reference cannot be read far enough. Only shifts right, so a left-aligned or an unaligned record gives the same."""
+    if len(alt) < len(ref) and ref.startswith(alt):
+        deleted, start = ref[len(alt) :], pos + len(alt)  # deleted bases occupy start .. start+len-1
+        inserted = None
+    elif len(alt) > len(ref) and alt.startswith(ref):
+        inserted, start = alt[len(ref) :], pos + len(ref)  # inserted before `start` (after start-1)
+        deleted = None
+    else:
+        return None
+    size = len(deleted or inserted)
+    requested = size + max_shift_bp + 1
+    try:
+        window = fetch_sequence(chrom, start, start + requested - 1).upper()
+    except Exception:  # noqa: BLE001 - a reference read failure falls back to the VCF-position description
+        return None
+    if not isinstance(window, str) or not window:
+        return None
+    # A short read means the contig ended inside the window: sliding stops there legitimately. A full window that is used up
+    # means the repeat runs past `max_shift_bp`, and the 3'-most position is not known.
+    at_contig_end = len(window) < requested
+    if deleted is not None:
+        # Slide while the base after the deleted run equals its first base; `window[i]` is the reference at start+i.
+        shift, unit = 0, deleted
+        while shift + size < len(window) and window[shift + size] == unit[0]:
+            unit = unit[1:] + unit[0]
+            shift += 1
+        if shift + size >= len(window) and not at_contig_end:
+            return None  # ran off the fetched window: not provably 3'-most
+        s = start + shift
+        e = s + size - 1
+        return f"{s}del" if s == e else f"{s}_{e}del"
+    shift, unit = 0, inserted
+    while shift < len(window) and window[shift] == unit[0]:
+        unit = unit[1:] + unit[0]
+        shift += 1
+    if shift >= len(window) and not at_contig_end:
+        return None
+    left = start + shift - 1  # the insertion now sits between `left` and `left + 1`
+    if left - size + 1 >= 1:
+        try:
+            before = fetch_sequence(chrom, left - size + 1, left)
+        except Exception:  # noqa: BLE001
+            before = ""
+        before = before.upper() if isinstance(before, str) else ""
+        if before == unit:
+            return f"{left}dup" if size == 1 else f"{left - size + 1}_{left}dup"
+    return f"{left}_{left + 1}ins{unit}"
 
 
 # ---------------------------------------------------------------------------

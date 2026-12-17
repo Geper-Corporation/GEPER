@@ -6,6 +6,14 @@
 # it only to the exact host that set it, and the API refuses state-changing requests whose Origin is not its own (ONB-64). A portal
 # on any other host or port could not sign in.
 
+# The API's answers carry patient data, so the proxy makes every one of them `Cache-Control: no-store` (docs/DEPLOYMENT_SECURITY_HEADERS.md),
+# except where the API set a Cache-Control of its own (its `no-store` routes, and the staff directory's short public cache). An empty
+# value makes add_header send nothing, so the API's own header is never doubled or overridden. QA_REPORT.md QA-F10.
+map $upstream_http_cache_control $geper_api_cache_control {
+    ""      "no-store";
+    default "";
+}
+
 # Anything that does not name the public host is dropped: the API does not check Host itself.
 server {
     listen 8080 default_server;
@@ -70,6 +78,7 @@ server {
     # ── everything else is the clinical API, unchanged (patient portal, probes and all staff routes)
     location / {
         include /etc/nginx/conf.d/security-headers.inc;
+        add_header Cache-Control $geper_api_cache_control always;
         proxy_pass http://clinical-api:8000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;

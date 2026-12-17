@@ -41,8 +41,9 @@ ACC = "NC_000001.11"  # what to_hgvs_g maps chromosome "1" to on GRCh38
 
 
 def _normalized_g(ref_seq: str, pos: int, ref: str, alt: str) -> str:
-    n = normalize_variant("1", pos, ref, alt, fetch_sequence=lambda c, s, e: ref_seq[s - 1 : e])
-    out = to_hgvs_g("1", n.pos, n.ref, n.alt, assembly="GRCh38")
+    fetch = lambda c, s, e: ref_seq[max(s, 1) - 1 : e]  # noqa: E731
+    n = normalize_variant("1", pos, ref, alt, fetch_sequence=fetch)
+    out = to_hgvs_g("1", n.pos, n.ref, n.alt, assembly="GRCh38", fetch_sequence=fetch)
     assert out is not None and out.startswith(ACC + ":g.")
     return out.split(":g.", 1)[1]
 
@@ -65,11 +66,6 @@ def test_H2_biocommons_hgvs_parses_every_g_string_with_the_same_edit_type(case):
     assert str(var) == f"{ACC}:g.{desc}", "biocommons/hgvs re-formats the string differently"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="QA-F04: indels are described at the VCF left-aligned (5') position and insertions of a repeat unit as ins, "
-    "not at the HGVS 3' position / as dup",
-)
 @given(indel_cases())
 def test_H3_indel_description_follows_hgvs_3prime_rule_and_dup(case):
     ref_seq, haplotype, leftmost, record = case
@@ -80,21 +76,20 @@ def test_H3_indel_description_follows_hgvs_3prime_rule_and_dup(case):
 
 def test_H3_concrete_example_deletion_in_a_dinucleotide_repeat():
     """A worked example for the report: deleting one CA unit from ...G CACACA T... A VCF caller emits POS=1 'GCA'>'G'
-    (left-aligned). HGVS describes the most 3' copy: g.6_7del. GEPER writes g.2_3del. Both mean the same haplotype."""
+    (left-aligned). HGVS describes the most 3' copy: g.6_7del (GEPER wrote g.2_3del until QA-F04 was fixed)."""
     ref_seq = "GCACACAT"
-    assert _normalized_g(ref_seq, 1, "GCA", "G") == "2_3del"
+    assert _normalized_g(ref_seq, 1, "GCA", "G") == "6_7del"
     assert hgvs_g_expected(ref_seq, apply_hgvs_g(ref_seq, "2_3del"), "del", 2) == "6_7del"
 
 
 def test_H3_concrete_example_insertion_that_is_a_duplication():
-    """Inserting one extra CA into ...G CACA T...: HGVS says g.4_5dup (the 3'-most CA, duplicated). GEPER writes an
-    insertion at the left end."""
+    """Inserting one extra CA into ...G CACA T...: HGVS says g.4_5dup (the 3'-most CA, duplicated). GEPER wrote
+    g.1_2insCA until QA-F04 was fixed."""
     ref_seq = "GCACAT"
-    assert _normalized_g(ref_seq, 1, "G", "GCA") == "1_2insCA"
+    assert _normalized_g(ref_seq, 1, "G", "GCA") == "4_5dup"
     assert hgvs_g_expected(ref_seq, "GCACACAT", "ins", 2) == "4_5dup"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F07: mitochondrial variants are written as NC_012920.1:g., HGVS requires m.")
 @pytest.mark.parametrize("chrom", ["MT", "chrM", "M"])
 def test_H4_mitochondrial_variants_use_m_prefix(chrom):
     assert is_mitochondrial_chrom(chrom)

@@ -277,12 +277,10 @@ def test_M3_patient_and_staff_cookies_do_not_cross_surfaces(env, make_client, wo
     assert not bad, "\n".join(bad)
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F10: staff reads of patient data carry no Cache-Control: no-store")
 def test_M4_staff_responses_that_carry_patient_data_are_not_cacheable(env, make_client, world):
     """Patient-portal routes send `Cache-Control: no-store` (clinical/route_classes.py::PrivateRoute). This checks the STAFF
-    reads that return the same patient's identity, results and report document. The deployment's nginx
-    (deployment/staff-portal/templates/staff-portal.conf.template, `location /`) adds security headers but no Cache-Control,
-    so the API's own header is the only one these responses get."""
+    reads that return the same patient's identity, results and report document (QA-F10, fixed by
+    clinical/route_classes.py::StaffPrivateRoute; the staff-portal nginx adds `no-store` as a second layer)."""
     ids = world["a_ids"]
     staff = logged_in(env, make_client, world["a_staff"][1], world["a_staff"][2], ip="203.0.113.26")
     cacheable = {}
@@ -305,7 +303,7 @@ def test_M5_a_refused_report_id_gets_the_one_anonymous_refusal_and_the_session_l
     documented responses. clinical/portal_endpoints.py:765-785 says this is deliberate: every refusal on the route
     (malformed id, unknown id, another patient's, the caller's own UNRELEASED report) is the same anonymous 401, so the
     answer never reveals that an unreleased report exists. This pins that design: one byte-identical refusal for every kind
-    of id, and the session still valid afterwards. Only the OpenAPI declaration is missing (QA-F20)."""
+    of id, and the session still valid afterwards. The OpenAPI declaration of that 401 was missing (QA-F20); it is now checked too."""
     # Bob (same hospital) asks; Alice's real report id is one of the refused ids
     p = _portal_client(env, make_client, world["a"].org, world["a_patients"]["bob"]["email"])
     paths = [
@@ -320,3 +318,7 @@ def test_M5_a_refused_report_id_gets_the_one_anonymous_refusal_and_the_session_l
     assert p.get("/portal/me").status_code == 200
     for path, r in answers.items():
         assert (r.status_code, r.content) == (anonymous.status_code, anonymous.content), path
+    declared = p.app.openapi()["paths"]["/portal/me/reports/{report_id}"]["get"]["responses"]
+    assert str(anonymous.status_code) in declared, (
+        f"QA-F20: {anonymous.status_code} is not a documented response: {sorted(declared)}"
+    )

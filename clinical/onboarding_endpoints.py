@@ -64,7 +64,7 @@ from clinical.data_access import (
     invitation_step_up_purpose,
 )
 from clinical.endpoints import _get_data_access, _get_session
-from clinical.route_classes import NoEchoRoute
+from clinical.route_classes import NoEchoRoute, UnprocessableResponse
 
 # The same prefix as the rest of the administrative surface (visible in a census and in an access log); `NoEchoRoute` so that a malformed request
 # is answered WITHOUT echoing what it carried (see auth_endpoints.py).
@@ -257,7 +257,7 @@ def _refusal(exc: Exception) -> HTTPException:
             "description": "`invitation_already_pending`, `user_email_in_use` or `organisation_not_active`",
         },
         422: {
-            "model": ErrorResponse,
+            "model": UnprocessableResponse,
             "description": "`invalid_email`, `invalid_role`, `approver_basis_required`, `approver_basis_not_applicable`, `invalid_expiry`",
         },
     },
@@ -384,7 +384,7 @@ def revoke_invitation(
             "model": ErrorResponse,
             "description": "`invitation_not_open` (accepted or revoked) or `organisation_not_active`",
         },
-        422: {"model": ErrorResponse, "description": "`invalid_expiry`"},
+        422: {"model": UnprocessableResponse, "description": "`invalid_expiry`"},
     },
 )
 def resend_invitation(
@@ -473,7 +473,7 @@ def create_password_reset_invitation(
             "model": ErrorResponse,
             "description": "`registration_number_in_use`: another account of this organisation holds it",
         },
-        422: {"model": ErrorResponse, "description": "A blank or over-long value"},
+        422: {"model": UnprocessableResponse, "description": "A blank or over-long value"},
     },
 )
 def set_clinician_identity(

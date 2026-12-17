@@ -87,8 +87,9 @@ def canonical_build(assembly: Optional[str]) -> str:
 
 def bare_chrom(chrom: str) -> str:
     """'chr17' -> '17'; every mitochondrial spelling -> 'MT' (the convention every client here already uses)."""
-    bare = chrom[3:] if chrom.lower().startswith("chr") else chrom
-    return "MT" if bare.upper() in ("M", "MT") else bare
+    from pipeline.contig_names import canonical_contig  # QA-F09: chrx / x were left lower-case
+
+    return canonical_contig(chrom)
 
 
 def _parse_date(value: Any, what: str) -> _dt.date:

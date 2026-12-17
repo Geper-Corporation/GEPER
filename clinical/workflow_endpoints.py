@@ -245,13 +245,13 @@ from clinical.data_access import (
     Session,
 )
 from clinical.endpoints import _get_data_access, _get_session
-from clinical.route_classes import BoundedBodyRoute
+from clinical.route_classes import StaffPrivateRoute
 
 # PREFIXED, so that every bench operation is visibly laboratory-operational in
 # the route census and in any access log, and so that a reverse proxy or a
 # future network policy can speak about the whole surface in one rule. It is
 # not an authorisation statement -- see the module docstring.
-router = APIRouter(prefix="/lab", tags=["laboratory"], route_class=BoundedBodyRoute)
+router = APIRouter(prefix="/lab", tags=["laboratory"], route_class=StaffPrivateRoute)
 
 
 # ─── request and response models ─────────────────────────────────────────────
@@ -547,6 +547,11 @@ def decide_qc_correction(
 @router.get(
     "/samples/{sample_id}/qc-corrections",
     summary="The correction history of one sample of the caller's organisation (staff)",
+    responses={
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
+    },
 )
 def list_qc_corrections(
     sample_id: str,
@@ -558,6 +563,8 @@ def list_qc_corrections(
         rows = dao.list_qc_corrections(session, target)
     except AuthorizationError:
         raise _forbidden()
+    except NotFoundError:
+        raise _not_found()  # QA-F18: was 200 [] for another organisation's or a non-existent sample
     return [
         {k: (str(v) if k == "request_id" else (v.isoformat() if hasattr(v, "isoformat") else v)) for k, v in r.items()}
         for r in rows

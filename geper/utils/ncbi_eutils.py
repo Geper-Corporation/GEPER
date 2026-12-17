@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional
 
+from utils import safe_xml
 from utils.exceptions import ExternalAPIError
 from utils.logger import get_logger
 
@@ -153,7 +154,7 @@ def parse_vcv_submitters(xml_text: str) -> Dict[str, List[Dict[str, Optional[str
     path.
     """
     try:
-        root = ET.fromstring(xml_text)
+        root = safe_xml.fromstring(xml_text)  # QA-F16: refuses entity declarations
     except ET.ParseError:
         return {}
 

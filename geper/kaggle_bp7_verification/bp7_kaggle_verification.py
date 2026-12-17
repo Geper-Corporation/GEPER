@@ -510,7 +510,7 @@ def download_file(url: str, dest_path: Path) -> Path:
 print("Loading real SpliceFormer checkpoint (official v1.0.0 release, replicate 0) ...")
 spliceformer_model = SpliceFormer(SPLICEFORMER_CL_MAX, **SPLICEFORMER_MODEL_KWARGS)
 ckpt_path = download_file(SPLICEFORMER_URL, Path("/kaggle/working/weights/spliceformer") / SPLICEFORMER_CHECKPOINT)
-state_dict = torch.load(str(ckpt_path), map_location=DEVICE)
+state_dict = torch.load(str(ckpt_path), map_location=DEVICE, weights_only=True)  # QA-F02
 if all(k.startswith("module.") for k in state_dict):
     state_dict = {k[len("module.") :]: v for k, v in state_dict.items()}
 spliceformer_model.load_state_dict(state_dict)

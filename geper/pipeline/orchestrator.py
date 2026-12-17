@@ -3337,6 +3337,9 @@ class GeperPipeline:
                 normalized.ref,
                 normalized.alt,
                 assembly=self.sequence_context_gen.assembly or "GRCh38",
+                # QA-F04: with the reference, indels are described at the HGVS 3' position and repeat insertions as dup.
+                fetch_sequence=fetch_sequence,
+                max_shift_bp=CONFIG.normalization.LEFT_ALIGN_MAX_SHIFT_BP,
             )
             return {"skipped": False, "normalized": normalized.to_dict(), "hgvs_g": hgvs_g, "hgvs_c": None}
         except Exception as exc:  # noqa: BLE001 - final defense-in-depth

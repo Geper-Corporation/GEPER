@@ -11,11 +11,11 @@ dependency, never by middleware**:
 
 | Service | Responses that carry `Cache-Control: no-store` from the application |
 |---|---|
-| tenant (`clinical.app:app`) | every response of `POST /auth/activate/inspect`, `/begin`, `/complete` and `POST /auth/password-reset/complete` (success and refusal); the success of `POST /admin/invitations`, `POST /admin/invitations/{id}/resend` and `POST /admin/users/{id}/password-reset-invitation` (the one-time `activation_token`); the `409 organisation_choice_required` of `POST /auth/login`; and, from earlier work, the final-report downloads and the retracted-report audit copy under `/review/reports/{id}/...`; and the malformed-request `422` of every router that uses `clinical.route_classes.NoEchoRoute` (the auth, token, onboarding and `/admin` routers: the body is not echoed and the answer is `no-store`) |
+| tenant (`clinical.app:app`) | every response of `POST /auth/activate/inspect`, `/begin`, `/complete` and `POST /auth/password-reset/complete` (success and refusal); the success of `POST /admin/invitations`, `POST /admin/invitations/{id}/resend` and `POST /admin/users/{id}/password-reset-invitation` (the one-time `activation_token`); the `409 organisation_choice_required` of `POST /auth/login`; and, from earlier work, the final-report downloads and the retracted-report audit copy under `/review/reports/{id}/...`; and the malformed-request `422` of every router that uses `clinical.route_classes.NoEchoRoute` (the auth, token, onboarding and `/admin` routers: the body is not echoed and the answer is `no-store`); every answer, refusals included, of the patient portal (`PrivateRoute`, `/portal/*` and `/portal/me/genome/*`) and of the staff routers that return patient data (`StaffPrivateRoute`: `/clinic/*`, `/lab/*`, `/review/*`; QA-F10) |
 | platform (`clinical.platform_app:app`) | every response of every `/platform/*` route, errors included (a router dependency plus handlers for the `401`/`404`/`422` that FastAPI builds itself). `/healthz` and `/readyz` carry none |
 
-This is **not** a substitute for the proxy: every other tenant response (patient data, orders, the audit trail) carries no cache header
-from the application, and none of `X-Content-Type-Options`, `Strict-Transport-Security` or `X-Frame-Options` is set by it anywhere.
+This is **not** a substitute for the proxy: every other tenant response (the audit trail, administration, order exceptions) carries no
+cache header from the application, and none of `X-Content-Type-Options`, `Strict-Transport-Security` or `X-Frame-Options` is set by it anywhere.
 The proxy must still add all four to **every** response. Where the proxy adds `Cache-Control: no-store` to a response that already
 has it, the client sees the value twice; use `proxy_hide_header Cache-Control;` (nginx) before `add_header` to keep one.
 

@@ -240,7 +240,8 @@ class TestRolesAndTenants:
             dao.request_qc_correction(world["b"]["labtech"], failed, "cross-tenant")
         with pytest.raises(NotFoundError):
             dao.decide_qc_correction(world["b"]["approver"], request, "approved", "cross-tenant")
-        assert dao.list_qc_corrections(world["b"]["labtech"], failed) == []
+        with pytest.raises(NotFoundError):  # QA-F18: another organisation's sample is not found, not an empty history
+            dao.list_qc_corrections(world["b"]["labtech"], failed)
         assert _sample(dao, world["a"]["labtech"], failed)["qc_status"] == "failed"
 
     def test_the_history_is_staff_readable_only(self, world, dao, failed):
@@ -283,6 +284,14 @@ class TestOverHttp:
         listing = client.get(f"/lab/samples/{failed}/qc-corrections", cookies=_cookie(client, world, "labtech"))
         assert listing.status_code == 200 and listing.json()[0]["decision"] == "approved"
         assert _sample(dao, world["a"]["labtech"], failed)["qc_status"] == "passed"
+
+    def test_another_organisations_or_an_unknown_sample_is_404_like_its_siblings(self, client, world, failed):
+        """QA-F18: hospital B asking for hospital A's real sample id, and anyone asking for a sample that does not exist, get the same
+        404 as `GET /lab/samples/{id}`, not `200 []`."""
+        cross = client.get(f"/lab/samples/{failed}/qc-corrections", cookies=_cookie(client, world, "labtech", "b"))
+        unknown = client.get(f"/lab/samples/{uuid.uuid4()}/qc-corrections", cookies=_cookie(client, world, "labtech"))
+        assert (cross.status_code, unknown.status_code) == (404, 404), (cross.text, unknown.text)
+        assert cross.json() == unknown.json()
 
     def test_one_person_holding_both_roles_cannot_close_their_own_request_over_http(
         self, client, world, dao, conn, failed

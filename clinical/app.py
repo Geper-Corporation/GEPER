@@ -644,3 +644,10 @@ def _not_ready(reason: str, detail: str) -> JSONResponse:
         status_code=503,
         content={"status": "not_ready", "reason": reason, "detail": detail},
     )
+
+
+# QA-F08: declare the answers the routes give that they did not document (FastAPI's body-parse 400, now with `code`,
+# and the per-route statuses in clinical/openapi_contract.py). Last, so every route above is mounted. Declarations only.
+from clinical import openapi_contract  # noqa: E402
+
+openapi_contract.apply(app)

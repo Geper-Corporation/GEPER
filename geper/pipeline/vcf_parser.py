@@ -11,6 +11,7 @@ CHROM  POS  ID  REF  ALT  QUAL  FILTER  INFO  [FORMAT  SAMPLE...]
 """
 
 import gzip
+import math
 import re
 import sys
 import zlib
@@ -273,6 +274,14 @@ def _sample_allele_fraction(
                 reason=f"FORMAT/AD value {raw_ad!r} is not a comma-separated list of integers.",
                 dp=dp,
             )
+        if any(x < 0 for x in ad):
+            # QA-F06: a read count cannot be negative. Without this, AD=10,-5 gave a VAF of -1.0 and AD=-5,10 gave 2.0,
+            # both reported as FOUND and carried into the report's VAF and low-VAF wording.
+            return _vaf_state(
+                StageStatus.ERROR,
+                reason=f"FORMAT/AD value {raw_ad!r} has a negative read count.",
+                dp=dp,
+            )
         if alt_index >= len(ad):
             return _vaf_state(
                 StageStatus.ERROR,
@@ -325,6 +334,13 @@ def _sample_allele_fraction(
             return _vaf_state(
                 StageStatus.ERROR,
                 reason=f"FORMAT/AF value {af_values[alt_index - 1]!r} is not a number.",
+                dp=dp,
+            )
+        if not math.isfinite(af) or not 0.0 <= af <= 1.0:
+            # QA-F06: an allele fraction is a proportion. 1.7, -0.2, nan and inf were accepted as FOUND.
+            return _vaf_state(
+                StageStatus.ERROR,
+                reason=f"FORMAT/AF value {af_values[alt_index - 1]!r} is not a fraction between 0 and 1.",
                 dp=dp,
             )
         return _vaf_state(StageStatus.FOUND, value=af, source="format_af", dp=dp)

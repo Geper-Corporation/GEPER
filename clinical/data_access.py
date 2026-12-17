@@ -9515,8 +9515,16 @@ class DataAccess:
     )
     @transactional
     def list_qc_corrections(self, session: Session, sample_id: uuid.UUID) -> list[dict[str, Any]]:
-        """QA-BUG-010: the correction history of one sample of the caller's organisation, oldest first (requests with their decisions, if any)."""
+        """QA-BUG-010: the correction history of one sample of the caller's organisation, oldest first (requests with their decisions, if any).
+
+        NotFoundError when the sample is not one of the caller's organisation's (QA-F18): absent and another organisation's look the
+        same, as on every other `/lab/samples/{id}` read, instead of an empty history that reads as "this sample has none"."""
         self._require_any_role(session, STAFF_SAMPLE_READ_ROLES)
+        if (
+            self._query_one("SELECT 1 FROM samples WHERE sample_id = %s AND org_id = %s", (sample_id, session.org_id))
+            is None
+        ):
+            raise NotFoundError("Sample not found.")
         rows = self._query(
             "SELECT q.request_id, q.original_qc_reason, q.original_recorded_at, q.reason, q.requested_at, "
             "       d.decision, d.reason, d.decided_at "

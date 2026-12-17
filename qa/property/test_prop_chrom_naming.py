@@ -83,26 +83,9 @@ def test_C1_real_world_spellings_map_to_the_resource_convention(fn, style, conti
         assert fn(spelling) == _expected(style, contig), f"{spelling!r}"
 
 
-# Observed failures (QA-F09). Each pair is marked strict-xfail at run time, so a fix turns it into an XPASS failure
-# and the entry must be removed. Keyed by the pytest id of the helper.
-KNOWN_C2_FAILURES = {
-    ("pipeline.hgvs_utils._strip_chr", "X"),
-    ("pipeline.hgvs_utils._strip_chr", "Y"),
-    ("pipeline.hgvs_utils._strip_chr", "M"),
-    ("ensembl.provider._normalize_chrom", "X"),
-    ("ensembl.provider._normalize_chrom", "Y"),
-    ("ensembl.provider._normalize_chrom", "M"),
-    ("pipeline.sequence_context.SequenceContextGenerator._normalize_chrom", "X"),
-    ("pipeline.sequence_context.SequenceContextGenerator._normalize_chrom", "Y"),
-    ("pipeline.offline_bundle.bare_chrom", "X"),
-    ("pipeline.offline_bundle.bare_chrom", "Y"),
-    ("conservation.utils.normalize_chrom", "X"),
-    ("conservation.utils.normalize_chrom", "Y"),
-    # needs torch, so only observed in the Linux container run
-    ("models.alphamissense._normalize_chrom_for_catalogue", "X"),
-    ("models.alphamissense._normalize_chrom_for_catalogue", "Y"),
-    ("models.alphamissense._normalize_chrom_for_catalogue", "M"),
-}
+# QA-F09 (lower-case contigs not normalised) is fixed: every helper below uses pipeline/contig_names.py. The set stays so a
+# future regression can be recorded the same way (helper id, contig); it is empty now.
+KNOWN_C2_FAILURES: set = set()
 
 
 @pytest.mark.parametrize("fn,style", _helper_params())

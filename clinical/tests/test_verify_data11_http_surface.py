@@ -522,6 +522,13 @@ class TestResponseHeaders:
             "the patient routes no longer carry Cache-Control: no-store (or this census no longer reaches them)"
         )
         allowed += patient_answers
+        # QA-F10: the STAFF routers that answer with patient data use `StaffPrivateRoute`, which sets the same one header on every answer.
+        staff_patient_data = ("/clinic/", "/lab/", "/review/")
+        staff_answers = [w for w in with_headers if w[1].startswith(staff_patient_data) and w[3] == ["cache-control"]]
+        assert staff_answers, (
+            "the staff patient-data routes no longer carry Cache-Control: no-store (or this census no longer reaches them)"
+        )
+        allowed += staff_answers
         unexpected = [w for w in with_headers if w not in allowed]
         assert unexpected == [], (
             unexpected

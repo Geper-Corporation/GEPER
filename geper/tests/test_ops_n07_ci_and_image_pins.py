@@ -56,12 +56,16 @@ def test_the_sha_comments_name_the_release_so_a_reader_can_tell_what_was_pinned(
 
 
 def test_the_job_containers_and_postgres_services_are_pinned_by_digest_to_the_files_they_must_equal(workflow):
-    dockerfile_digest = re.search(rf"^ARG PYTHON_IMAGE=python:3\.12-slim-bookworm@({DIGEST})$", DOCKERFILE.read_text(), re.M)
+    dockerfile_digest = re.search(
+        rf"^ARG PYTHON_IMAGE=python:3\.12-slim-bookworm@({DIGEST})$", DOCKERFILE.read_text(), re.M
+    )
     slim_digest = re.search(rf"^ARG PYTHON_IMAGE=python:3\.12-slim-bookworm@({DIGEST})$", SLIM.read_text(), re.M)
     assert dockerfile_digest and slim_digest and dockerfile_digest.group(1) == slim_digest.group(1)
     compose = yaml.safe_load((REPO / "docker-compose.clinical.yml").read_text(encoding="utf-8"))
     # Migration 0047 (Soma's knowledge base) needs pgvector, so the database image is the pgvector project's PostgreSQL 16 image, pinned by digest.
-    compose_pg = re.search(rf"pgvector/pgvector:0\.8\.1-pg16@({DIGEST})", compose["services"]["clinical-db"]["image"]).group(1)
+    compose_pg = re.search(
+        rf"pgvector/pgvector:0\.8\.7-pg16-bookworm@({DIGEST})", compose["services"]["clinical-db"]["image"]
+    ).group(1)
     containers = [job["container"] for job in workflow["jobs"].values() if "container" in job]
     services = [svc["image"] for job in workflow["jobs"].values() for svc in job.get("services", {}).values()]
     # three postgres services: the geper job, the (sharded) clinical job, and the QA clinical-API job. Every one is still pinned to the digest
@@ -70,7 +74,7 @@ def test_the_job_containers_and_postgres_services_are_pinned_by_digest_to_the_fi
     for image in containers:
         assert image == f"python:3.12-slim-bookworm@{dockerfile_digest.group(1)}", image
     for image in services:
-        assert image == f"pgvector/pgvector:0.8.1-pg16@{compose_pg}", image
+        assert image == f"pgvector/pgvector:0.8.7-pg16-bookworm@{compose_pg}", image
 
 
 # ── OPS-N07: the new jobs ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -93,7 +97,9 @@ def test_compose_validation_covers_all_three_files_and_every_profile(workflow):
         assert f"-f {name}" in script and (REPO / name).is_file(), name
     assert "--profile with-db --profile ops --profile test config" in script
     # the processing file's ${VAR:?} guards need values; only placeholders
-    step = next(s for s in workflow["jobs"]["deployment-files"]["steps"] if s.get("name", "").startswith("Compose files"))
+    step = next(
+        s for s in workflow["jobs"]["deployment-files"]["steps"] if s.get("name", "").startswith("Compose files")
+    )
     assert {"GEPER_VCF_HOST_DIR", "GEPER_API_KEYS", "GEPER_CORS_ORIGINS"} <= set(step["env"])
     assert "CLINICAL_WORKER_DSN" not in step["env"] and "password" not in str(step["env"]).lower()
 
@@ -132,7 +138,9 @@ def test_the_secret_scan_uses_the_version_the_pre_commit_hook_uses_over_the_full
 
 
 def test_every_repo_path_the_workflow_commands_name_exists(workflow):
-    pattern = re.compile(r"(?<![\w./-])((?:clinical|geper|bin|shared|frontend|kim_pipeline|bridge)/[\w./-]+\.(?:yml|sh|lock|txt|mjs|py|ini|toml))")
+    pattern = re.compile(
+        r"(?<![\w./-])((?:clinical|geper|bin|shared|frontend|kim_pipeline|bridge)/[\w./-]+\.(?:yml|sh|lock|txt|mjs|py|ini|toml))"
+    )
     missing = []
     for job, step in _all_steps(workflow):
         for path in pattern.findall(step.get("run", "")):
@@ -178,7 +186,9 @@ def _test_directories():
 
 def test_every_tests_directory_in_the_repository_is_run_by_a_workflow_command(workflow):
     directories = _test_directories()
-    assert len(directories) >= 6, directories  # non-vacuous: shared, clinical, geper, geper/api, kim_pipeline, bridge, frontend
+    assert len(directories) >= 6, (
+        directories
+    )  # non-vacuous: shared, clinical, geper, geper/api, kim_pipeline, bridge, frontend
     covered = _pytest_targets(workflow)
     uncovered = sorted(str(d.relative_to(REPO)) for d in directories if d not in covered)
     assert not uncovered, f"no workflow command runs: {uncovered}"
@@ -213,9 +223,16 @@ def test_pip_is_pinned_and_the_model_stack_is_installed_from_the_hashed_lock():
     assert "COPY geper/requirements-model-stack.lock /tmp/geper-model-stack.lock" in lines
     run = next(line for line in lines if "-r /tmp/geper-model-stack.lock" in line)
     assert run.startswith("RUN pip install ")
-    for flag in ("--require-hashes", "--no-deps", "--index-url https://download.pytorch.org/whl/cpu", "--extra-index-url https://pypi.org/simple"):
+    for flag in (
+        "--require-hashes",
+        "--no-deps",
+        "--index-url https://download.pytorch.org/whl/cpu",
+        "--extra-index-url https://pypi.org/simple",
+    ):
         assert flag in run, flag
-    assert "-r /tmp/geper-requirements.txt" not in " ".join(lines)  # no unhashed requirements install is left in the image build
+    assert "-r /tmp/geper-requirements.txt" not in " ".join(
+        lines
+    )  # no unhashed requirements install is left in the image build
 
 
 def _pins(path):
@@ -239,7 +256,17 @@ def test_the_constraints_are_exact_pins_that_equal_the_clinical_lock_they_come_f
 
 def test_the_constraints_cover_the_libraries_the_requirements_files_leave_open():
     constraints = _pins(CONSTRAINTS)
-    for name in ("fastapi", "uvicorn", "requests", "pillow", "reportlab", "pyyaml", "psycopg", "psycopg-binary", "pydantic"):
+    for name in (
+        "fastapi",
+        "uvicorn",
+        "requests",
+        "pillow",
+        "reportlab",
+        "pyyaml",
+        "psycopg",
+        "psycopg-binary",
+        "pydantic",
+    ):
         assert name in constraints, name
 
 
@@ -252,9 +279,7 @@ def test_the_constraints_never_pin_the_validated_ml_stack_a_second_time():
 
 def test_ci_installs_the_geper_and_kim_requirements_with_the_same_constraints_file(workflow):
     scripts = [
-        (job, step.get("run", ""))
-        for job, step in _all_steps(workflow)
-        if "-r requirements.txt" in step.get("run", "")
+        (job, step.get("run", "")) for job, step in _all_steps(workflow) if "-r requirements.txt" in step.get("run", "")
     ]
     by_job = dict(scripts)
     assert "-c requirements.constraints.txt -r requirements.txt" in by_job["geper-tests"]

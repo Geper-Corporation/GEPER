@@ -65,7 +65,7 @@
 # registry on 2026-11-28: the manifest exists and is an OCI image index). Move it deliberately, together with that file's
 # digest (geper/tests/test_ops_n04_processing_image_pins.py fails if the two differ). The apt packages installed below are NOT
 # pinned: a digest fixes the base filesystem, not what `apt-get install` fetches on the day of the build.
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145c85b262bb63dc0c7522254
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 FROM ${PYTHON_IMAGE} AS builder
 
 # Build-time system packages: kept 1:1 with

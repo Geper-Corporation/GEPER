@@ -168,7 +168,7 @@ jobs:
     name: geper/ pytest
     runs-on: ubuntu-latest
     timeout-minutes: 90  # OPS-10: ceiling (large CPU-torch install + 4,100 tests); tighten after a measured run
-    container: python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145c85b262bb63dc0c7522254
+    container: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
     # The clinical-link tests in api/tests (the worker writing a pipeline run
     # into clinical records) need a real PostgreSQL. This job runs INSIDE a
     # container, so the service is reached by its service name, `postgres`,
@@ -176,7 +176,7 @@ jobs:
     # container itself, where nothing listens.
     services:
       postgres:
-        image: pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
+        image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
         env:
           POSTGRES_PASSWORD: postgres_ci_password
         options: >-
@@ -466,7 +466,7 @@ jobs:
     name: kim_pipeline/ pytest
     runs-on: ubuntu-latest
     timeout-minutes: 45  # OPS-10: ceiling; tighten after a measured run
-    container: python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145c85b262bb63dc0c7522254
+    container: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
     defaults:
       run:
         working-directory: kim_pipeline
@@ -589,7 +589,7 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
+        image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
         env:
           POSTGRES_PASSWORD: postgres_ci_password
         options: >-
@@ -694,7 +694,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337
+        image: pgvector/pgvector:0.8.7-pg16-bookworm@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
         env:
           POSTGRES_PASSWORD: postgres_ci_password
         options: >-
@@ -1017,7 +1017,7 @@ jobs:
       - name: The superseded clinical/Dockerfile refuses to build
         run: |
           mkdir -p "$RUNNER_TEMP/empty-context"
-          if docker build -f clinical/Dockerfile --build-arg BASE_IMAGE=python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145c85b262bb63dc0c7522254 "$RUNNER_TEMP/empty-context" > "$RUNNER_TEMP/legacy.log" 2>&1; then
+          if docker build -f clinical/Dockerfile --build-arg BASE_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 "$RUNNER_TEMP/empty-context" > "$RUNNER_TEMP/legacy.log" 2>&1; then
             echo "::error::clinical/Dockerfile built without I_UNDERSTAND_THIS_IS_SUPERSEDED=1"
             exit 1
           fi

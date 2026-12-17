@@ -135,7 +135,6 @@ def test_H5_plus_strand_deletion_is_del():
     assert to_hgvs_c(tx, 1100, "GAT", "G") == "NM_000000.1:c.101_102del"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F03: minus-strand deletions are written as delins")
 def test_H5_minus_strand_deletion_is_del():
     tx = _single_exon_transcript(-1)
     # Minus strand: genomic 1300 is c.1, so genomic g is c.(1301-g). VCF 1100 GAT>G deletes genomic 1101-1102,
@@ -143,7 +142,6 @@ def test_H5_minus_strand_deletion_is_del():
     assert to_hgvs_c(tx, 1100, "GAT", "G") == "NM_000000.1:c.199_200del"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F03: minus-strand insertions are written as delins")
 def test_H5_minus_strand_insertion_is_ins():
     tx = _single_exon_transcript(-1)
     # Insertion of 'AC' between genomic 1100 and 1101 = between c.200 and c.201 on the coding strand, inserting

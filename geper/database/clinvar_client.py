@@ -111,6 +111,7 @@ from utils.clinvar_records import (
 )
 from utils.logger import get_logger
 from utils.ncbi_eutils import (
+    describe_request_error,
     ESEARCH_MAX_RECORDS,
     ESUMMARY_BATCH_SIZE,
     complete_esearch_idlist,
@@ -568,7 +569,9 @@ class ClinVarClient:
             response.raise_for_status()
             return parse_vcv_submitters(response.text)
         except Exception as exc:  # noqa: BLE001 -- deliberately broad; see docstring above.
-            logger.warning(f"ClinVar submitter lookup failed for {len(uids)} record(s); submitters left unset: {exc}")
+            logger.warning(
+                f"ClinVar submitter lookup failed for {len(uids)} record(s); submitters left unset: {describe_request_error(exc)}"
+            )
             return {}
 
     @staticmethod
@@ -765,15 +768,15 @@ class ClinVarClient:
                 return result
             except (requests.RequestException, ValueError) as exc:
                 last_error = exc
-                logger.warning(f"ClinVar request attempt {attempt} failed: {exc}")
+                logger.warning(f"ClinVar request attempt {attempt} failed: {describe_request_error(exc)}")
                 if not is_transient_http_error(exc):
                     break
                 if attempt < CONFIG.api.MAX_RETRIES:
                     time.sleep(CONFIG.api.RETRY_BACKOFF_SECS * attempt)
         HEALTH.note_failure("ClinVar")
         logger.warning(
-            f"ClinVar request to '{url}' failed after {CONFIG.api.MAX_RETRIES} attempts: {last_error}",
-            exc_info=last_error,
+            f"ClinVar request to '{url}' failed after {CONFIG.api.MAX_RETRIES} attempts: "
+            f"{describe_request_error(last_error) if last_error else 'no response'}"
         )
         # Round 26: see the sanitization note on the offline-skip raise
         # above -- the raised message must not embed `url`/`last_error`.

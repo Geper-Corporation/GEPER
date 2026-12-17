@@ -230,15 +230,19 @@ class Evo2Model(BaseGenomicModel):
         integrity.verify_hf_files(repo_id, revision, CONFIG.CACHE_DIR, (filename,))
         from huggingface_hub import hf_hub_download
 
-        return str(
-            hf_hub_download(
-                repo_id=repo_id,
-                filename=filename,
-                revision=revision,
-                cache_dir=str(CONFIG.CACHE_DIR),
-                local_files_only=True,
+        # The file is verified and in the cache by now, so this resolves the path and must reach NOTHING: see
+        # integrity.hub_strictly_offline (huggingface_hub 2.x contacts the Hub while building request headers,
+        # even for a local-only read).
+        with integrity.hub_strictly_offline():
+            return str(
+                hf_hub_download(
+                    repo_id=repo_id,
+                    filename=filename,
+                    revision=revision,
+                    cache_dir=str(CONFIG.CACHE_DIR),
+                    local_files_only=True,
+                )
             )
-        )
 
     def _verify_materialized(self) -> None:
         # See _load_impl: the Evo2 wrapper is not an nn.Module, so the

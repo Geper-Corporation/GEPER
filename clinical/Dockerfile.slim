@@ -103,7 +103,7 @@ COPY geper/pipeline/ps1_pm5/__init__.py geper/pipeline/ps1_pm5/cache.py geper/pi
 COPY geper/pipeline/pvs1/__init__.py geper/pipeline/pvs1/cache.py geper/pipeline/pvs1/decision_tree.py geper/pipeline/pvs1/lookup.py geper/pipeline/pvs1/models.py geper/pipeline/pvs1/utils.py /app/geper/pipeline/pvs1/
 COPY geper/report/__init__.py geper/report/clinical_report_builder.py geper/report/final_render_cli.py geper/report/findings_classification.py geper/report/models.py geper/report/negative_result.py geper/report/patient_binding.py geper/report/pdf_escape.py geper/report/report_generator.py geper/report/summary.py geper/report/summary_short.py /app/geper/report/
 COPY geper/review/__init__.py geper/review/clinical_http.py geper/review/manifest_signing.py geper/review/report_binding.py geper/review/report_panel_scope.py geper/review/revision_status.py geper/review/revocation.py geper/review/signoff.py /app/geper/review/
-COPY geper/utils/__init__.py geper/utils/auto_install.py geper/utils/clinvar_records.py geper/utils/exceptions.py geper/utils/logger.py geper/utils/ncbi_eutils.py geper/utils/service_health.py geper/utils/simple_cache.py geper/utils/timezone_utils.py /app/geper/utils/
+COPY geper/utils/__init__.py geper/utils/auto_install.py geper/utils/clinvar_records.py geper/utils/exceptions.py geper/utils/logger.py geper/utils/ncbi_eutils.py geper/utils/safe_xml.py geper/utils/service_health.py geper/utils/simple_cache.py geper/utils/timezone_utils.py /app/geper/utils/
 COPY geper/assets/logo.png /app/geper/assets/logo.png
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh \
  && chmod -R go-w,a+rX /app \

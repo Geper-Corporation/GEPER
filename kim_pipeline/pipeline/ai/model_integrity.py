@@ -19,6 +19,7 @@ model authors publish no signature. A match proves "the bytes GEPER pinned", not
 `trust_statement`). It also cannot stop a local attacker who can write to the cache between the check and the load.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -87,10 +88,10 @@ class CheckpointReferenceNotApprovedError(CheckpointIntegrityError):
     version -- that is not exactly the immutable identifier GEPER pinned. Refused: a movable tag/branch, a different commit, an
     unexpected version. There is no fallback to the pinned reference; the operator must remove the override or add a reviewed pin."""
 
+
 # The record of what this process verified (the same three helpers as the GEPER module; `verify_file` writes to it).
 _VERIFIED_LOCK = threading.Lock()
 _VERIFIED_THIS_PROCESS: Dict[str, Dict[str, Any]] = {}
-
 
 
 def sha256_file(path: os.PathLike) -> str:
@@ -114,7 +115,9 @@ def load_manifest(path: Optional[os.PathLike] = None) -> Dict[str, Any]:
     try:
         document = json.loads(raw)
     except ValueError as exc:
-        raise CheckpointManifestError(f"Checkpoint manifest '{manifest_path.name}' is not valid JSON: {exc}") from exc
+        raise CheckpointManifestError(
+            f"Checkpoint manifest '{manifest_path.name}' is not valid JSON: {exc}"
+        ) from exc
     if not isinstance(document, dict):
         raise CheckpointManifestError("Checkpoint manifest root must be a JSON object.")
     if document.get("schema_version") != SUPPORTED_SCHEMA_VERSION:
@@ -124,7 +127,9 @@ def load_manifest(path: Optional[os.PathLike] = None) -> Dict[str, Any]:
         )
     for section in ("artifacts", "bundles", "not_yet_pinned"):
         if not isinstance(document.get(section), dict):
-            raise CheckpointManifestError(f"Checkpoint manifest section '{section}' is missing or not an object.")
+            raise CheckpointManifestError(
+                f"Checkpoint manifest section '{section}' is missing or not an object."
+            )
     return document
 
 
@@ -140,7 +145,9 @@ def validate_entry(artifact_id: str, entry: Any) -> Dict[str, Any]:
         raise CheckpointManifestError(f"Manifest entry for '{artifact_id}' is not an object.")
     digest = entry.get("sha256")
     if not isinstance(digest, str) or not digest.strip():
-        raise CheckpointManifestError(f"Manifest entry for '{artifact_id}' has an empty or missing sha256.")
+        raise CheckpointManifestError(
+            f"Manifest entry for '{artifact_id}' has an empty or missing sha256."
+        )
     if not _SHA256_RE.match(digest):
         raise CheckpointManifestError(
             f"Manifest entry for '{artifact_id}' has a malformed sha256 (must be exactly 64 lowercase hex characters)."
@@ -151,8 +158,12 @@ def validate_entry(artifact_id: str, entry: Any) -> Dict[str, Any]:
         )
     size = entry.get("size_bytes")
     if isinstance(size, bool) or not isinstance(size, int) or size <= 0:
-        raise CheckpointManifestError(f"Manifest entry for '{artifact_id}' has a missing or non-positive size_bytes.")
-    if "md5" in entry and (not isinstance(entry["md5"], str) or not _MD5_HEX_RE.match(entry["md5"])):
+        raise CheckpointManifestError(
+            f"Manifest entry for '{artifact_id}' has a missing or non-positive size_bytes."
+        )
+    if "md5" in entry and (
+        not isinstance(entry["md5"], str) or not _MD5_HEX_RE.match(entry["md5"])
+    ):
         raise CheckpointManifestError(
             f"Manifest entry for '{artifact_id}' has a malformed md5 (must be exactly 32 lowercase hex characters)."
         )
@@ -175,7 +186,9 @@ def validate_pinned_reference(artifact_id: str, reference: Any) -> Dict[str, Any
             raise CheckpointManifestError(f"{where} has an empty or missing {key}.")
     retrieved_on = reference.get("retrieved_on")
     if not isinstance(retrieved_on, str) or not _ISO_DATE_RE.match(retrieved_on):
-        raise CheckpointManifestError(f"{where} has a missing or malformed retrieved_on (expected YYYY-MM-DD).")
+        raise CheckpointManifestError(
+            f"{where} has a missing or malformed retrieved_on (expected YYYY-MM-DD)."
+        )
     evidence_class = reference.get("evidence_class")
     if evidence_class not in EVIDENCE_CLASSES:
         raise CheckpointManifestError(
@@ -214,7 +227,9 @@ def validate_pinned_reference(artifact_id: str, reference: Any) -> Dict[str, Any
             )
     elif kind == "gcs_object_generation":
         if not isinstance(identifier, str) or not _GCS_GENERATION_RE.match(identifier):
-            raise CheckpointManifestError(f"{where} identifier must be a numeric GCS object generation.")
+            raise CheckpointManifestError(
+                f"{where} identifier must be a numeric GCS object generation."
+            )
     elif identifier is not None:
         raise CheckpointManifestError(
             f"{where} with identifier_kind none_movable_download_url must have identifier null."
@@ -229,7 +244,9 @@ def validate_manifest(manifest: Optional[Dict[str, Any]] = None) -> None:
     for artifact_id, entry in artifacts.items():
         validate_entry(artifact_id, entry)
         if artifact_id in manifest["not_yet_pinned"]:
-            raise CheckpointManifestError(f"'{artifact_id}' is both pinned and listed under not_yet_pinned.")
+            raise CheckpointManifestError(
+                f"'{artifact_id}' is both pinned and listed under not_yet_pinned."
+            )
     for bundle_id, bundle in manifest["bundles"].items():
         files = bundle.get("files") if isinstance(bundle, dict) else None
         if not isinstance(files, dict) or not files:
@@ -259,7 +276,9 @@ def _entry_for(artifact_id: str, manifest: Dict[str, Any]) -> Dict[str, Any]:
     return validate_entry(artifact_id, entry)
 
 
-def verify_file(path: os.PathLike, artifact_id: str, manifest: Optional[Dict[str, Any]] = None) -> str:
+def verify_file(
+    path: os.PathLike, artifact_id: str, manifest: Optional[Dict[str, Any]] = None
+) -> str:
     """
     Verifies the bytes at `path` against the manifest entry `artifact_id`. Returns the verified SHA-256 on success; raises a
     `CheckpointIntegrityError` subclass otherwise. The entry is checked BEFORE the file is read (so an unpinned artifact is
@@ -269,7 +288,9 @@ def verify_file(path: os.PathLike, artifact_id: str, manifest: Optional[Dict[str
     entry = _entry_for(artifact_id, manifest)
     file_path = Path(path)
     if not file_path.is_file():
-        raise CheckpointFileMissingError(f"Checkpoint file for '{artifact_id}' is not on disk: '{file_path.name}'.")
+        raise CheckpointFileMissingError(
+            f"Checkpoint file for '{artifact_id}' is not on disk: '{file_path.name}'."
+        )
     actual_size = file_path.stat().st_size
     if actual_size != entry["size_bytes"]:
         raise CheckpointDigestMismatchError(
@@ -318,6 +339,33 @@ def hf_artifact_id(repo_id: str, filename: str) -> str:
     return f"hf:{repo_id}:{filename}"
 
 
+@contextlib.contextmanager
+def hub_strictly_offline():
+    """Make one `huggingface_hub` call touch NOTHING but the local cache.
+
+    `local_files_only=True` is not enough on huggingface_hub 2.x. Building the request headers calls
+    `utils._detect_agent.detect_agent()`, which fetches an "agent harnesses" registry from
+    `{ENDPOINT}/api/agent-harnesses` (cached for 24h) to name the AI harness in the user-agent. So a purely LOCAL
+    cache read opens a connection to huggingface.co -- measured on huggingface_hub 2.7.0, QA-F02. For GEPER that is
+    wrong twice over: an on-site deployment may have no route off the hospital network (the call then merely blocks
+    until it times out), and a cache verification must not announce anything to a third party. Hub 2.x gates that
+    fetch on one switch only, `constants.HF_HUB_OFFLINE`, read at call time, so set it for the duration of the probe.
+    The fallback download outside this block is unaffected and still fetches over the network when a file is genuinely
+    not cached. huggingface_hub 0.36.2 did not make this call at all.
+    """
+    try:
+        from huggingface_hub import constants as _hub_constants
+    except Exception:  # noqa: BLE001 - no hub installed: nothing to pin
+        yield
+        return
+    previous = getattr(_hub_constants, "HF_HUB_OFFLINE", False)
+    _hub_constants.HF_HUB_OFFLINE = True
+    try:
+        yield
+    finally:
+        _hub_constants.HF_HUB_OFFLINE = previous
+
+
 def verify_hf_files(
     repo_id: str,
     revision: str,
@@ -354,9 +402,14 @@ def verify_hf_files(
         artifact_id = hf_artifact_id(repo_id, filename)
         fresh = False
         try:
-            local_path = hf_hub_download(
-                repo_id=repo_id, filename=filename, revision=revision, cache_dir=str(cache_dir), local_files_only=True
-            )
+            with hub_strictly_offline():
+                local_path = hf_hub_download(
+                    repo_id=repo_id,
+                    filename=filename,
+                    revision=revision,
+                    cache_dir=str(cache_dir),
+                    local_files_only=True,
+                )
         except Exception:  # noqa: BLE001 - not cached (or cache unreadable): fetch it. Any real network error surfaces from the call below.
             fresh = True
             local_path = hf_hub_download(

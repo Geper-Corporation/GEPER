@@ -53,7 +53,12 @@ GOLDEN = {
     (DNABERT2_REPO, "pytorch_model.bin"): "7ff39ec77a484dd0",
     (ESM2_REPO, "model.safetensors"): "e35647818e0e0643",
 }
-EXECUTED_CODE = {"bert_layers.py", "bert_padding.py", "configuration_bert.py", "flash_attn_triton.py"}
+EXECUTED_CODE = {
+    "bert_layers.py",
+    "bert_padding.py",
+    "configuration_bert.py",
+    "flash_attn_triton.py",
+}
 
 
 # ---------------------------------------------------------------------------------------------------------------- fakes
@@ -76,8 +81,12 @@ class FakeHub:
         consts.HF_HOME = str(cache.parent / "hf_home")  # type: ignore[attr-defined]
         self.module.constants = consts  # type: ignore[attr-defined]
 
-    def hf_hub_download(self, repo_id, filename, revision=None, cache_dir=None, local_files_only=False, **_):
-        assert Path(cache_dir) == self.cache, "the verifier must read the same cache the engine hands to from_pretrained"
+    def hf_hub_download(
+        self, repo_id, filename, revision=None, cache_dir=None, local_files_only=False, **_
+    ):
+        assert Path(cache_dir) == self.cache, (
+            "the verifier must read the same cache the engine hands to from_pretrained"
+        )
         path = _hf_dir(self.cache, repo_id) / "snapshots" / revision / filename
         if path.exists():
             return str(path)
@@ -95,7 +104,9 @@ def _content(repo: str, name: str) -> bytes:
     return f"{repo}:{name}\n".encode() * 3  # small, distinct, deterministic
 
 
-def _write_snapshot(cache: Path, repo: str, revision: str, names, *, extra: dict | None = None) -> Path:
+def _write_snapshot(
+    cache: Path, repo: str, revision: str, names, *, extra: dict | None = None
+) -> Path:
     snap = _hf_dir(cache, repo) / "snapshots" / revision
     snap.mkdir(parents=True, exist_ok=True)
     for name in names:
@@ -164,11 +175,17 @@ def world(tmp_path, monkeypatch):
     """A populated fake hub cache for both repos, a crafted manifest, fake torch/transformers; verified-artefact record reset."""
     cache = tmp_path / "hub"
     _write_snapshot(
-        cache, DNABERT2_REPO, DNABERT2_REVISION, engine_mod._DNABERT2_PINNED_FILES,
+        cache,
+        DNABERT2_REPO,
+        DNABERT2_REVISION,
+        engine_mod._DNABERT2_PINNED_FILES,
         extra={"README.md": b"readme", "LICENSE": b"licence", ".gitattributes": b"attrs"},
     )
     _write_snapshot(
-        cache, ESM2_REPO, ESM2_REVISION, engine_mod._ESM2_PINNED_FILES,
+        cache,
+        ESM2_REPO,
+        ESM2_REVISION,
+        engine_mod._ESM2_PINNED_FILES,
         extra={"README.md": b"readme", ".gitattributes": b"attrs"},
     )
     hub = FakeHub(cache)
@@ -182,7 +199,12 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(engine_mod, "_try_import_torch", lambda: _FakeTorch())
     monkeypatch.setattr(engine_mod, "_try_import_transformers", lambda: fake_tf)
     return types.SimpleNamespace(
-        cache=cache, hub=hub, manifest=manifest, calls=calls, tmp=tmp_path, modules=tmp_path / "modules",
+        cache=cache,
+        hub=hub,
+        manifest=manifest,
+        calls=calls,
+        tmp=tmp_path,
+        modules=tmp_path / "modules",
         dna_snap=_hf_dir(cache, DNABERT2_REPO) / "snapshots" / DNABERT2_REVISION,
         esm_snap=_hf_dir(cache, ESM2_REPO) / "snapshots" / ESM2_REVISION,
     )
@@ -217,9 +239,9 @@ def test_real_manifest_is_structurally_valid_and_loads_through_the_verifier():
 
 def test_manifest_lists_exactly_the_files_the_engine_loads():
     arts = _real_manifest()["artifacts"]
-    expected = {integrity.hf_artifact_id(DNABERT2_REPO, n) for n in engine_mod._DNABERT2_PINNED_FILES} | {
-        integrity.hf_artifact_id(ESM2_REPO, n) for n in engine_mod._ESM2_PINNED_FILES
-    }
+    expected = {
+        integrity.hf_artifact_id(DNABERT2_REPO, n) for n in engine_mod._DNABERT2_PINNED_FILES
+    } | {integrity.hf_artifact_id(ESM2_REPO, n) for n in engine_mod._ESM2_PINNED_FILES}
     assert set(arts) == expected
     assert len(expected) == 14
     # the executed-code files are all in the DNABERT-2 pin list
@@ -262,8 +284,14 @@ def test_engine_revisions_equal_the_manifest_pins_and_the_pre_existing_pin_tests
     policy = document["snapshot_policy"]
     assert policy[DNABERT2_REPO]["revision"] == DNABERT2_REVISION
     assert policy[ESM2_REPO]["revision"] == ESM2_REVISION
-    assert tuple(policy[DNABERT2_REPO]["ignorable_snapshot_files"]) == engine_mod._DNABERT2_IGNORABLE_SNAPSHOT_FILES
-    assert tuple(policy[ESM2_REPO]["ignorable_snapshot_files"]) == engine_mod._ESM2_IGNORABLE_SNAPSHOT_FILES
+    assert (
+        tuple(policy[DNABERT2_REPO]["ignorable_snapshot_files"])
+        == engine_mod._DNABERT2_IGNORABLE_SNAPSHOT_FILES
+    )
+    assert (
+        tuple(policy[ESM2_REPO]["ignorable_snapshot_files"])
+        == engine_mod._ESM2_IGNORABLE_SNAPSHOT_FILES
+    )
     assert engine_mod._APPROVED_REVISIONS == {
         DNABERT2_REPO: frozenset({DNABERT2_REVISION}),
         ESM2_REPO: frozenset({ESM2_REVISION}),
@@ -274,11 +302,17 @@ def test_engine_revisions_equal_the_manifest_pins_and_the_pre_existing_pin_tests
         (engine_mod._ESM2_IGNORABLE_SNAPSHOT_FILES, engine_mod._ESM2_PINNED_FILES),
     ):
         assert not set(ignorable) & set(pinned)
-        assert not [n for n in ignorable if n.endswith((".py", ".so", ".pyc", ".pkl", ".bin", ".pt"))]
+        assert not [
+            n for n in ignorable if n.endswith((".py", ".so", ".pyc", ".pkl", ".bin", ".pt"))
+        ]
 
 
-@pytest.mark.parametrize("missing", sorted(f"{DNABERT2_REPO}:{n}" for n in engine_mod._DNABERT2_PINNED_FILES))
-def test_manifest_completeness_a_missing_entry_stops_the_load_before_anything_is_fetched(world, missing):
+@pytest.mark.parametrize(
+    "missing", sorted(f"{DNABERT2_REPO}:{n}" for n in engine_mod._DNABERT2_PINNED_FILES)
+)
+def test_manifest_completeness_a_missing_entry_stops_the_load_before_anything_is_fetched(
+    world, missing
+):
     del world.manifest["artifacts"]["hf:" + missing]
     assert _dna()._load() is False
     assert world.calls == []  # from_pretrained never ran (so no python file was imported)
@@ -286,21 +320,50 @@ def test_manifest_completeness_a_missing_entry_stops_the_load_before_anything_is
 
 
 def test_not_yet_pinned_listing_also_refuses(world):
-    entry = world.manifest["artifacts"].pop(integrity.hf_artifact_id(DNABERT2_REPO, "bert_layers.py"))
-    world.manifest["not_yet_pinned"][integrity.hf_artifact_id(DNABERT2_REPO, "bert_layers.py")] = {"reason": "x", **entry}
+    entry = world.manifest["artifacts"].pop(
+        integrity.hf_artifact_id(DNABERT2_REPO, "bert_layers.py")
+    )
+    world.manifest["not_yet_pinned"][integrity.hf_artifact_id(DNABERT2_REPO, "bert_layers.py")] = {
+        "reason": "x",
+        **entry,
+    }
     assert _dna()._load() is False
     assert world.calls == []
 
 
 # ------------------------------------------------------------------------------------ B. the two verifier copies stay equal
 _SHARED_DEFINITIONS = [
-    "_CHUNK_BYTES", "_SHA256_RE", "_EMPTY_FILE_SHA256", "_COMMIT_SHA_RE", "_ISO_DATE_RE", "EVIDENCE_CLASSES",
-    "PINNED_REFERENCE_KINDS", "_CRAN_IDENTIFIER_RE", "_GCS_GENERATION_RE", "_MD5_HEX_RE",
-    "CheckpointManifestError", "CheckpointNotPinnedError", "CheckpointFileMissingError", "CheckpointDigestMismatchError",
-    "CheckpointUnlistedFileError", "CheckpointReferenceNotApprovedError",
-    "sha256_file", "load_manifest", "load_default_manifest", "validate_entry", "validate_pinned_reference", "validate_manifest",
-    "_entry_for", "verify_file", "require_approved_reference", "hf_artifact_id", "verify_hf_files",
-    "_record_verified", "reset_verified_artifacts", "verified_artifacts_snapshot",
+    "_CHUNK_BYTES",
+    "_SHA256_RE",
+    "_EMPTY_FILE_SHA256",
+    "_COMMIT_SHA_RE",
+    "_ISO_DATE_RE",
+    "EVIDENCE_CLASSES",
+    "PINNED_REFERENCE_KINDS",
+    "_CRAN_IDENTIFIER_RE",
+    "_GCS_GENERATION_RE",
+    "_MD5_HEX_RE",
+    "CheckpointManifestError",
+    "CheckpointNotPinnedError",
+    "CheckpointFileMissingError",
+    "CheckpointDigestMismatchError",
+    "CheckpointUnlistedFileError",
+    "CheckpointReferenceNotApprovedError",
+    "sha256_file",
+    "load_manifest",
+    "load_default_manifest",
+    "validate_entry",
+    "validate_pinned_reference",
+    "validate_manifest",
+    "_entry_for",
+    "verify_file",
+    "require_approved_reference",
+    "hf_artifact_id",
+    "verify_hf_files",
+    "_record_verified",
+    "reset_verified_artifacts",
+    "verified_artifacts_snapshot",
+    "hub_strictly_offline",
 ]
 
 
@@ -321,18 +384,27 @@ def test_kim_verifier_is_a_verbatim_copy_of_the_geper_verifier():
     geper = _definitions(_GEPER_VERIFIER)
     kim = _definitions(_KIM / "pipeline" / "ai" / "model_integrity.py")
     for name in _SHARED_DEFINITIONS:
-        assert name in geper, f"{name} vanished from the GEPER verifier: update the KIM copy and this list together"
+        assert name in geper, (
+            f"{name} vanished from the GEPER verifier: update the KIM copy and this list together"
+        )
         assert name in kim, f"{name} is missing from the KIM copy"
-        assert kim[name] == geper[name], f"{name} differs between geper/pipeline/models/checkpoint_integrity.py and the KIM copy"
+        assert kim[name] == geper[name], (
+            f"{name} differs between geper/pipeline/models/checkpoint_integrity.py and the KIM copy"
+        )
     # the only deliberate difference: the base class (GEPER's ModelLoadError tree is not importable from KIM)
     assert "ModelLoadError" in geper["CheckpointIntegrityError"].split("\n")[0]
     assert "RuntimeError" in kim["CheckpointIntegrityError"].split("\n")[0]
-    assert kim["CheckpointIntegrityError"].split("\n", 1)[1] == geper["CheckpointIntegrityError"].split("\n", 1)[1]
+    assert (
+        kim["CheckpointIntegrityError"].split("\n", 1)[1]
+        == geper["CheckpointIntegrityError"].split("\n", 1)[1]
+    )
 
 
 def test_kim_copy_is_the_header_documented_one_and_has_no_bypass_switch():
     source = (_KIM / "pipeline" / "ai" / "model_integrity.py").read_text(encoding="utf-8")
-    assert "COPY of the minimal verifier in `geper/pipeline/models/checkpoint_integrity.py`" in source
+    assert (
+        "COPY of the minimal verifier in `geper/pipeline/models/checkpoint_integrity.py`" in source
+    )
     # no environment variable, flag or argument can switch the verification off
     assert "os.environ" not in source and "getenv" not in source
     assert not re.search(r"\b(skip|bypass|disable)[a-z_]*\s*=", source, re.IGNORECASE)
@@ -342,7 +414,10 @@ def test_kim_copy_is_the_header_documented_one_and_has_no_bypass_switch():
 def test_clean_cache_loads_and_verification_precedes_from_pretrained(world):
     seen_at_call: list[int] = []
     fake_tf = _fake_transformers(
-        lambda kind, a, k: (seen_at_call.append(len(integrity.verified_artifacts_snapshot())), world.calls.append((kind, a, k)))
+        lambda kind, a, k: (
+            seen_at_call.append(len(integrity.verified_artifacts_snapshot())),
+            world.calls.append((kind, a, k)),
+        )
     )
     with patch.object(engine_mod, "_try_import_transformers", return_value=fake_tf):
         assert _dna()._load() is True
@@ -352,9 +427,14 @@ def test_clean_cache_loads_and_verification_precedes_from_pretrained(world):
     kinds = [c[0] for c in world.calls]
     assert kinds == ["tok", "model", "tok", "model"]
     for _, args, kwargs in world.calls:
-        assert kwargs["cache_dir"] == str(world.cache)  # the cache that was verified is the cache that is read
+        assert kwargs["cache_dir"] == str(
+            world.cache
+        )  # the cache that was verified is the cache that is read
         assert kwargs["local_files_only"] is True  # nothing is fetched after the verification
-    assert world.calls[0][2]["trust_remote_code"] is True and world.calls[0][2]["revision"] == DNABERT2_REVISION
+    assert (
+        world.calls[0][2]["trust_remote_code"] is True
+        and world.calls[0][2]["revision"] == DNABERT2_REVISION
+    )
     assert world.calls[2][2]["revision"] == ESM2_REVISION
     assert world.hub.downloads == []
 
@@ -369,7 +449,10 @@ def test_tampered_cached_file_of_dnabert2_is_refused_before_from_pretrained(worl
     # an executed-code file is refused with the digest error, not silently loaded
     with pytest.raises(integrity.CheckpointDigestMismatchError):
         engine_mod._verify_pinned_files(
-            DNABERT2_REPO, DNABERT2_REVISION, engine_mod._DNABERT2_PINNED_FILES, engine_mod._DNABERT2_IGNORABLE_SNAPSHOT_FILES
+            DNABERT2_REPO,
+            DNABERT2_REVISION,
+            engine_mod._DNABERT2_PINNED_FILES,
+            engine_mod._DNABERT2_IGNORABLE_SNAPSHOT_FILES,
         )
 
 
@@ -391,7 +474,16 @@ def test_truncated_or_extended_file_is_refused_by_size(world):
     assert world.calls == []
 
 
-@pytest.mark.parametrize("planted", ["added_tokens.json", "bert_layers_extra.py", "sitecustomize.py", "evil.pth", "special_tokens_map.json"])
+@pytest.mark.parametrize(
+    "planted",
+    [
+        "added_tokens.json",
+        "bert_layers_extra.py",
+        "sitecustomize.py",
+        "evil.pth",
+        "special_tokens_map.json",
+    ],
+)
 def test_extra_planted_file_in_the_snapshot_is_refused(world, planted):
     (world.dna_snap / planted).write_text("x = 1\n")
     assert _dna()._load() is False
@@ -415,7 +507,9 @@ def test_ignorable_files_of_the_revision_do_not_block_the_load(world):
     assert _dna()._load() is True
 
 
-def test_missing_file_is_fetched_at_the_pinned_revision_verified_and_a_bad_download_is_deleted(world):
+def test_missing_file_is_fetched_at_the_pinned_revision_verified_and_a_bad_download_is_deleted(
+    world,
+):
     target = world.dna_snap / "config.json"
     good = _content(DNABERT2_REPO, "config.json")
     target.unlink()
@@ -454,34 +548,53 @@ def test_refusal_means_model_unavailable_not_an_exception_and_no_score(world):
 def test_operator_override_model_name_is_not_verified_and_is_unchanged(world):
     """Documented, pre-existing behaviour (see test_dnabert2_pin_regression): an operator-supplied model name is their responsibility."""
     with patch.object(engine_mod, "_verify_pinned_files") as verify:
-        assert engine_mod.DnaBertEngine(model_name="some-operator/fork", device="cpu")._load() is True
+        assert (
+            engine_mod.DnaBertEngine(model_name="some-operator/fork", device="cpu")._load() is True
+        )
         assert engine_mod.Esm2Engine(model_name="some-operator/esm", device="cpu")._load() is True
     verify.assert_not_called()
     for _, _, kwargs in world.calls:
-        assert kwargs["revision"] is None and "cache_dir" not in kwargs and "local_files_only" not in kwargs
+        assert (
+            kwargs["revision"] is None
+            and "cache_dir" not in kwargs
+            and "local_files_only" not in kwargs
+        )
 
 
 # -------------------------------------------- executed-code copy in HF_MODULES_CACHE (what transformers actually imports)
 def _plant_module_copy(world, *, init_content: str | None = None) -> Path:
-    commit_dir = world.modules / "transformers_modules" / "zhihan1996" / "DNABERT-2-117M" / DNABERT2_REVISION
+    commit_dir = (
+        world.modules / "transformers_modules" / "zhihan1996" / "DNABERT-2-117M" / DNABERT2_REVISION
+    )
     commit_dir.mkdir(parents=True)
     evil = commit_dir / "bert_padding.py"
     evil.write_text("raise SystemExit('EXECUTED')\n")
-    for parent in (world.modules / "transformers_modules", world.modules / "transformers_modules" / "zhihan1996"):
+    for parent in (
+        world.modules / "transformers_modules",
+        world.modules / "transformers_modules" / "zhihan1996",
+    ):
         (parent / "__init__.py").write_text(init_content or "")
     (commit_dir.parent / "__init__.py").write_text("")
     (commit_dir / "__init__.py").write_text("")
     return commit_dir
 
 
-def test_executed_code_copy_is_removed_before_from_pretrained_so_transformers_rebuilds_it_from_verified_files(world):
+def test_executed_code_copy_is_removed_before_from_pretrained_so_transformers_rebuilds_it_from_verified_files(
+    world,
+):
     commit_dir = _plant_module_copy(world)
     present_when_loading: list[bool] = []
-    fake_tf = _fake_transformers(lambda kind, a, k: present_when_loading.append(commit_dir.exists()))
+    fake_tf = _fake_transformers(
+        lambda kind, a, k: present_when_loading.append(commit_dir.exists())
+    )
     with patch.object(engine_mod, "_try_import_transformers", return_value=fake_tf):
         assert _dna()._load() is True
-    assert present_when_loading == [False, False], "a stale copy of the executed code was still there when transformers ran"
-    assert (commit_dir.parent / "__init__.py").exists()  # only the pinned revision's derived directory is removed
+    assert present_when_loading == [False, False], (
+        "a stale copy of the executed code was still there when transformers ran"
+    )
+    assert (
+        commit_dir.parent / "__init__.py"
+    ).exists()  # only the pinned revision's derived directory is removed
 
 
 def test_executed_code_copy_of_another_commit_and_other_repos_are_left_alone(world):
@@ -536,7 +649,9 @@ def test_every_default_repo_from_pretrained_in_the_engine_follows_a_verification
         checked += 1
     assert checked == 2  # DnaBertEngine._load and Esm2Engine._load
     # and the helper itself verifies before it returns the cache dir
-    helper = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_verify_pinned_files")
+    helper = next(
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_verify_pinned_files"
+    )
     helper_src = ast.get_source_segment(source, helper) or ""
     assert "verify_hf_files(" in helper_src and "strict_snapshot=True" in helper_src
     assert helper_src.index("verify_hf_files(") < helper_src.index("_purge_executed_code_copies(")
@@ -549,11 +664,19 @@ def test_trust_remote_code_is_only_ever_used_behind_the_verification():
         call
         for call in ast.walk(tree)
         if isinstance(call, ast.Call)
-        and any(kw.arg == "trust_remote_code" and isinstance(kw.value, ast.Constant) and kw.value.value is True for kw in call.keywords)
+        and any(
+            kw.arg == "trust_remote_code"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is True
+            for kw in call.keywords
+        )
     ]
     assert len(sites) == 2  # tokenizer and model of DNABERT-2 (comments and strings are not calls)
     dnabert_load = next(
-        n for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "DnaBertEngine" for n in c.body
+        n
+        for c in tree.body
+        if isinstance(c, ast.ClassDef) and c.name == "DnaBertEngine"
+        for n in c.body
         if isinstance(n, ast.FunctionDef) and n.name == "_load"
     )
     inside = {id(n) for n in ast.walk(dnabert_load)}
@@ -564,15 +687,30 @@ def test_trust_remote_code_is_only_ever_used_behind_the_verification():
 # -------------------------------------------------------------- E. the same cache read with the REAL huggingface_hub client
 def test_real_huggingface_hub_reads_the_same_cache_layout(tmp_path, monkeypatch):
     pytest.importorskip("huggingface_hub")
-    monkeypatch.delitem(sys.modules, "huggingface_hub", raising=False)  # use the installed client, not a fake
+    monkeypatch.delitem(
+        sys.modules, "huggingface_hub", raising=False
+    )  # use the installed client, not a fake
     cache = tmp_path / "hub"
-    _write_snapshot(cache, ESM2_REPO, ESM2_REVISION, engine_mod._ESM2_PINNED_FILES, extra={"README.md": b"r"})
+    _write_snapshot(
+        cache, ESM2_REPO, ESM2_REVISION, engine_mod._ESM2_PINNED_FILES, extra={"README.md": b"r"}
+    )
     manifest = _crafted_manifest()
     monkeypatch.setattr(integrity, "load_default_manifest", lambda: manifest)
     verified = integrity.verify_hf_files(
-        ESM2_REPO, ESM2_REVISION, str(cache), engine_mod._ESM2_PINNED_FILES, strict_snapshot=True, ignorable_snapshot_files=("README.md", ".gitattributes")
+        ESM2_REPO,
+        ESM2_REVISION,
+        str(cache),
+        engine_mod._ESM2_PINNED_FILES,
+        strict_snapshot=True,
+        ignorable_snapshot_files=("README.md", ".gitattributes"),
     )
     assert set(verified) == set(engine_mod._ESM2_PINNED_FILES)
     _flip_first_byte(_hf_dir(cache, ESM2_REPO) / "snapshots" / ESM2_REVISION / "vocab.txt")
     with pytest.raises(integrity.CheckpointDigestMismatchError):
-        integrity.verify_hf_files(ESM2_REPO, ESM2_REVISION, str(cache), engine_mod._ESM2_PINNED_FILES, strict_snapshot=True)
+        integrity.verify_hf_files(
+            ESM2_REPO,
+            ESM2_REVISION,
+            str(cache),
+            engine_mod._ESM2_PINNED_FILES,
+            strict_snapshot=True,
+        )

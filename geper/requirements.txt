@@ -44,12 +44,22 @@
 
 # --- Core deep learning / model stack ---------------------------------------
 # torch is pinned exactly, not left open, because Evo2's flash-attn
-# dependency is compiled from source against a specific torch+CUDA ABI --
-# Arc Institute's own current install docs (github.com/ArcInstitute/evo2)
-# use this exact torch/CUDA combination:
-#   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu128
+# dependency is compiled from source against a specific torch+CUDA ABI.
+# ON A GPU HOST, the CUDA index must match the PIN, not the other way round:
+#   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu126
 #   pip install flash-attn==2.8.0.post2 --no-build-isolation
 #   pip install evo2
+# The index above was `cu128` until 2026-12-17 and COULD NOT WORK: that index
+# has no 2.14.1 at all (for cp312/x86_64 it stops at 2.9.1), so the command
+# failed with "No matching distribution found for torch==2.14.1". It was right
+# for the OLD pin -- cu128 does publish 2.7.1, the version Arc Institute's evo2
+# install docs are written against -- and QA-F02 raised the pin without moving
+# the index with it. Verified against the live indexes on 2026-12-17: 2.14.1 is
+# published for cp312/x86_64 on cu126 and cu130 ONLY. cu130 is CUDA 13 and
+# needs a CUDA 13 driver, so cu126 is the one that runs on a 12.x driver.
+# Because Arc's documented pairing is torch 2.7.1 + cu128, nothing here proves
+# flash-attn still builds against 2.14.1 -- see
+# docs/MODEL_STACK_UPGRADE_2026-12.md, which says Evo2 remains unrun.
 # CPU-only development machines (no Evo2) can instead install plain
 # `torch==2.14.1` from PyPI -- everything else in this file works identically.
 # QA-F02: raised from 2.7.1, which pip-audit reports with eight advisories

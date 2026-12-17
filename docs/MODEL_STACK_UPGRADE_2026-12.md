@@ -188,6 +188,53 @@ Two things to weigh against it:
   under 4.56.2 without a compiler — load fails for want of `cc`; Linux GPU under
   4.56.2 with gcc — loads, then the kernel above fails to compile.
 
+#### Followed up 2026-12-18, inside the built images — and it runs on CPU
+
+Two corrections to the paragraph above, both from running it rather than
+reasoning about it:
+
+- **The Triton argument is not a 3.9.0 regression.** `dot()` has no `trans_b`
+  in **3.8.0** either — the version `torch==2.14.1+cu126` itself declares
+  (`triton~=3.8.0`). Reproduced in the CUDA image on an RTX 4070: without a
+  compiler, *"Failed to find C compiler"*; with `gcc`, the same
+  `dot() got an unexpected keyword argument 'trans_b'` at 114:14. Pinning a
+  different Triton is therefore not a fix.
+- **DNABERT-2 DOES produce output in the CPU production image.** That image
+  installs no `triton` at all, so the vendored
+  `from .flash_attn_triton import flash_attn_qkvpacked_func` raises
+  `ImportError`, `flash_attn_qkvpacked_func` is left `None`, and MosaicBERT
+  takes its own pure-PyTorch attention path — it says so itself: *"Unable to
+  import Triton; defaulting MosaicBERT attention implementation to pytorch."*
+  The GPU image is the one that cannot run it, because there the import
+  SUCCEEDS and the broken kernel path is taken.
+
+Getting there under transformers 5.27.1 needed two caller-side steps, and no
+change to any cached file — which matters, because `kim_pipeline` verifies
+every file against `model_manifest.json` on each load and refuses a snapshot
+holding anything else, so patching the kernel in the cache was never an option:
+
+1. `config.pad_token_id = tokenizer.pad_token_id` — the vendored `BertConfig`
+   never sets it and transformers 5 no longer defaults it. This is the
+   `pad_token_id` load failure above.
+2. Construct the class directly (`get_class_from_dynamic_module` +
+   `load_state_dict`) instead of `AutoModel.from_pretrained`. Transformers 5
+   initialises on the `meta` device and this model's code cannot survive it:
+   `low_cpu_mem_usage=False`, `device_map="cpu"` and an explicit dtype all
+   still failed with *"Tensor on device meta is not on the expected device
+   cpu!"*.
+
+Result: `last_hidden_state` of `(1, 17, 768)`. The only weights not loaded are
+`pooler.dense.{weight,bias}`, which are absent from the checkpoint and randomly
+initialised by design — the same caveat recorded for ESM-2 above — and the
+pooler plays no part in the embedding. The six unused `cls.predictions.*`
+tensors are the masked-LM head, correctly dropped for a bare encoder.
+
+So the honest status: **not an upgrade blocker, and no longer "unavailable
+everywhere"** — it is unavailable wherever `triton` is installed, which is the
+GPU image. `geper/` does not use DNABERT-2 (removed for licensing, see
+`geper/LICENSE_AUDIT.md`); `kim_pipeline` does, so that is where the two steps
+above belong if a score is wanted there.
+
 So the upgrade moves the failure earlier (load instead of inference) on the
 platforms where it got that far, but DNABERT-2 was **already producing no
 score**, and the Triton incompatibility would keep it that way even on
@@ -206,10 +253,21 @@ the production image can run it at all is untested here.
 
   The build then confirmed the rest: freebayes compiles from source in the builder
   stage (v1.3.10), bwa, samtools 1.16.1, bcftools 1.16 and tabix 1.16 are all on
-  `PATH`, and the venv holds exactly the locked set with no torchaudio. What it
-  still does NOT cover: **no model weights were loaded, so no inference ran**, and
-  this is the `+cpu` lock — the CUDA pins for a GPU host are a separate set and
-  remain unbuilt.
+  `PATH`, and the venv holds exactly the locked set with no torchaudio.
+
+  **Both gaps that sentence used to name are now closed (2026-12-18).**
+  Inference HAS been run from the CPU image: GEPER's own `HyenaDNAModel` fetched
+  its checkpoint into an empty cache and loaded on CPU in 64.7s, returning a real
+  embedding; DNABERT-2 ran there too (see the follow-up under DNABERT-2 above).
+  And the CUDA pins are no longer a separate unbuilt set: they live in
+  `geper/requirements-model-stack-cu126.lock`, the same `Dockerfile` builds them
+  through `--build-arg MODEL_STACK_LOCK=` / `TORCH_INDEX_URL=`, and that image was
+  built (306s, 15.4GB) and run on an RTX 4070 — `torch.cuda.is_available()` True,
+  HyenaDNA on `cuda` in 3.8s. Note the index is **cu126**: cu128, which this repo
+  documented until 2026-12-18, publishes no 2.14.1 and so could never have
+  installed this pin. Still NOT covered: nothing in CI builds the GPU image, and
+  the Enformer/Borzoi/SpliceFormer comparisons above were run outside a container
+  either way.
 - **Evo2** was not run. The Colab notebook's comment that torch 2.7.1 was Arc
   Institute's documented flash-attn combination is no longer true of this pin;
   neither `evo2` nor `vtx` declares a torch ceiling, but nothing here proves

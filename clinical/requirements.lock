@@ -6,6 +6,9 @@
 # commit install the same packages.
 #
 # Generated from requirements.txt on python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145c85b262bb63dc0c7522254
+# QA-F01 base-image bump: verified unchanged on python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+# (CPython 3.12.16, linux/amd64): `pip install --no-deps -r` this file, `pip check` clean, and `pip freeze --all` (without
+# pip, setuptools, wheel) identical to it. No version moved; the file was not re-resolved.
 # (CPython 3.12.14, linux/amd64) with:
 #   python -m venv /v && /v/bin/pip install -r requirements.txt && /v/bin/pip freeze --all
 # with pip, setuptools and wheel removed. To change a version: edit requirements.txt,

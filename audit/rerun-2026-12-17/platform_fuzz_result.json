@@ -1,0 +1,24 @@
+{
+ "operations_in_schema": 61,
+ "protected_operations": 56,
+ "public_by_design": [
+  "GET /healthz",
+  "GET /readyz",
+  "POST /platform/auth/activate/begin",
+  "POST /platform/auth/activate/complete",
+  "POST /platform/auth/login"
+ ],
+ "requests_sent": 1144,
+ "examples_per_operation": 20,
+ "status_code_histogram": {
+  "200": 1,
+  "400": 33,
+  "401": 699,
+  "403": 2,
+  "422": 365,
+  "429": 43,
+  "503": 1
+ },
+ "unauthenticated_successes_on_protected_routes": [],
+ "server_errors_on_protected_routes": []
+}

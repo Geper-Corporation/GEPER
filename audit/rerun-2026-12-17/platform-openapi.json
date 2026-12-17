@@ -1,0 +1,8073 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "GEPER Platform API",
+  "description": "Platform operators: hospital registration, suspension, first-administrator invitation.",
+  "version": "1.0.0"
+ },
+ "paths": {
+  "/platform/auth/login": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Operator login: password AND authenticator (or backup) code; opens a platform session",
+    "operationId": "login_platform_auth_login_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/LoginRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Authenticated; the `__Host-platform_session` cookie is set. The body is empty."
+     },
+     "401": {
+      "description": "Authentication failed (any reason: one generic answer, same cost for an unknown operator and a wrong password)"
+     },
+     "403": {
+      "description": "`second_factor_enrolment_required`: the password was right but the operator has no authenticator (finish activation)"
+     },
+     "422": {
+      "description": "Malformed body"
+     },
+     "429": {
+      "description": "Too many attempts from this source"
+     }
+    }
+   }
+  },
+  "/platform/auth/activate/begin": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Begin an operator's activation (or the re-enrolment after an MFA recovery): activation code + chosen password",
+    "operationId": "activate_begin_platform_auth_activate_begin_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ActivateBeginRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "The authenticator secret, provisioning URI, backup codes and sealed ticket, shown once. Nothing is stored yet.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ActivateBeginResponse"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed (any reason)"
+     },
+     "422": {
+      "description": "`password_policy_refused` (12+ characters, not a common password, not based on the e-mail address)"
+     },
+     "429": {
+      "description": "Too many attempts from this source"
+     }
+    }
+   }
+  },
+  "/platform/auth/activate/complete": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Complete the activation with the first authenticator code; stores the password and factor and opens the session",
+    "operationId": "activate_complete_platform_auth_activate_complete_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ActivateCompleteRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Activated; the session cookie is set"
+     },
+     "401": {
+      "description": "Authentication failed (any reason: wrong code, bad ticket, wrong first code)"
+     },
+     "422": {
+      "description": "`password_policy_refused`"
+     },
+     "429": {
+      "description": "Too many attempts from this source"
+     }
+    }
+   }
+  },
+  "/platform/auth/logout": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "End this operator session",
+    "operationId": "logout_platform_auth_logout_post",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Ended; the cookie is cleared"
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/auth/me": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Who this operator session belongs to",
+    "operationId": "me_platform_auth_me_get",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OperatorMe"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/auth/password": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Change the operator's own password (every OTHER session of theirs ends)",
+    "operationId": "change_password_platform_auth_password_post",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChangePasswordRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Changed; `sessions_terminated` other sessions ended",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionsEnded"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`invalid_current_password` (counted toward the lockout)"
+     },
+     "422": {
+      "description": "`password_policy_refused` or `password_unchanged`"
+     }
+    }
+   }
+  },
+  "/platform/operators": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "List operators (support admin)",
+    "operationId": "list_operators_platform_operators_get",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/OperatorOut"
+         },
+         "title": "Response List Operators Platform Operators Get"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not a support admin"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Propose an operator (support admin + fresh authenticator code); a DIFFERENT support admin must approve",
+    "operationId": "propose_operator_platform_operators_post",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProposeOperatorRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OperatorProposed"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not a support admin / `step_up_failed`"
+     },
+     "409": {
+      "description": "`operator_email_in_use`"
+     },
+     "422": {
+      "description": "invalid e-mail / role"
+     }
+    }
+   }
+  },
+  "/platform/operators/{operator_id}/approval": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Approve a proposed operator (a DIFFERENT support admin than the proposer; fresh authenticator code)",
+    "operationId": "approve_operator_platform_operators__operator_id__approval_post",
+    "parameters": [
+     {
+      "name": "operator_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Operator Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StepUp"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "403": {
+      "description": "`two_person_rule` / not a support admin / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such operator"
+     },
+     "409": {
+      "description": "`operator_not_awaiting_approval`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/operators/{operator_id}/activation-code": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Issue a one-time activation code to an approved (or bootstrap) operator who has not activated; returned ONCE",
+    "operationId": "issue_activation_code_platform_operators__operator_id__activation_code_post",
+    "parameters": [
+     {
+      "name": "operator_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Operator Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StepUp"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssuedActivationCode"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not a support admin / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such operator"
+     },
+     "409": {
+      "description": "`operator_not_awaiting_activation`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/operators/{operator_id}/disabled": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Disable or re-enable ANOTHER operator (support admin; disabling ends their sessions; fresh authenticator code)",
+    "operationId": "set_operator_disabled_platform_operators__operator_id__disabled_post",
+    "parameters": [
+     {
+      "name": "operator_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Operator Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/OperatorDisabledRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionsEnded"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Not a support admin / self / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such operator"
+     },
+     "409": {
+      "description": "`operator_already_disabled` / `operator_not_disabled`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/operators/{operator_id}/mfa-recovery/request": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "D-09 recovery of an operator's authenticator, custodian 1: attest how the person's identity was verified",
+    "operationId": "request_mfa_recovery_platform_operators__operator_id__mfa_recovery_request_post",
+    "parameters": [
+     {
+      "name": "operator_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Operator Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/IdentityVerificationRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "403": {
+      "description": "Not a support admin / own factor / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such operator"
+     },
+     "409": {
+      "description": "`operator_not_active`"
+     },
+     "422": {
+      "description": "`invalid_identity_verification`"
+     }
+    }
+   }
+  },
+  "/platform/operators/{operator_id}/mfa-recovery/approval": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "D-09 recovery, custodian 2 (a DIFFERENT support admin): clears the factor and issues a one-time activation code, returned ONCE",
+    "operationId": "approve_mfa_recovery_platform_operators__operator_id__mfa_recovery_approval_post",
+    "parameters": [
+     {
+      "name": "operator_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Operator Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/IdentityVerificationRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssuedActivationCode"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`two_person_rule` / not a support admin / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such operator"
+     },
+     "409": {
+      "description": "`no_open_recovery_request`"
+     },
+     "422": {
+      "description": "`invalid_identity_verification`"
+     }
+    }
+   }
+  },
+  "/platform/organisations": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Register a hospital (status `pending`; no staff; the registering operator is recorded by the database)",
+    "operationId": "register_organisation_platform_organisations_post",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RegisterOrganisationRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrganisationOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "409": {
+      "description": "`organisation_name_in_use` / `organisation_code_in_use`"
+     },
+     "422": {
+      "description": "Invalid input (`invalid_name`, `invalid_request`, `field_not_editable` ...)"
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "List organisations (profile and status only: no staff, no patients)",
+    "operationId": "list_organisations_platform_organisations_get",
+    "parameters": [
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 100
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "enum": [
+          "pending",
+          "active",
+          "suspended"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 1000000,
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrganisationList"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "One organisation: profile, status and the state of its initial-administrator invitation",
+    "operationId": "get_organisation_platform_organisations__org_id__get",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrganisationOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   },
+   "patch": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Edit operator-editable organisation fields (optimistic concurrency on `expected_updated_at`)",
+    "operationId": "update_organisation_platform_organisations__org_id__patch",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UpdateOrganisationRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrganisationOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation"
+     },
+     "409": {
+      "description": "`stale_organisation` / `organisation_name_in_use`"
+     },
+     "422": {
+      "description": "Invalid input"
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/suspension": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Suspend a hospital (ends every live staff and patient session of it; fresh authenticator code)",
+    "operationId": "suspend_organisation_platform_organisations__org_id__suspension_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StatusChangeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SessionsEnded"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`step_up_failed`"
+     },
+     "404": {
+      "description": "No such organisation"
+     },
+     "409": {
+      "description": "`organisation_status_unchanged`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/reactivation-requests": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "D4 step 1: record a request to reactivate a suspended hospital (the act is a DIFFERENT operator's)",
+    "operationId": "request_reactivation_platform_organisations__org_id__reactivation_requests_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StatusChangeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "403": {
+      "description": "`step_up_failed`"
+     },
+     "404": {
+      "description": "No such organisation"
+     },
+     "409": {
+      "description": "`organisation_not_suspended`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/reactivation": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "D4 step 2: reactivate a suspended hospital (a DIFFERENT operator than the requester, within 72 hours of the request)",
+    "operationId": "reactivate_organisation_platform_organisations__org_id__reactivation_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StatusChangeRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/OrganisationOut"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`reactivation_needs_request` / `two_person_rule` / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such organisation"
+     },
+     "409": {
+      "description": "`organisation_not_suspended`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/initial-administrator-invitations": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Invite the hospital's first administrator (fresh authenticator code). The raw token is in THIS response ONLY, once.",
+    "operationId": "invite_initial_administrator_platform_organisations__org_id__initial_administrator_invitations_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/InviteRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssuedInvitation"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`step_up_failed`"
+     },
+     "404": {
+      "description": "No such organisation"
+     },
+     "409": {
+      "description": "`invitation_already_pending` / `user_email_in_use` / `organisation_has_administrator` / `organisation_suspended`"
+     },
+     "422": {
+      "description": "`invalid_email` / `invalid_expiry`"
+     }
+    }
+   },
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The state of the hospital's initial-administrator invitations (never a token)",
+    "operationId": "list_invitations_platform_organisations__org_id__initial_administrator_invitations_get",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/InvitationOut"
+         },
+         "title": "Response List Invitations Platform Organisations  Org Id  Initial Administrator Invitations Get"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/initial-administrator-invitations/{invitation_id}/revocation": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Revoke a pending initial-administrator invitation (its token stops working)",
+    "operationId": "revoke_invitation_platform_organisations__org_id__initial_administrator_invitations__invitation_id__revocation_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "invitation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Invitation Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such invitation of this organisation"
+     },
+     "409": {
+      "description": "`invitation_not_open`: not pending any more (accepted, revoked or expired)"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/initial-administrator-invitations/{invitation_id}/resend": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Resend = rotate: a NEW token replaces the old one (which dies), returned ONCE (fresh authenticator code)",
+    "operationId": "resend_invitation_platform_organisations__org_id__initial_administrator_invitations__invitation_id__resend_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "invitation_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Invitation Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ResendRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/IssuedInvitation"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`step_up_failed`"
+     },
+     "404": {
+      "description": "No such invitation of this organisation"
+     },
+     "409": {
+      "description": "`invitation_not_open` (accepted or revoked) / `organisation_suspended`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/audit": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Operator-origin audit rows (newest first); never a secret, a token or a hash",
+    "operationId": "read_audit_platform_audit_get",
+    "parameters": [
+     {
+      "name": "action",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 100
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Action"
+      }
+     },
+     {
+      "name": "org_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "before_log_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Log Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AuditPage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/audit/initial-administrator-acceptances": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Acceptances of initial-administrator invitations (newest first); no user or address of the accepter",
+    "operationId": "read_initial_admin_acceptances_platform_audit_initial_administrator_acceptances_get",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "before_log_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "integer",
+         "minimum": 1
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Before Log Id"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/InitialAdminAcceptancePage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/listing": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The hospital's directory listing, published or not",
+    "operationId": "get_listing_platform_organisations__org_id__listing_get",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListingOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation or listing"
+     },
+     "409": {
+      "description": "`stale_listing` / `organisation_not_active` / `synthetic_organisation`"
+     },
+     "422": {
+      "description": "Invalid input"
+     }
+    }
+   },
+   "put": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Create or replace the draft listing (a published listing leaves the public until published again)",
+    "operationId": "save_listing_platform_organisations__org_id__listing_put",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ListingRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListingOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation or listing"
+     },
+     "409": {
+      "description": "`stale_listing` / `organisation_not_active` / `synthetic_organisation`"
+     },
+     "422": {
+      "description": "Invalid input"
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/listing/logo": {
+   "put": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Set or remove the listing's logo (PNG only); the listing becomes a draft",
+    "operationId": "set_listing_logo_platform_organisations__org_id__listing_logo_put",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ListingLogoRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListingOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation or listing"
+     },
+     "409": {
+      "description": "`stale_listing` / `organisation_not_active` / `synthetic_organisation`"
+     },
+     "422": {
+      "description": "Invalid input"
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/listing/publication": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Publish the listing, recording where the hospital's agreement is held",
+    "operationId": "publish_listing_platform_organisations__org_id__listing_publication_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ListingPublicationRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListingOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation or listing"
+     },
+     "409": {
+      "description": "`stale_listing` / `organisation_not_active` / `synthetic_organisation`"
+     },
+     "422": {
+      "description": "Invalid input"
+     }
+    }
+   }
+  },
+  "/platform/organisations/{org_id}/listing/withdrawal": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Take the listing off the public directory at once",
+    "operationId": "withdraw_listing_platform_organisations__org_id__listing_withdrawal_post",
+    "parameters": [
+     {
+      "name": "org_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ListingWithdrawalRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ListingOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such organisation or listing"
+     },
+     "409": {
+      "description": "`stale_listing` / `organisation_not_active` / `synthetic_organisation`"
+     },
+     "422": {
+      "description": "Invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Support tickets of every hospital, most recently changed first",
+    "operationId": "list_support_tickets_platform_support_tickets_get",
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 32,
+         "pattern": "^(open|in_progress|waiting_on_hospital|resolved|closed)$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Status"
+      }
+     },
+     {
+      "name": "org_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Org Id"
+      }
+     },
+     {
+      "name": "assigned_to",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Assigned To"
+      }
+     },
+     {
+      "name": "unassigned",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "boolean",
+       "default": false,
+       "title": "Unassigned"
+      }
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 200
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Q"
+      }
+     },
+     {
+      "name": "sla",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "maxLength": 16,
+         "pattern": "^(overdue|due_soon|at_risk)$"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Sla"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 200,
+       "minimum": 1,
+       "default": 50,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 1000000,
+       "minimum": 0,
+       "default": 0,
+       "title": "Offset"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportTicketListOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/assignees": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The active operators a support ticket can be assigned to",
+    "operationId": "list_support_assignees_platform_support_assignees_get",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportAssigneeListOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "One support ticket with its whole thread (audited)",
+    "operationId": "get_support_ticket_platform_support_tickets__ticket_id__get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportTicketOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/attachment": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The ticket's attachment, as a download (audited)",
+    "operationId": "get_support_attachment_platform_support_tickets__ticket_id__attachment_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "image/png": {},
+       "image/jpeg": {},
+       "text/plain": {}
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/assignment": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Assign the ticket to an active operator, or to nobody",
+    "operationId": "assign_support_ticket_platform_support_tickets__ticket_id__assignment_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportAssignmentRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportTicketOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/replies": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Reply to the hospital as GEPER support (not on a closed ticket)",
+    "operationId": "reply_support_ticket_platform_support_tickets__ticket_id__replies_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportReplyRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportTicketOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/status": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Set the ticket's status (any of the five, closing included)",
+    "operationId": "set_support_status_platform_support_tickets__ticket_id__status_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportStatusRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportTicketOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/notes": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "GEPER's internal notes on a ticket (support team only; never shown to the hospital)",
+    "operationId": "list_support_notes_platform_support_tickets__ticket_id__notes_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportNoteListOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   },
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Add an internal note (a support agent, lead or admin; audited without its text; sends nothing to the hospital)",
+    "operationId": "add_support_note_platform_support_tickets__ticket_id__notes_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportNoteRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportNoteListOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     },
+     "403": {
+      "description": "`role_not_permitted` (a support viewer)"
+     }
+    }
+   }
+  },
+  "/platform/support/metrics": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The support desk's numbers over the last `days` days and right now (aggregates only)",
+    "operationId": "support_metrics_platform_support_metrics_get",
+    "parameters": [
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 365,
+       "minimum": 1,
+       "default": 30,
+       "title": "Days"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportMetricsOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/sla-targets": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "GEPER's response-time targets per priority, in minutes (CLINICAL_SUPPORT_SLA_TARGETS)",
+    "operationId": "support_sla_targets_platform_support_sla_targets_get",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportSlaTargetsOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/help-notes": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Every Soma help note with its status, for review. Read only: a note is approved by a reviewed change to its file",
+    "operationId": "support_help_notes_platform_support_help_notes_get",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportHelpNoteListOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/soma/summary": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Soma: a short summary of the ticket for the operator (reads the ticket, audited; sends nothing)",
+    "operationId": "soma_support_summary_platform_support_tickets__ticket_id__soma_summary_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportSomaSummaryOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/soma/similar": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Soma: solved tickets that look like this one (subjects only; sends nothing)",
+    "operationId": "soma_support_similar_platform_support_tickets__ticket_id__soma_similar_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportSomaSimilarOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/soma/reply-draft": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Soma: a DRAFT reply from GEPER's approved help notes, for the operator to edit and send themselves (sends nothing)",
+    "operationId": "soma_support_reply_draft_platform_support_tickets__ticket_id__soma_reply_draft_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportSomaReplyDraftOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket (or, for the attachment, the ticket has none)"
+     },
+     "409": {
+      "description": "`support_ticket_closed` / `support_status_unchanged` / `support_assignment_unchanged`"
+     },
+     "422": {
+      "description": "`invalid_support_status` / `invalid_support_reply` / `invalid_assignee` / invalid input"
+     },
+     "403": {
+      "description": "`role_not_permitted` (a support viewer)"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/access/settings": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The hospital's settings, while it allows support access on this ticket (audited)",
+    "operationId": "support_access_settings_platform_support_tickets__ticket_id__access_settings_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportAccessSettingsOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`support_access_not_granted`: the hospital has not allowed access on this ticket, or it has ended or expired"
+     },
+     "404": {
+      "description": "No such ticket"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/access/users": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The hospital's staff accounts and their sign-in state, while it allows support access on this ticket (audited)",
+    "operationId": "support_access_users_platform_support_tickets__ticket_id__access_users_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportAccessUserListOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`support_access_not_granted`: the hospital has not allowed access on this ticket, or it has ended or expired"
+     },
+     "404": {
+      "description": "No such ticket"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/access/errors": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "The hospital's recent failed and refused actions (no record ids or details), while it allows support access (audited)",
+    "operationId": "support_access_errors_platform_support_tickets__ticket_id__access_errors_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "days",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 30,
+       "minimum": 1,
+       "default": 7,
+       "title": "Days"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 500,
+       "minimum": 1,
+       "default": 100,
+       "title": "Limit"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportAccessErrorListOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`support_access_not_granted`: the hospital has not allowed access on this ticket, or it has ended or expired"
+     },
+     "404": {
+      "description": "No such ticket"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/actions/unlock": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Unlock a staff account at this hospital, while it allows read and fix on this ticket (step-up, audited)",
+    "operationId": "support_action_unlock_platform_support_tickets__ticket_id__actions_unlock_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportActionStaffRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportActionOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`support_access_not_granted` (no live grant) / `support_actions_not_allowed` (the grant is read only) / `support_action_target_not_allowed` (an Administrator, the granting Administrator or a disabled account) / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such ticket, or no such staff account at that hospital"
+     },
+     "409": {
+      "description": "`support_action_unchanged` (nothing to fix) / `organisation_not_active` / `support_reset_needs_mail` (mail or the staff portal's reset page is not set up: the Administrator resets instead)"
+     },
+     "422": {
+      "description": "`field_not_editable` (not one of the allowed settings) / `field_patch_invalid` / a malformed body"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/actions/reset-sign-in": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "End a staff member's sessions and email THEM a link to set their own password (step-up, audited; never for an Administrator)",
+    "operationId": "support_action_reset_sign_in_platform_support_tickets__ticket_id__actions_reset_sign_in_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportActionStaffRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportActionOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`support_access_not_granted` (no live grant) / `support_actions_not_allowed` (the grant is read only) / `support_action_target_not_allowed` (an Administrator, the granting Administrator or a disabled account) / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such ticket, or no such staff account at that hospital"
+     },
+     "409": {
+      "description": "`support_action_unchanged` (nothing to fix) / `organisation_not_active` / `support_reset_needs_mail` (mail or the staff portal's reset page is not set up: the Administrator resets instead)"
+     },
+     "422": {
+      "description": "`field_not_editable` (not one of the allowed settings) / `field_patch_invalid` / a malformed body"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/actions/setting": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Change one allowed hospital setting (its postal address), while it allows read and fix on this ticket (step-up, audited)",
+    "operationId": "support_action_setting_platform_support_tickets__ticket_id__actions_setting_post",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportActionSettingRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportActionOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`support_access_not_granted` (no live grant) / `support_actions_not_allowed` (the grant is read only) / `support_action_target_not_allowed` (an Administrator, the granting Administrator or a disabled account) / `step_up_failed`"
+     },
+     "404": {
+      "description": "No such ticket, or no such staff account at that hospital"
+     },
+     "409": {
+      "description": "`support_action_unchanged` (nothing to fix) / `organisation_not_active` / `support_reset_needs_mail` (mail or the staff portal's reset page is not set up: the Administrator resets instead)"
+     },
+     "422": {
+      "description": "`field_not_editable` (not one of the allowed settings) / `field_patch_invalid` / a malformed body"
+     }
+    }
+   }
+  },
+  "/platform/support/import": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Import an offline hospital's signed ticket file (creates the ticket, or adds the hospital's newer replies)",
+    "operationId": "import_support_ticket_platform_support_import_post",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SupportFileIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportImportOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket"
+     },
+     "409": {
+      "description": "`support_file_conflict` / `support_ticket_not_imported` / `support_exchange_not_set_up`"
+     },
+     "422": {
+      "description": "`invalid_support_file` / `support_file_signature_invalid` / `support_file_wrong_direction` / `support_file_unknown_hospital`"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/reply-file": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "GEPER's signed reply file for an imported ticket, to email to the hospital (audited read)",
+    "operationId": "support_reply_file_platform_support_tickets__ticket_id__reply_file_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {}
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "404": {
+      "description": "No such ticket"
+     },
+     "409": {
+      "description": "`support_file_conflict` / `support_ticket_not_imported` / `support_exchange_not_set_up`"
+     },
+     "422": {
+      "description": "`invalid_support_file` / `support_file_signature_invalid` / `support_file_wrong_direction` / `support_file_unknown_hospital`"
+     }
+    }
+   }
+  },
+  "/platform/support/tickets/{ticket_id}/help-note-draft": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "A draft Soma help note from a solved ticket, for GEPER to edit and approve (audited read)",
+    "operationId": "support_help_note_draft_platform_support_tickets__ticket_id__help_note_draft_get",
+    "parameters": [
+     {
+      "name": "ticket_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Ticket Id"
+      }
+     },
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "text/markdown": {}
+      }
+     },
+     "409": {
+      "description": "`support_ticket_not_solved`"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/inbox": {
+   "get": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Ticket files delivered over the approved link, waiting to be imported",
+    "operationId": "support_inbox_platform_support_inbox_get",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportInboxOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/platform/support/inbox/import": {
+   "post": {
+    "tags": [
+     "platform"
+    ],
+    "summary": "Import every ticket file waiting in the link inbox (each one checked and audited; a refused file is set aside)",
+    "operationId": "import_support_inbox_platform_support_inbox_import_post",
+    "parameters": [
+     {
+      "name": "__Host-platform_session",
+      "in": "cookie",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "  Host-Platform Session"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SupportInboxImportOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Authentication failed"
+     },
+     "403": {
+      "description": "`role_not_permitted` (a support viewer)"
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/support-link/v1/deliver": {
+   "post": {
+    "tags": [
+     "support link"
+    ],
+    "summary": "A linked hospital delivers a signed ticket file",
+    "operationId": "deliver_support_link_v1_deliver_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Deliver Support Link V1 Deliver Post"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not_accepted`: not a linked hospital, not signed by it, or not fresh"
+     }
+    }
+   }
+  },
+  "/support-link/v1/replies": {
+   "post": {
+    "tags": [
+     "support link"
+    ],
+    "summary": "A linked hospital fetches GEPER's signed reply files",
+    "operationId": "replies_support_link_v1_replies_post",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": true,
+         "type": "object",
+         "title": "Response Replies Support Link V1 Replies Post"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "`not_accepted`: not a linked hospital, not signed by it, or not fresh"
+     }
+    }
+   }
+  },
+  "/healthz": {
+   "get": {
+    "tags": [
+     "health"
+    ],
+    "summary": "Liveness probe",
+    "description": "Is this PROCESS alive? Nothing more, and it touches no dependency (a liveness probe that fails when the database is down restarts a healthy\nprocess in a loop).",
+    "operationId": "healthz_healthz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "additionalProperties": {
+          "type": "string"
+         },
+         "type": "object",
+         "title": "Response Healthz Healthz Get"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/readyz": {
+   "get": {
+    "tags": [
+     "health"
+    ],
+    "summary": "Readiness probe (touches the database)",
+    "description": "Can this SERVICE do its job? 503 naming the check that failed, in this order: proxy trust, TOTP key custody, the platform DSN, the database and\nits schema version. Only the PLATFORM role's DSN is needed.",
+    "operationId": "readyz_readyz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "ActivateBeginRequest": {
+    "properties": {
+     "email": {
+      "type": "string",
+      "maxLength": 320,
+      "minLength": 3,
+      "title": "Email"
+     },
+     "activation_code": {
+      "type": "string",
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Activation Code"
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Password"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "email",
+     "activation_code",
+     "password"
+    ],
+    "title": "ActivateBeginRequest"
+   },
+   "ActivateBeginResponse": {
+    "properties": {
+     "secret": {
+      "type": "string",
+      "title": "Secret"
+     },
+     "provisioning_uri": {
+      "type": "string",
+      "title": "Provisioning Uri"
+     },
+     "backup_codes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Backup Codes"
+     },
+     "ticket": {
+      "type": "string",
+      "title": "Ticket"
+     }
+    },
+    "type": "object",
+    "required": [
+     "secret",
+     "provisioning_uri",
+     "backup_codes",
+     "ticket"
+    ],
+    "title": "ActivateBeginResponse",
+    "description": "Shown ONCE. Nothing is stored until `complete`."
+   },
+   "ActivateCompleteRequest": {
+    "properties": {
+     "email": {
+      "type": "string",
+      "maxLength": 320,
+      "minLength": 3,
+      "title": "Email"
+     },
+     "activation_code": {
+      "type": "string",
+      "maxLength": 256,
+      "minLength": 1,
+      "title": "Activation Code"
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Password"
+     },
+     "ticket": {
+      "type": "string",
+      "maxLength": 4096,
+      "minLength": 1,
+      "title": "Ticket"
+     },
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "email",
+     "activation_code",
+     "password",
+     "ticket",
+     "totp_code"
+    ],
+    "title": "ActivateCompleteRequest"
+   },
+   "AuditPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/AuditRow"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "next_before_log_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Before Log Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "AuditPage"
+   },
+   "AuditRow": {
+    "properties": {
+     "log_id": {
+      "type": "integer",
+      "title": "Log Id"
+     },
+     "org_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Org Id"
+     },
+     "user_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "User Id"
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     },
+     "actor_role": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Actor Role"
+     },
+     "action": {
+      "type": "string",
+      "title": "Action"
+     },
+     "resource_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resource Type"
+     },
+     "resource_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resource Id"
+     },
+     "outcome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome"
+     },
+     "details": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Details",
+      "default": {}
+     },
+     "ip_address": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ip Address"
+     },
+     "operator_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Operator Email"
+     }
+    },
+    "type": "object",
+    "required": [
+     "log_id",
+     "timestamp",
+     "action"
+    ],
+    "title": "AuditRow"
+   },
+   "AuthorisedContact": {
+    "properties": {
+     "name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 320
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "AuthorisedContact"
+   },
+   "ChangePasswordRequest": {
+    "properties": {
+     "current_password": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Current Password"
+     },
+     "new_password": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "New Password"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "current_password",
+     "new_password"
+    ],
+    "title": "ChangePasswordRequest"
+   },
+   "Deployment": {
+    "properties": {
+     "label": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Label"
+     },
+     "notes": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2000
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Notes"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "Deployment"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "type": "array",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "title": "HTTPValidationError"
+   },
+   "IdentityVerificationRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "method": {
+      "type": "string",
+      "enum": [
+       "in_person_id_check",
+       "video_id_check",
+       "hospital_hr_confirmation"
+      ],
+      "title": "Method"
+     },
+     "reference": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Reference"
+     },
+     "verified_by": {
+      "type": "string",
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Verified By"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code",
+     "method",
+     "reference",
+     "verified_by"
+    ],
+    "title": "IdentityVerificationRequest",
+    "description": "How a custodian verified the identity of the operator whose authenticator is being replaced (D-09)."
+   },
+   "InitialAdminAcceptancePage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/InitialAdminAcceptanceRow"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "next_before_log_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Next Before Log Id"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items"
+    ],
+    "title": "InitialAdminAcceptancePage"
+   },
+   "InitialAdminAcceptanceRow": {
+    "properties": {
+     "log_id": {
+      "type": "integer",
+      "title": "Log Id"
+     },
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     },
+     "invitation_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Invitation Id"
+     },
+     "outcome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome"
+     }
+    },
+    "type": "object",
+    "required": [
+     "log_id",
+     "org_id",
+     "timestamp",
+     "invitation_id"
+    ],
+    "title": "InitialAdminAcceptanceRow",
+    "description": "ONB-51, data-minimised: NO user_id, NO ip_address, NO details. `log_id` lets the hospital's auditor find the full row."
+   },
+   "InvitationOut": {
+    "properties": {
+     "invitation_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Invitation Id"
+     },
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "email": {
+      "type": "string",
+      "title": "Email"
+     },
+     "purpose": {
+      "type": "string",
+      "title": "Purpose"
+     },
+     "proposed_roles": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Proposed Roles"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "state": {
+      "type": "string",
+      "title": "State"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expires At"
+     },
+     "last_sent_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Last Sent At"
+     },
+     "resend_count": {
+      "type": "integer",
+      "title": "Resend Count"
+     },
+     "accepted_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Accepted At"
+     },
+     "revoked_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Revoked At"
+     },
+     "created_by_operator_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created By Operator Email"
+     }
+    },
+    "type": "object",
+    "required": [
+     "invitation_id",
+     "org_id",
+     "email",
+     "purpose",
+     "proposed_roles",
+     "status",
+     "state",
+     "created_at",
+     "expires_at",
+     "last_sent_at",
+     "resend_count"
+    ],
+    "title": "InvitationOut"
+   },
+   "InvitationState": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "expires_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "status"
+    ],
+    "title": "InvitationState"
+   },
+   "InviteRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "email": {
+      "type": "string",
+      "maxLength": 320,
+      "minLength": 3,
+      "title": "Email"
+     },
+     "expires_in_hours": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 336.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires In Hours"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code",
+     "email"
+    ],
+    "title": "InviteRequest"
+   },
+   "IssuedActivationCode": {
+    "properties": {
+     "operator_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Operator Id"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expires At"
+     },
+     "activation_code": {
+      "type": "string",
+      "title": "Activation Code"
+     }
+    },
+    "type": "object",
+    "required": [
+     "operator_id",
+     "expires_at",
+     "activation_code"
+    ],
+    "title": "IssuedActivationCode",
+    "description": "The ONLY response that carries a raw operator activation code, once."
+   },
+   "IssuedInvitation": {
+    "properties": {
+     "invitation_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Invitation Id"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expires At"
+     },
+     "activation_token": {
+      "type": "string",
+      "title": "Activation Token"
+     }
+    },
+    "type": "object",
+    "required": [
+     "invitation_id",
+     "expires_at",
+     "activation_token"
+    ],
+    "title": "IssuedInvitation",
+    "description": "The ONLY response that carries a raw invitation token, once. It cannot be read back (no route returns it, the database does not hold it)."
+   },
+   "ListingLogoRequest": {
+    "properties": {
+     "png_base64": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 349528
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Png Base64"
+     },
+     "expected_updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expected Updated At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "png_base64",
+     "expected_updated_at"
+    ],
+    "title": "ListingLogoRequest"
+   },
+   "ListingOut": {
+    "properties": {
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "listing_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Listing Id"
+     },
+     "display_name": {
+      "type": "string",
+      "title": "Display Name"
+     },
+     "address_line1": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line1"
+     },
+     "address_line2": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line2"
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "City"
+     },
+     "region": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Region"
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Postal Code"
+     },
+     "country": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Country"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "website": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Website"
+     },
+     "services": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Services"
+     },
+     "has_logo": {
+      "type": "boolean",
+      "title": "Has Logo"
+     },
+     "synthetic": {
+      "type": "boolean",
+      "title": "Synthetic"
+     },
+     "consent_reference": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Consent Reference"
+     },
+     "confirmed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Confirmed At"
+     },
+     "confirmed_by": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Confirmed By"
+     },
+     "published_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Published At"
+     },
+     "withdrawn_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Withdrawn At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "org_id",
+     "listing_id",
+     "display_name",
+     "services",
+     "has_logo",
+     "synthetic",
+     "updated_at"
+    ],
+    "title": "ListingOut"
+   },
+   "ListingPublicationRequest": {
+    "properties": {
+     "consent_reference": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Consent Reference"
+     },
+     "expected_updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expected Updated At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "consent_reference",
+     "expected_updated_at"
+    ],
+    "title": "ListingPublicationRequest"
+   },
+   "ListingRequest": {
+    "properties": {
+     "display_name": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 2,
+      "title": "Display Name"
+     },
+     "address_line1": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line1"
+     },
+     "address_line2": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line2"
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "City"
+     },
+     "region": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Region"
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Postal Code"
+     },
+     "country": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2,
+        "pattern": "^[A-Z]{2}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Country"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 320,
+        "pattern": "^[^@\\s?&#]+@[^@\\s?&#]+\\.[^@\\s?&#]+$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "website": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 300,
+        "pattern": "^https://[^\\s/?#@]+([/?#]\\S*)?$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Website"
+     },
+     "services": {
+      "items": {
+       "type": "string",
+       "maxLength": 80,
+       "minLength": 1,
+       "pattern": "^[^\\x00]*$"
+      },
+      "type": "array",
+      "maxItems": 12,
+      "title": "Services"
+     },
+     "expected_updated_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expected Updated At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "display_name"
+    ],
+    "title": "ListingRequest",
+    "description": "The WHOLE draft: a field left out is cleared. `expected_updated_at` is null only when there is no listing yet."
+   },
+   "ListingWithdrawalRequest": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "reason"
+    ],
+    "title": "ListingWithdrawalRequest"
+   },
+   "LoginRequest": {
+    "properties": {
+     "email": {
+      "type": "string",
+      "maxLength": 320,
+      "minLength": 3,
+      "title": "Email"
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 1024,
+      "minLength": 1,
+      "title": "Password"
+     },
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "email",
+     "password",
+     "totp_code"
+    ],
+    "title": "LoginRequest"
+   },
+   "OperatorDisabledRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "disabled": {
+      "type": "boolean",
+      "title": "Disabled"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code",
+     "disabled",
+     "reason"
+    ],
+    "title": "OperatorDisabledRequest"
+   },
+   "OperatorMe": {
+    "properties": {
+     "operator_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Operator Id"
+     },
+     "email": {
+      "type": "string",
+      "title": "Email"
+     },
+     "display_name": {
+      "type": "string",
+      "title": "Display Name"
+     },
+     "role": {
+      "type": "string",
+      "title": "Role"
+     },
+     "permissions": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Permissions",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "operator_id",
+     "email",
+     "display_name",
+     "role"
+    ],
+    "title": "OperatorMe"
+   },
+   "OperatorOut": {
+    "properties": {
+     "operator_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Operator Id"
+     },
+     "email": {
+      "type": "string",
+      "title": "Email"
+     },
+     "display_name": {
+      "type": "string",
+      "title": "Display Name"
+     },
+     "role": {
+      "type": "string",
+      "title": "Role"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "bootstrap_origin": {
+      "type": "boolean",
+      "title": "Bootstrap Origin"
+     },
+     "created_by": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created By"
+     },
+     "approved_by": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Approved By"
+     },
+     "approved_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Approved At"
+     },
+     "disabled_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Disabled At"
+     },
+     "disabled_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Disabled Reason"
+     },
+     "second_factor_enrolled": {
+      "type": "boolean",
+      "title": "Second Factor Enrolled"
+     },
+     "locked_until": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Locked Until"
+     },
+     "activation_code_open": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Activation Code Open"
+     }
+    },
+    "type": "object",
+    "required": [
+     "operator_id",
+     "email",
+     "display_name",
+     "role",
+     "status",
+     "created_at",
+     "bootstrap_origin",
+     "second_factor_enrolled"
+    ],
+    "title": "OperatorOut"
+   },
+   "OperatorProposed": {
+    "properties": {
+     "operator_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Operator Id"
+     },
+     "status": {
+      "type": "string",
+      "const": "pending_activation",
+      "title": "Status"
+     }
+    },
+    "type": "object",
+    "required": [
+     "operator_id",
+     "status"
+    ],
+    "title": "OperatorProposed"
+   },
+   "OrganisationList": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/OrganisationOut"
+      },
+      "type": "array",
+      "title": "Items"
+     },
+     "limit": {
+      "type": "integer",
+      "title": "Limit"
+     },
+     "offset": {
+      "type": "integer",
+      "title": "Offset"
+     }
+    },
+    "type": "object",
+    "required": [
+     "items",
+     "limit",
+     "offset"
+    ],
+    "title": "OrganisationList"
+   },
+   "OrganisationOut": {
+    "properties": {
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "org_code": {
+      "type": "string",
+      "title": "Org Code"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "active",
+       "suspended"
+      ],
+      "title": "Status"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "registration_channel": {
+      "type": "string",
+      "title": "Registration Channel"
+     },
+     "address_line1": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line1"
+     },
+     "address_line2": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line2"
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "City"
+     },
+     "region": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Region"
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Postal Code"
+     },
+     "country": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Country"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone"
+     },
+     "general_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "General Email"
+     },
+     "external_reference": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "External Reference"
+     },
+     "authorised_contact": {
+      "$ref": "#/components/schemas/AuthorisedContact",
+      "default": {}
+     },
+     "deployment": {
+      "$ref": "#/components/schemas/Deployment",
+      "default": {}
+     },
+     "status_changed_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status Changed At"
+     },
+     "status_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Status Reason"
+     },
+     "reactivation_requested_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reactivation Requested At"
+     },
+     "reactivation_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reactivation Reason"
+     },
+     "created_by_operator_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created By Operator Email"
+     },
+     "initial_administrator_invitation": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/InvitationState"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "org_id",
+     "name",
+     "org_code",
+     "status",
+     "created_at",
+     "updated_at",
+     "registration_channel"
+    ],
+    "title": "OrganisationOut"
+   },
+   "ProposeOperatorRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "email": {
+      "type": "string",
+      "maxLength": 320,
+      "minLength": 3,
+      "title": "Email"
+     },
+     "display_name": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Display Name"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "support_admin",
+       "support_lead",
+       "support_agent",
+       "support_viewer"
+      ],
+      "title": "Role"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code",
+     "email",
+     "display_name",
+     "role"
+    ],
+    "title": "ProposeOperatorRequest"
+   },
+   "RegisterOrganisationRequest": {
+    "properties": {
+     "address_line1": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line1"
+     },
+     "address_line2": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line2"
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "City"
+     },
+     "region": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Region"
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Postal Code"
+     },
+     "country": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2,
+        "pattern": "^[A-Z]{2}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Country"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone"
+     },
+     "general_email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 320
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "General Email"
+     },
+     "external_reference": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "External Reference"
+     },
+     "authorised_contact": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AuthorisedContact"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "deployment": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Deployment"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 2,
+      "title": "Name"
+     },
+     "org_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64,
+        "minLength": 3,
+        "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Org Code"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "name"
+    ],
+    "title": "RegisterOrganisationRequest"
+   },
+   "ResendRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "expires_in_hours": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 336.0,
+        "minimum": 1.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expires In Hours"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code"
+    ],
+    "title": "ResendRequest"
+   },
+   "SessionsEnded": {
+    "properties": {
+     "sessions_terminated": {
+      "type": "integer",
+      "title": "Sessions Terminated"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sessions_terminated"
+    ],
+    "title": "SessionsEnded"
+   },
+   "StatusChangeRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "minLength": 1,
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code",
+     "reason"
+    ],
+    "title": "StatusChangeRequest"
+   },
+   "StepUp": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code"
+    ],
+    "title": "StepUp",
+    "description": "A body that only carries the fresh authenticator code a sensitive act needs."
+   },
+   "SupportAccessErrorListOut": {
+    "properties": {
+     "errors": {
+      "items": {
+       "$ref": "#/components/schemas/SupportAccessErrorOut"
+      },
+      "type": "array",
+      "title": "Errors"
+     }
+    },
+    "type": "object",
+    "required": [
+     "errors"
+    ],
+    "title": "SupportAccessErrorListOut"
+   },
+   "SupportAccessErrorOut": {
+    "properties": {
+     "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Timestamp"
+     },
+     "action": {
+      "type": "string",
+      "title": "Action"
+     },
+     "resource_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resource Type"
+     },
+     "outcome": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Outcome"
+     },
+     "actor_role": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Actor Role"
+     }
+    },
+    "type": "object",
+    "required": [
+     "timestamp",
+     "action"
+    ],
+    "title": "SupportAccessErrorOut"
+   },
+   "SupportAccessOut": {
+    "properties": {
+     "grant_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Grant Id"
+     },
+     "granted_by_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Granted By Name"
+     },
+     "granted_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Granted At"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expires At"
+     },
+     "allows_actions": {
+      "type": "boolean",
+      "title": "Allows Actions",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "grant_id",
+     "granted_at",
+     "expires_at"
+    ],
+    "title": "SupportAccessOut"
+   },
+   "SupportAccessSettingsOut": {
+    "properties": {
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "org_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Org Code"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "timezone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timezone"
+     },
+     "address_line1": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line1"
+     },
+     "address_line2": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line2"
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "City"
+     },
+     "region": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Region"
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Postal Code"
+     },
+     "country": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Country"
+     },
+     "general_email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "General Email"
+     },
+     "deployment_label": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Deployment Label"
+     },
+     "deployment_notes": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Deployment Notes"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Updated At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "org_id",
+     "name",
+     "status",
+     "created_at"
+    ],
+    "title": "SupportAccessSettingsOut"
+   },
+   "SupportAccessUserListOut": {
+    "properties": {
+     "users": {
+      "items": {
+       "$ref": "#/components/schemas/SupportAccessUserOut"
+      },
+      "type": "array",
+      "title": "Users"
+     }
+    },
+    "type": "object",
+    "required": [
+     "users"
+    ],
+    "title": "SupportAccessUserListOut"
+   },
+   "SupportAccessUserOut": {
+    "properties": {
+     "user_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "User Id"
+     },
+     "email": {
+      "type": "string",
+      "title": "Email"
+     },
+     "full_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Full Name"
+     },
+     "disabled": {
+      "type": "boolean",
+      "title": "Disabled"
+     },
+     "is_system_account": {
+      "type": "boolean",
+      "title": "Is System Account"
+     },
+     "locked": {
+      "type": "boolean",
+      "title": "Locked"
+     },
+     "locked_until": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Locked Until"
+     },
+     "failed_login_attempts": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Failed Login Attempts"
+     },
+     "mfa_enrolled": {
+      "type": "boolean",
+      "title": "Mfa Enrolled"
+     },
+     "password_reset_required": {
+      "type": "boolean",
+      "title": "Password Reset Required"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "roles": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Roles"
+     }
+    },
+    "type": "object",
+    "required": [
+     "user_id",
+     "email",
+     "disabled",
+     "is_system_account",
+     "locked",
+     "mfa_enrolled",
+     "password_reset_required",
+     "created_at",
+     "roles"
+    ],
+    "title": "SupportAccessUserOut"
+   },
+   "SupportActionOut": {
+    "properties": {
+     "action_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Action Id"
+     },
+     "action": {
+      "type": "string",
+      "title": "Action"
+     },
+     "target_user_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target User Id"
+     },
+     "target_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Name"
+     },
+     "sent_to": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sent To"
+     },
+     "link_expires_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Link Expires At"
+     },
+     "sessions_ended": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Sessions Ended"
+     },
+     "setting": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Setting"
+     },
+     "old_value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Old Value"
+     },
+     "new_value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "New Value"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "ticket": {
+      "$ref": "#/components/schemas/SupportTicketOut"
+     }
+    },
+    "type": "object",
+    "required": [
+     "action_id",
+     "action",
+     "created_at",
+     "ticket"
+    ],
+    "title": "SupportActionOut"
+   },
+   "SupportActionRecordOut": {
+    "properties": {
+     "action_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Action Id"
+     },
+     "action": {
+      "type": "string",
+      "title": "Action"
+     },
+     "grant_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Grant Id"
+     },
+     "operator_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Operator Id"
+     },
+     "operator_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Operator Name"
+     },
+     "target_user_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target User Id"
+     },
+     "target_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Name"
+     },
+     "setting": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Setting"
+     },
+     "old_value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Old Value"
+     },
+     "new_value": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "New Value"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "action_id",
+     "action",
+     "grant_id",
+     "operator_id",
+     "created_at"
+    ],
+    "title": "SupportActionRecordOut",
+    "description": "One fix GEPER support made on this ticket under the hospital's permission (migration 0053)."
+   },
+   "SupportActionSettingRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "setting": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Setting"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 500
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code",
+     "setting"
+    ],
+    "title": "SupportActionSettingRequest"
+   },
+   "SupportActionStaffRequest": {
+    "properties": {
+     "totp_code": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Totp Code"
+     },
+     "staff_account_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Staff Account Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "totp_code",
+     "staff_account_id"
+    ],
+    "title": "SupportActionStaffRequest"
+   },
+   "SupportAssigneeListOut": {
+    "properties": {
+     "assignees": {
+      "items": {
+       "$ref": "#/components/schemas/SupportAssigneeOut"
+      },
+      "type": "array",
+      "title": "Assignees"
+     }
+    },
+    "type": "object",
+    "required": [
+     "assignees"
+    ],
+    "title": "SupportAssigneeListOut"
+   },
+   "SupportAssigneeOut": {
+    "properties": {
+     "operator_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Operator Id"
+     },
+     "display_name": {
+      "type": "string",
+      "title": "Display Name"
+     },
+     "role": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Role"
+     }
+    },
+    "type": "object",
+    "required": [
+     "operator_id",
+     "display_name"
+    ],
+    "title": "SupportAssigneeOut"
+   },
+   "SupportAssignmentRequest": {
+    "properties": {
+     "assignee_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assignee Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "SupportAssignmentRequest"
+   },
+   "SupportAttachmentOut": {
+    "properties": {
+     "file_name": {
+      "type": "string",
+      "title": "File Name"
+     },
+     "content_type": {
+      "type": "string",
+      "title": "Content Type"
+     },
+     "size_bytes": {
+      "type": "integer",
+      "title": "Size Bytes"
+     },
+     "uploaded_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Uploaded At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file_name",
+     "content_type",
+     "size_bytes",
+     "uploaded_at"
+    ],
+    "title": "SupportAttachmentOut"
+   },
+   "SupportFileIn": {
+    "properties": {
+     "file": {
+      "title": "File"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "SupportFileIn"
+   },
+   "SupportHelpNoteListOut": {
+    "properties": {
+     "notes": {
+      "items": {
+       "$ref": "#/components/schemas/SupportHelpNoteOut"
+      },
+      "type": "array",
+      "title": "Notes"
+     },
+     "directory": {
+      "type": "string",
+      "title": "Directory"
+     }
+    },
+    "type": "object",
+    "required": [
+     "notes",
+     "directory"
+    ],
+    "title": "SupportHelpNoteListOut"
+   },
+   "SupportHelpNoteOut": {
+    "properties": {
+     "file": {
+      "type": "string",
+      "title": "File"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "approved": {
+      "type": "boolean",
+      "title": "Approved"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     }
+    },
+    "type": "object",
+    "required": [
+     "file",
+     "title",
+     "status",
+     "approved",
+     "text"
+    ],
+    "title": "SupportHelpNoteOut"
+   },
+   "SupportImportOut": {
+    "properties": {
+     "ticket": {
+      "$ref": "#/components/schemas/SupportTicketOut"
+     },
+     "created": {
+      "type": "boolean",
+      "title": "Created"
+     },
+     "messages_added": {
+      "type": "integer",
+      "title": "Messages Added"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ticket",
+     "created",
+     "messages_added"
+    ],
+    "title": "SupportImportOut"
+   },
+   "SupportInboxImportOut": {
+    "properties": {
+     "imported": {
+      "type": "integer",
+      "title": "Imported"
+     },
+     "refused": {
+      "type": "integer",
+      "title": "Refused"
+     },
+     "tickets": {
+      "items": {
+       "$ref": "#/components/schemas/SupportTicketOut"
+      },
+      "type": "array",
+      "title": "Tickets"
+     }
+    },
+    "type": "object",
+    "required": [
+     "imported",
+     "refused",
+     "tickets"
+    ],
+    "title": "SupportInboxImportOut"
+   },
+   "SupportInboxItemOut": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "organisation_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Organisation Name"
+     },
+     "ticket_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ticket Id"
+     },
+     "reference": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reference"
+     },
+     "subject": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Subject"
+     },
+     "issued_at": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Issued At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "org_id"
+    ],
+    "title": "SupportInboxItemOut"
+   },
+   "SupportInboxOut": {
+    "properties": {
+     "files": {
+      "items": {
+       "$ref": "#/components/schemas/SupportInboxItemOut"
+      },
+      "type": "array",
+      "title": "Files"
+     }
+    },
+    "type": "object",
+    "required": [
+     "files"
+    ],
+    "title": "SupportInboxOut"
+   },
+   "SupportMessageOut": {
+    "properties": {
+     "message_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Message Id"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind"
+     },
+     "body": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Body"
+     },
+     "from_status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "From Status"
+     },
+     "to_status": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Status"
+     },
+     "author_kind": {
+      "type": "string",
+      "title": "Author Kind"
+     },
+     "author_operator_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Operator Id"
+     },
+     "author_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Name"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "imported": {
+      "type": "boolean",
+      "title": "Imported",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "message_id",
+     "kind",
+     "author_kind",
+     "created_at"
+    ],
+    "title": "SupportMessageOut"
+   },
+   "SupportMetricsCountOut": {
+    "properties": {
+     "org_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Org Id"
+     },
+     "organisation_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Organisation Name"
+     },
+     "operator_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Operator Id"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "open": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Open"
+     },
+     "replies": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Replies"
+     }
+    },
+    "type": "object",
+    "title": "SupportMetricsCountOut"
+   },
+   "SupportMetricsOut": {
+    "properties": {
+     "days": {
+      "type": "integer",
+      "title": "Days"
+     },
+     "since": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Since"
+     },
+     "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Generated At"
+     },
+     "raised": {
+      "type": "integer",
+      "title": "Raised"
+     },
+     "solved": {
+      "type": "integer",
+      "title": "Solved"
+     },
+     "median_first_response_minutes": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Median First Response Minutes"
+     },
+     "median_resolution_minutes": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Median Resolution Minutes"
+     },
+     "first_response_met": {
+      "type": "integer",
+      "title": "First Response Met"
+     },
+     "first_response_missed": {
+      "type": "integer",
+      "title": "First Response Missed"
+     },
+     "resolution_met": {
+      "type": "integer",
+      "title": "Resolution Met"
+     },
+     "resolution_missed": {
+      "type": "integer",
+      "title": "Resolution Missed"
+     },
+     "open_total": {
+      "type": "integer",
+      "title": "Open Total"
+     },
+     "unassigned_open": {
+      "type": "integer",
+      "title": "Unassigned Open"
+     },
+     "overdue_now": {
+      "type": "integer",
+      "title": "Overdue Now"
+     },
+     "due_soon_now": {
+      "type": "integer",
+      "title": "Due Soon Now"
+     },
+     "open_by_status": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Open By Status"
+     },
+     "open_by_priority": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "type": "object",
+      "title": "Open By Priority"
+     },
+     "open_by_hospital": {
+      "items": {
+       "$ref": "#/components/schemas/SupportMetricsCountOut"
+      },
+      "type": "array",
+      "title": "Open By Hospital"
+     },
+     "open_by_assignee": {
+      "items": {
+       "$ref": "#/components/schemas/SupportMetricsCountOut"
+      },
+      "type": "array",
+      "title": "Open By Assignee"
+     },
+     "replies_by_operator": {
+      "items": {
+       "$ref": "#/components/schemas/SupportMetricsCountOut"
+      },
+      "type": "array",
+      "title": "Replies By Operator"
+     },
+     "targets": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/SupportSlaTargetOut"
+      },
+      "type": "object",
+      "title": "Targets"
+     }
+    },
+    "type": "object",
+    "required": [
+     "days",
+     "since",
+     "generated_at",
+     "raised",
+     "solved",
+     "first_response_met",
+     "first_response_missed",
+     "resolution_met",
+     "resolution_missed",
+     "open_total",
+     "unassigned_open",
+     "overdue_now",
+     "due_soon_now",
+     "open_by_status",
+     "open_by_priority",
+     "open_by_hospital",
+     "open_by_assignee",
+     "replies_by_operator",
+     "targets"
+    ],
+    "title": "SupportMetricsOut"
+   },
+   "SupportNoteListOut": {
+    "properties": {
+     "notes": {
+      "items": {
+       "$ref": "#/components/schemas/SupportNoteOut"
+      },
+      "type": "array",
+      "title": "Notes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "notes"
+    ],
+    "title": "SupportNoteListOut"
+   },
+   "SupportNoteOut": {
+    "properties": {
+     "note_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Note Id"
+     },
+     "body": {
+      "type": "string",
+      "title": "Body"
+     },
+     "operator_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Operator Id"
+     },
+     "author_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Author Name"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "note_id",
+     "body",
+     "operator_id",
+     "created_at"
+    ],
+    "title": "SupportNoteOut"
+   },
+   "SupportNoteRequest": {
+    "properties": {
+     "body": {
+      "type": "string",
+      "maxLength": 5000,
+      "minLength": 1,
+      "title": "Body"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "body"
+    ],
+    "title": "SupportNoteRequest"
+   },
+   "SupportReplyRequest": {
+    "properties": {
+     "body": {
+      "type": "string",
+      "maxLength": 10000,
+      "minLength": 1,
+      "title": "Body"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "body"
+    ],
+    "title": "SupportReplyRequest"
+   },
+   "SupportSlaOut": {
+    "properties": {
+     "first_response_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Response At"
+     },
+     "first_response_due_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "First Response Due At"
+     },
+     "resolution_due_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolution Due At"
+     },
+     "resolved_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved At"
+     },
+     "stage": {
+      "type": "string",
+      "title": "Stage"
+     },
+     "due_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Due At"
+     },
+     "state": {
+      "type": "string",
+      "title": "State"
+     }
+    },
+    "type": "object",
+    "required": [
+     "stage",
+     "state"
+    ],
+    "title": "SupportSlaOut"
+   },
+   "SupportSlaTargetOut": {
+    "properties": {
+     "first_response_minutes": {
+      "type": "integer",
+      "title": "First Response Minutes"
+     },
+     "resolution_minutes": {
+      "type": "integer",
+      "title": "Resolution Minutes"
+     }
+    },
+    "type": "object",
+    "required": [
+     "first_response_minutes",
+     "resolution_minutes"
+    ],
+    "title": "SupportSlaTargetOut"
+   },
+   "SupportSlaTargetsOut": {
+    "properties": {
+     "targets": {
+      "additionalProperties": {
+       "$ref": "#/components/schemas/SupportSlaTargetOut"
+      },
+      "type": "object",
+      "title": "Targets"
+     }
+    },
+    "type": "object",
+    "required": [
+     "targets"
+    ],
+    "title": "SupportSlaTargetsOut"
+   },
+   "SupportSomaReplyDraftOut": {
+    "properties": {
+     "draft": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Draft"
+     },
+     "sources": {
+      "items": {
+       "$ref": "#/components/schemas/SupportSomaSourceOut"
+      },
+      "type": "array",
+      "title": "Sources"
+     },
+     "used_model": {
+      "type": "boolean",
+      "title": "Used Model"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "required": [
+     "sources",
+     "used_model"
+    ],
+    "title": "SupportSomaReplyDraftOut"
+   },
+   "SupportSomaSimilarOut": {
+    "properties": {
+     "tickets": {
+      "items": {
+       "$ref": "#/components/schemas/SupportSomaSimilarTicketOut"
+      },
+      "type": "array",
+      "title": "Tickets"
+     }
+    },
+    "type": "object",
+    "required": [
+     "tickets"
+    ],
+    "title": "SupportSomaSimilarOut"
+   },
+   "SupportSomaSimilarTicketOut": {
+    "properties": {
+     "ticket_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Ticket Id"
+     },
+     "reference": {
+      "type": "string",
+      "title": "Reference"
+     },
+     "subject": {
+      "type": "string",
+      "title": "Subject"
+     },
+     "category": {
+      "type": "string",
+      "title": "Category"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "same_hospital": {
+      "type": "boolean",
+      "title": "Same Hospital"
+     },
+     "shared_words": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Shared Words"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ticket_id",
+     "reference",
+     "subject",
+     "category",
+     "status",
+     "updated_at",
+     "same_hospital",
+     "shared_words"
+    ],
+    "title": "SupportSomaSimilarTicketOut"
+   },
+   "SupportSomaSourceOut": {
+    "properties": {
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "heading": {
+      "type": "string",
+      "title": "Heading"
+     },
+     "file": {
+      "type": "string",
+      "title": "File"
+     }
+    },
+    "type": "object",
+    "required": [
+     "title",
+     "heading",
+     "file"
+    ],
+    "title": "SupportSomaSourceOut"
+   },
+   "SupportSomaSummaryOut": {
+    "properties": {
+     "summary": {
+      "type": "string",
+      "title": "Summary"
+     },
+     "used_model": {
+      "type": "boolean",
+      "title": "Used Model"
+     }
+    },
+    "type": "object",
+    "required": [
+     "summary",
+     "used_model"
+    ],
+    "title": "SupportSomaSummaryOut"
+   },
+   "SupportStatusRequest": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Status"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "status"
+    ],
+    "title": "SupportStatusRequest"
+   },
+   "SupportTicketListOut": {
+    "properties": {
+     "tickets": {
+      "items": {
+       "$ref": "#/components/schemas/SupportTicketSummaryOut"
+      },
+      "type": "array",
+      "title": "Tickets"
+     }
+    },
+    "type": "object",
+    "required": [
+     "tickets"
+    ],
+    "title": "SupportTicketListOut"
+   },
+   "SupportTicketOut": {
+    "properties": {
+     "ticket_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Ticket Id"
+     },
+     "reference": {
+      "type": "string",
+      "title": "Reference"
+     },
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "organisation_name": {
+      "type": "string",
+      "title": "Organisation Name"
+     },
+     "subject": {
+      "type": "string",
+      "title": "Subject"
+     },
+     "category": {
+      "type": "string",
+      "title": "Category"
+     },
+     "priority": {
+      "type": "string",
+      "title": "Priority"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "created_by_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created By Name"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "status_changed_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Status Changed At"
+     },
+     "assigned_operator_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assigned Operator Id"
+     },
+     "assigned_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assigned Name"
+     },
+     "assigned_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assigned At"
+     },
+     "imported_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Imported At"
+     },
+     "attachment": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SupportAttachmentOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "messages": {
+      "items": {
+       "$ref": "#/components/schemas/SupportMessageOut"
+      },
+      "type": "array",
+      "title": "Messages"
+     },
+     "support_access": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SupportAccessOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "support_actions": {
+      "items": {
+       "$ref": "#/components/schemas/SupportActionRecordOut"
+      },
+      "type": "array",
+      "title": "Support Actions"
+     }
+    },
+    "type": "object",
+    "required": [
+     "ticket_id",
+     "reference",
+     "org_id",
+     "organisation_name",
+     "subject",
+     "category",
+     "priority",
+     "description",
+     "status",
+     "created_at",
+     "updated_at",
+     "status_changed_at",
+     "messages"
+    ],
+    "title": "SupportTicketOut"
+   },
+   "SupportTicketSummaryOut": {
+    "properties": {
+     "ticket_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Ticket Id"
+     },
+     "reference": {
+      "type": "string",
+      "title": "Reference"
+     },
+     "org_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Org Id"
+     },
+     "organisation_name": {
+      "type": "string",
+      "title": "Organisation Name"
+     },
+     "subject": {
+      "type": "string",
+      "title": "Subject"
+     },
+     "category": {
+      "type": "string",
+      "title": "Category"
+     },
+     "priority": {
+      "type": "string",
+      "title": "Priority"
+     },
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "created_by_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Created By Name"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     },
+     "status_changed_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Status Changed At"
+     },
+     "assigned_operator_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assigned Operator Id"
+     },
+     "assigned_name": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assigned Name"
+     },
+     "has_attachment": {
+      "type": "boolean",
+      "title": "Has Attachment"
+     },
+     "reply_count": {
+      "type": "integer",
+      "title": "Reply Count"
+     },
+     "imported_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Imported At"
+     },
+     "note_count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Note Count"
+     },
+     "sla": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/SupportSlaOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "type": "object",
+    "required": [
+     "ticket_id",
+     "reference",
+     "org_id",
+     "organisation_name",
+     "subject",
+     "category",
+     "priority",
+     "status",
+     "created_at",
+     "updated_at",
+     "status_changed_at",
+     "has_attachment",
+     "reply_count"
+    ],
+    "title": "SupportTicketSummaryOut"
+   },
+   "UpdateOrganisationRequest": {
+    "properties": {
+     "address_line1": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line1"
+     },
+     "address_line2": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address Line2"
+     },
+     "city": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "City"
+     },
+     "region": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 100
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Region"
+     },
+     "postal_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 20
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Postal Code"
+     },
+     "country": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 2,
+        "pattern": "^[A-Z]{2}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Country"
+     },
+     "phone": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 40
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Phone"
+     },
+     "general_email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 320
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "General Email"
+     },
+     "external_reference": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "External Reference"
+     },
+     "authorised_contact": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AuthorisedContact"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "deployment": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Deployment"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "name": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200,
+        "minLength": 2
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "expected_updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expected Updated At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "expected_updated_at"
+    ],
+    "title": "UpdateOrganisationRequest",
+    "description": "Only the fields present are changed; an explicit null clears one. `expected_updated_at` (the `updated_at` the caller read) is REQUIRED:\na stale write is a 409. `org_id`, `org_code`, `status` and the registration provenance cannot be set here."
+   },
+   "ValidationError": {
+    "properties": {
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Location"
+     },
+     "msg": {
+      "type": "string",
+      "title": "Message"
+     },
+     "type": {
+      "type": "string",
+      "title": "Error Type"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "ctx": {
+      "type": "object",
+      "title": "Context"
+     }
+    },
+    "type": "object",
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError"
+   }
+  }
+ }
+}

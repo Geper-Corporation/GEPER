@@ -189,11 +189,22 @@ class EnformerPlugin(PluginModel):
         self._weight_cache = WeightCache()
 
     def _load_impl(self) -> None:
-        # UPDATE 2026-09-11: requirements.txt now pins `transformers==4.56.2`
-        # (what the shipped image runs -- human ruling), which IS
-        # enformer-pytorch's own pin, so the constrained auto-install below
-        # is no longer refused on transformers' account. The paragraph below
-        # describes the earlier `>=5.12.1,<6.0.0` pin and is kept as history.
+        # UPDATE 2026-12-17 (QA-F02): requirements.txt now pins
+        # `transformers==5.27.1` -- no 4.x release clears transformers' own
+        # pip-audit advisories. enformer-pytorch 0.8.12 still hard-pins
+        # transformers[torch]==4.56.2 in its published metadata, so the
+        # constrained auto-install below is REFUSED on transformers' account
+        # again, exactly as the paragraph below describes; the image installs
+        # the package --no-deps instead. Enformer was then run on its real
+        # weights under 5.27.1 and its outputs match 4.56.2 to floating-point
+        # noise (docs/MODEL_STACK_UPGRADE_2026-12.md), so the declared pin is
+        # stale metadata rather than a real incompatibility.
+        #
+        # UPDATE 2026-09-11: requirements.txt then pinned `transformers==4.56.2`
+        # (what the shipped image ran -- human ruling), which WAS
+        # enformer-pytorch's own pin, so for that period the constrained
+        # auto-install below was no longer refused on transformers' account.
+        # The paragraph below describes the earlier `>=5.12.1,<6.0.0` pin.
         #
         # MANUAL INSTALL REQUIRED IN A CORRECTLY-PINNED ENVIRONMENT -- BY
         # DESIGN, NOT A BUG. `enformer-pytorch` cannot be acquired through

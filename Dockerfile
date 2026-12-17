@@ -245,10 +245,11 @@ RUN pip install --no-cache-dir "pip==26.3"
 # (geper/requirements-model-stack.lock, generated from geper/requirements-model-stack.in on this image's Python 3.12 / linux-amd64
 # with the constraints file geper/requirements.constraints.txt honoured; see the lock's header for the exact command) contains EXACTLY what
 # the steps below used to install separately and without hashes:
-#   * torch==2.7.1+cpu, torchvision==0.22.1+cpu, torchaudio==2.7.1+cpu (PyTorch CPU index; PyPI does not host the +cpu local versions),
+#   * torch==2.14.1+cpu, torchvision==0.29.1+cpu (PyTorch CPU index; PyPI does not host the +cpu local versions). QA-F02: torchaudio is no
+#     longer installed at all -- no release pairs with this torch and GEPER imports it nowhere (geper/requirements.txt's torchaudio writeup),
 #   * everything in geper/requirements.txt and kim_pipeline/requirements.txt (tensorflow, rna-fm, evo2, ...),
 #   * enformer-pytorch==0.8.12, borzoi-pytorch==0.5.1 (--no-deps by construction), intervaltree~=3.1.0 and mmsplice==2.4.0,
-#   * the FINAL authoritative transformers==4.56.2 (see below).
+#   * the FINAL authoritative transformers==5.27.1 (see below).
 # Two indexes are named because the +cpu wheels exist only on the PyTorch index; the hashes make that safe (a same-named file from the other
 # index has a different hash and is refused). Install tested in a temporary venv on 2026-11-29 (installed set == lock, `pip check`: only the
 # two documented conflicts); NO image was built (the owner of Docker builds runs the first real build from this file).
@@ -288,6 +289,19 @@ RUN pip uninstall -y pytest pytest-cov pytest-anyio coverage pypdf \
 #     until 2026-09-11, when (human ruling) both were changed to
 #     "transformers==4.56.2", the version this image ships (see the final
 #     pin below; geper/tests/test_transformers_pin_matches_image.py).
+#
+# QA-F02 UPDATE (2026-12-17): the image now ships transformers==5.27.1.
+# No 4.x release clears transformers' thirteen pip-audit advisories (the
+# newest, PYSEC-2026-3929, is first fixed in 5.10.0), so staying on 4.56.2
+# was not an option. BOTH enformer-pytorch and borzoi-pytorch are therefore
+# installed --no-deps (the lock already does this), and BOTH were then run
+# on their REAL weights under torch 2.14.1 + transformers 5.27.1 and under
+# the old 2.7.1 + 4.56.2 pair, on GPU and CPU: every output matches to
+# floating-point noise and GEPER's own score and classification are
+# unchanged. Their declared ceilings are stale metadata, not an observed
+# failure -- that verification is what this pin rests on, recorded in
+# docs/MODEL_STACK_UPGRADE_2026-12.md. The paragraphs below are kept as the
+# record of why 4.56.2 was chosen at the time.
 #
 # These three constraints are mutually exclusive: no single transformers
 # version satisfies enformer-pytorch's exact ==4.56.2 pin AND
@@ -382,16 +396,18 @@ RUN printf '%s\n' 'mmsplice==2.4.0 --hash=sha256:d70a3a281b9433b89e6a8612cc2ca26
 # monkey-patch (its own `_load_impl`) is an `if not hasattr(...)` no-op
 # guard and does nothing under transformers 4.x -- harmless either way,
 # not something this pin conflicts with.
-# W4: this used to be `RUN pip install "transformers==4.56.2"`. The lock now pins transformers==4.56.2 (with hashes) and, being installed
-# --no-deps from one resolution, nothing can override it afterwards: THE LOCK LINE `transformers==4.56.2` IS NOW THE AUTHORITY
+# W4: this used to be `RUN pip install "transformers==4.56.2"`. The lock now pins transformers==5.27.1 (with hashes) and, being installed
+# --no-deps from one resolution, nothing can override it afterwards: THE LOCK LINE `transformers==5.27.1` IS NOW THE AUTHORITY
 # (geper/tests/test_transformers_pin_matches_image.py reads it from geper/requirements-model-stack.lock).
+# QA-F02: under transformers 5.x the plugins' `post_init` / `all_tied_weights_keys` shims in enformer_plugin.py and borzoi_plugin.py stop
+# being no-ops and do their work; both models were verified on real weights under this pin (docs/MODEL_STACK_UPGRADE_2026-12.md).
 
 # Build-time dependency sanity gate -- surfaces conflicts in the build log
 # rather than silently shipping a broken environment. Not a hard failure:
 # borzoi-pytorch's own declared ">=4.57.6" is EXPECTED to be flagged here
 # (see the verified-conflict writeup above) and must not block the build;
 # any OTHER conflict listed is genuinely new and worth investigating.
-RUN pip check || echo "pip check reported the conflict(s) above -- if the ONLY one listed is borzoi-pytorch's own declared transformers>=4.57.6 (vs the intentionally-pinned 4.56.2), that is the known, accepted conflict documented above. Any other conflict needs investigating before trusting this image."
+RUN pip check || echo "pip check reported the conflict(s) above -- if the ONLY ones listed are enformer-pytorch's own declared transformers==4.56.2 and borzoi-pytorch's declared transformers>=4.57.6,<5 (vs the intentionally-pinned 5.27.1, QA-F02), those are the known, accepted conflicts documented above: both were verified on real weights under 5.27.1. Any other conflict needs investigating before trusting this image."
 
 # --- HyenaDNA source (not weights) --------------------------------------
 # Official repo has no PyPI package; geper/models/hyenadna.py normally

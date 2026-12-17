@@ -26,10 +26,10 @@ bigger machine.
 `COPY`s three pre-fetched CPU torch wheels. That is no longer true.)*
 
 The `Dockerfile` installs the pinned CPU-only PyTorch stack itself, directly from PyTorch's CPU wheel index
-(`https://download.pytorch.org/whl/cpu`: `torch==2.7.1+cpu`, `torchvision==0.22.1+cpu`, `torchaudio==2.7.1+cpu`), before the
+(`https://download.pytorch.org/whl/cpu`: `torch==2.14.1+cpu`, `torchvision==0.29.1+cpu`; QA-F02 dropped `torchaudio` entirely), before the
 requirements files. Its own comment says "Do not COPY local wheel files": they are not tracked in this repository and are
 absent from a hosted builder's build context. A fresh clone therefore needs network access to that index during the
-build, and nothing else. The CPU wheels are used so that the pinned `torch==2.7.1` requirement is already satisfied and the
+build, and nothing else. The CPU wheels are used so that the pinned `torch==2.14.1` requirement is already satisfied and the
 much larger default CUDA bundle is not pulled in from PyPI (CI enforces the same property: see the "Assert the CUDA stack
 was not pulled in" step in `.github/workflows/pytest.yml`).
 

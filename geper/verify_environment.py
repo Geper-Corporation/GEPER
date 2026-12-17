@@ -71,12 +71,15 @@ from component_identity import COMPONENT_NAME, SHORT_NAME
 EXPECTED = {
     "python_min": (3, 11),
     "python_max_exclusive": (3, 13),  # evo2's own PyPI metadata: >=3.11,<3.13
-    "torch": "2.7.1",
-    "torchvision": "0.22.1",
-    "torchaudio": "2.7.1",
+    "torch": "2.14.1",
+    "torchvision": "0.29.1",
+    # QA-F02: no torchaudio release pairs with torch 2.14.1 (its newest is
+    # 2.11.x), and GEPER never imports it, so the supported state is "not
+    # installed at all" -- see requirements.txt's torchaudio writeup.
+    "torchaudio": None,
     # Exact, not a range: the version the shipped image runs (Dockerfile's
     # last-wins pin; requirements.txt matches it -- human ruling 2026-09-11).
-    "transformers": "4.56.2",
+    "transformers": "5.27.1",
     "accelerate_min": "1.14.0",
     "accelerate_max_exclusive": "2.0.0",
     "tensorflow_min": "2.16.0",
@@ -230,45 +233,36 @@ def check_torchvision() -> CheckResult:
 
 def check_torchaudio() -> CheckResult:
     """
-    torchaudio is not imported anywhere in GEPER's own code, but is
-    checked anyway: an unpinned or mismatched torchaudio build (its
-    compiled extension registers custom ops against torch's C++ API at
-    import time via TORCH_LIBRARY_IMPL) fails with `OSError: undefined
-    symbol: torch_library_impl` the moment ANYTHING in the process
-    imports it -- and because that failure isn't scoped to whichever
-    module triggered the import, it can surface while loading an
-    unrelated model (e.g. ESM2) if a transitive dependency
-    (rna-fm, evo2/vtx) or the hosting environment (Colab ships
-    its own pre-installed torchaudio tied to Colab's default torch
-    version, not necessarily this project's pinned one) pulls in a
-    torchaudio build that doesn't match torch==2.7.1's ABI.
+    torchaudio must NOT be installed (QA-F02). GEPER imports it nowhere, and
+    no torchaudio release is paired with this project's torch, so any build
+    present is by definition built against another torch ABI. Its compiled
+    extension registers custom ops against torch's C++ API at import time
+    (TORCH_LIBRARY_IMPL), so a mismatched build fails with `OSError: undefined
+    symbol: torch_library_impl` the moment ANYTHING in the process imports it
+    -- and because that failure isn't scoped to whichever module triggered the
+    import, it can surface while loading an unrelated model (e.g. ESM2) if a
+    transitive dependency (rna-fm, evo2/vtx) or the hosting environment (Colab
+    ships its own pre-installed torchaudio) pulls one in.
     """
     if not _is_importable("torchaudio"):
         return CheckResult(
             "torchaudio",
-            "WARN",
-            f"torchaudio is not installed. {SHORT_NAME} itself never imports it, but leaving "
-            "it absent/unpinned in a shared environment (e.g. Colab, which ships its "
-            "own pre-installed torchaudio build) is exactly how a mismatched version "
-            "gets pulled in later and crashes an unrelated import "
-            "(`OSError: undefined symbol: torch_library_impl`) -- pin it explicitly.",
-            fix=f"pip install torchaudio=={EXPECTED['torchaudio']}",
+            "PASS",
+            f"torchaudio is not installed, which is what {SHORT_NAME} expects: it imports it "
+            f"nowhere, and no torchaudio release is paired with torch {EXPECTED['torch']}.",
         )
     import torchaudio  # noqa: WPS433
 
-    if torchaudio.__version__.split("+")[0] == EXPECTED["torchaudio"]:
-        return CheckResult("torchaudio", "PASS", f"torchaudio {torchaudio.__version__} detected.")
     return CheckResult(
         "torchaudio",
         "FAIL",
-        f"torchaudio {torchaudio.__version__} detected; {SHORT_NAME} pins "
-        f"{EXPECTED['torchaudio']} (PyTorch's own compatibility matrix pairing for "
-        f"torch {EXPECTED['torch']}). A mismatched torch/torchaudio pair fails with "
-        f"`OSError: undefined symbol: torch_library_impl` the moment torchaudio is "
-        f"imported by ANYTHING in the process -- this can appear to come from an "
-        f"unrelated model import (e.g. ESM2) if a transitive dependency imports "
-        f"torchaudio first.",
-        fix=f"pip install torchaudio=={EXPECTED['torchaudio']} --force-reinstall",
+        f"torchaudio {torchaudio.__version__} is installed; {SHORT_NAME} expects none at all "
+        f"(it imports it nowhere, and no torchaudio release is paired with torch "
+        f"{EXPECTED['torch']}, so this build was made for a different torch). An unpaired "
+        f"torchaudio fails with `OSError: undefined symbol: torch_library_impl` the moment it "
+        f"is imported by ANYTHING in the process -- this can appear to come from an unrelated "
+        f"model import (e.g. ESM2) if a transitive dependency imports torchaudio first.",
+        fix="pip uninstall -y torchaudio",
     )
 
 
@@ -740,18 +734,18 @@ def check_dependency_compatibility() -> CheckResult:
 
         t_version = torch.__version__.split("+")[0]
         ta_version = torchaudio.__version__.split("+")[0]
-        if t_version != EXPECTED["torch"] or ta_version != EXPECTED["torchaudio"]:
-            problems.append(
-                f"torch=={t_version} / torchaudio=={ta_version} is not the "
-                f"tested pair (torch=={EXPECTED['torch']} / "
-                f"torchaudio=={EXPECTED['torchaudio']}); this exact mismatch is "
-                f"what produces `OSError: undefined symbol: torch_library_impl` "
-                f"the moment torchaudio is imported by anything in the process "
-                f"(directly, or transitively via rna-fm/evo2's own "
-                f"dependencies, or a pre-installed Colab build) -- it can appear "
-                f"to originate from an unrelated model import (e.g. ESM2) rather "
-                f"than from torchaudio itself."
-            )
+        # QA-F02: no torchaudio release is paired with this torch, so ANY
+        # installed torchaudio was built against a different torch ABI.
+        problems.append(
+            f"torch=={t_version} / torchaudio=={ta_version}: torchaudio must not be "
+            f"installed at all (GEPER imports it nowhere, and no release is paired with "
+            f"torch=={EXPECTED['torch']}); an unpaired build is what produces `OSError: "
+            f"undefined symbol: torch_library_impl` the moment torchaudio is imported by "
+            f"anything in the process (directly, or transitively via rna-fm/evo2's own "
+            f"dependencies, or a pre-installed Colab build) -- it can appear to originate "
+            f"from an unrelated model import (e.g. ESM2) rather than from torchaudio itself. "
+            f"Remove it: pip uninstall -y torchaudio."
+        )
     if not problems:
         return CheckResult("Cross-package compatibility", "PASS", "No known-bad combination detected.")
     return CheckResult("Cross-package compatibility", "WARN", " ".join(problems))

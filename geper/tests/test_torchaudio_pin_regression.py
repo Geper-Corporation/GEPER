@@ -8,15 +8,17 @@ model (ESM2).
 
 This test verifies two things directly, without needing a real
 mismatched install to reproduce the crash:
-  1. `requirements.txt` now pins `torchaudio` explicitly (so `pip
-     install -r requirements.txt` always installs a known-good,
-     torch==2.7.1-compatible torchaudio rather than leaving whatever
-     the host environment already shipped untouched).
+  1. `requirements.txt` installs NO torchaudio and says why (QA-F02,
+     2026-12-17: torchaudio's newest release is 2.11.x, so none is
+     paired with torch 2.14.1, and GEPER imports torchaudio nowhere --
+     so the supported state is "not installed at all", which is the safe
+     end of the same rule the pin used to express).
   2. `verify_environment.py`'s startup validator independently detects
-     a torch/torchaudio version mismatch -- using fake `torch`/
-     `torchaudio` modules standing in for exactly the reported Colab
-     scenario (torch 2.7.1 + torchaudio 2.11.0) -- and reports it as a
-     FAIL/WARN with an actionable fix, before any model is imported.
+     ANY importable torchaudio -- using fake `torch`/`torchaudio`
+     modules standing in for exactly the reported Colab scenario (a
+     pre-installed torchaudio 2.11.0 next to this project's torch) --
+     and reports it as a FAIL/WARN telling the operator to remove it,
+     before any model is imported.
 """
 
 import importlib.machinery
@@ -34,17 +36,22 @@ class TestTorchaudioIsPinnedInRequirements(unittest.TestCase):
         with open(os.path.join(_REPO_ROOT, "requirements.txt"), encoding="utf-8") as fh:
             self.requirements_text = fh.read()
 
-    def test_torchaudio_is_pinned_exactly(self):
-        match = re.search(r"^torchaudio==([\w.+-]+)\s*$", self.requirements_text, re.MULTILINE)
-        self.assertIsNotNone(match, "requirements.txt must pin an exact torchaudio version")
+    def test_torchaudio_is_not_installed_at_all(self):
+        """QA-F02: no torchaudio requirement line of any kind, and the file explains the decision."""
+        lines = [ln for ln in self.requirements_text.splitlines() if re.match(r"^\s*torchaudio\b", ln)]
+        self.assertEqual(lines, [], f"requirements.txt must install no torchaudio; found {lines}")
+        self.assertIn("torchaudio: DELIBERATELY NOT INSTALLED", self.requirements_text)
+        self.assertIn("torch_library_impl", self.requirements_text)
 
-    def test_torchaudio_pin_matches_torch_pin(self):
-        """torchaudio and torch must be pinned to the SAME version -- that's the pairing PyTorch's own compatibility matrix requires for this release line."""
+    def test_torch_and_torchvision_are_still_pinned_as_a_pair(self):
+        """The pairing rule still holds for the one companion package that does have a matching release."""
         torch_match = re.search(r"^torch==([\w.+-]+)\s*$", self.requirements_text, re.MULTILINE)
-        torchaudio_match = re.search(r"^torchaudio==([\w.+-]+)\s*$", self.requirements_text, re.MULTILINE)
+        torchvision_match = re.search(r"^torchvision==([\w.+-]+)\s*$", self.requirements_text, re.MULTILINE)
         self.assertIsNotNone(torch_match)
-        self.assertIsNotNone(torchaudio_match)
-        self.assertEqual(torch_match.group(1), torchaudio_match.group(1))
+        self.assertIsNotNone(torchvision_match)
+        # Not equal versions (torchvision has its own numbering); both must simply be exact.
+        self.assertRegex(torch_match.group(1), r"^\d+\.\d+\.\d+")
+        self.assertRegex(torchvision_match.group(1), r"^\d+\.\d+\.\d+")
 
 
 class TestStartupValidatorCatchesTorchaudioMismatch(unittest.TestCase):
@@ -64,7 +71,7 @@ class TestStartupValidatorCatchesTorchaudioMismatch(unittest.TestCase):
             sys.modules.pop(name, None)
 
         fake_torch = types.ModuleType("torch")
-        fake_torch.__version__ = "2.7.1+cu128"
+        fake_torch.__version__ = "2.14.1+cu128"
         fake_torch.__spec__ = importlib.machinery.ModuleSpec("torch", loader=None)
         fake_torch.cuda = types.SimpleNamespace(is_available=lambda: False)
         sys.modules["torch"] = fake_torch
@@ -87,19 +94,31 @@ class TestStartupValidatorCatchesTorchaudioMismatch(unittest.TestCase):
             else:
                 sys.modules[name] = mod
 
-    def test_check_torchaudio_flags_the_mismatch(self):
+    def test_check_torchaudio_flags_any_installed_build(self):
         result = self.ve.check_torchaudio()
         self.assertEqual(result.status, "FAIL")
         self.assertIn("2.11.0", result.detail)
         self.assertIn("torch_library_impl", result.detail)
         self.assertIsNotNone(result.fix)
-        self.assertIn("torchaudio==2.7.1", result.fix)
+        self.assertIn("pip uninstall -y torchaudio", result.fix)
 
-    def test_cross_package_compatibility_check_flags_the_mismatch(self):
+    def test_check_torchaudio_passes_when_it_is_absent(self):
+        """The supported state: nothing registers ops against another torch's ABI (QA-F02)."""
+        import sys as _sys
+
+        saved = _sys.modules.pop("torchaudio")
+        try:
+            result = self.ve.check_torchaudio()
+        finally:
+            _sys.modules["torchaudio"] = saved
+        self.assertEqual(result.status, "PASS")
+
+    def test_cross_package_compatibility_check_flags_any_installed_build(self):
         result = self.ve.check_dependency_compatibility()
         self.assertNotEqual(result.status, "PASS")
         self.assertIn("torchaudio==2.11.0", result.detail)
         self.assertIn("torch_library_impl", result.detail)
+        self.assertIn("pip uninstall -y torchaudio", result.detail)
 
     def test_this_check_runs_before_any_model_import_would_happen(self):
         """

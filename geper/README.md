@@ -198,14 +198,17 @@ needed the missing package — because `pipeline/orchestrator.py`
 unconditionally imports `pipeline/uniprot/bootstrap.py` at module load
 time, which itself imports `Bio` (biopython):
 
-1. **torch/torchvision/torchaudio must be installed as the exact pinned
-   trio, not individually.** `torch==2.7.1` is pinned specifically
-   because `torchvision==0.22.1` and `torchaudio==2.7.1` (both pinned
-   further down in `requirements.txt`) are only guaranteed compatible
-   with that exact torch release per PyTorch's own compatibility
-   matrix. Picking up a different torch build separately (e.g. an
-   unpinned `pip install torch` pulling in a newer CPU wheel) can leave
-   torchvision/torchaudio silently mismatched, or skipped outright. See
+1. **torch and torchvision must be installed as the exact pinned pair,
+   not individually, and torchaudio must not be installed at all.**
+   `torch==2.14.1` is pinned specifically because `torchvision==0.29.1`
+   (pinned further down in `requirements.txt`) is only guaranteed
+   compatible with that exact torch release per PyTorch's own
+   compatibility matrix. Picking up a different torch build separately
+   (e.g. an unpinned `pip install torch` pulling in a newer CPU wheel)
+   can leave torchvision silently mismatched, or skipped outright.
+   torchaudio has no release paired with this torch and GEPER imports it
+   nowhere, so none is installed; remove any a host ships (`pip
+   uninstall -y torchaudio`). See
    "18. Environment verification & troubleshooting" for the symptom
    this produces (`undefined symbol` at import time) if missed.
 2. **Evo 2 needs a manual, CUDA-toolkit-matched install** — see the
@@ -1146,10 +1149,10 @@ three):
 | Package | Pinned version | Notes |
 |---|---|---|
 | Python | 3.11.x or 3.12.x | Evo2's own PyPI metadata (`>=3.11,<3.13`) is the binding constraint |
-| torch | 2.7.1 | flash-attn (Evo2 only) is compiled against this exact ABI |
-| torchvision | 0.22.1 | Must match the torch pin exactly, or import fails with "undefined symbol" |
-| torchaudio | 2.7.1 | Not imported by GEPER itself, but pinned defensively — see the troubleshooting row below |
-| transformers | 4.56.2 | Exactly what the shipped image runs (Dockerfile's last-wins pin): Enformer needs exactly 4.56.2, Borzoi <5. Was a 5.x range until 2026-09-11, which the image never satisfied |
+| torch | 2.14.1 | flash-attn (Evo2 only) is compiled against this exact ABI. Raised from 2.7.1 on 2026-12-17 (QA-F02) to clear eight pip-audit advisories; Evo2 on this torch is not verified |
+| torchvision | 0.29.1 | Must match the torch pin exactly, or import fails with "undefined symbol" |
+| torchaudio | not installed | GEPER imports it nowhere and no release is paired with torch 2.14.1, so none is installed and `verify_environment.py` FAILS while any is importable — see the troubleshooting row below |
+| transformers | 5.27.1 | Exactly what the shipped image runs (the hashed model-stack lock). Raised from 4.56.2 on 2026-12-17 (QA-F02): no 4.x release clears its thirteen advisories. Enformer and Borzoi still declare 4.x, so both install `--no-deps`; both were verified on real weights under 5.27.1 (docs/MODEL_STACK_UPGRADE_2026-12.md) |
 | accelerate | ≥1.14.0,<2.0.0 | |
 | tensorflow | ≥2.16.0,<3.0.0 | MMSplice only |
 
@@ -1157,8 +1160,8 @@ three):
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `undefined symbol: ...torch...` at import time | torch/torchvision version mismatch | `pip install torch==2.7.1 torchvision==0.22.1 --force-reinstall` |
-| `OSError: undefined symbol: torch_library_impl` while importing an unrelated model (e.g. ESM2) | torchaudio version mismatch — common on Colab, which ships its own pre-installed torchaudio tied to Colab's default torch, not this project's pinned one; a transitive dependency (rna-fm/evo2) can trigger the actual import | `pip install torchaudio==2.7.1 --force-reinstall` (now pinned explicitly in `requirements.txt` for exactly this reason; `verify_environment.py` catches this mismatch before any model import is attempted) |
+| `undefined symbol: ...torch...` at import time | torch/torchvision version mismatch | `pip install torch==2.14.1 torchvision==0.29.1 --force-reinstall` |
+| `OSError: undefined symbol: torch_library_impl` while importing an unrelated model (e.g. ESM2) | an installed torchaudio built against another torch — common on Colab, which ships its own pre-installed torchaudio tied to Colab's default torch, not this project's pinned one; a transitive dependency (rna-fm/evo2) can trigger the actual import | `pip uninstall -y torchaudio`. GEPER imports torchaudio nowhere and no release is paired with torch 2.14.1, so the supported state is "not installed" (QA-F02); `verify_environment.py` FAILS while any torchaudio is importable, before any model import is attempted |
 | Evo2 silently unavailable | GPU compute capability < 8.0 (e.g. Tesla T4) | Expected and by design — see `EVO2_T4_HARDWARE_FINDINGS.md`. Every other model still works. |
 | MMSplice stage skipped | tensorflow not installed, or `mmsplice` package's `.h5` weights not yet provisioned | `pip install 'tensorflow>=2.16.0,<3.0.0'`; the `mmsplice` package itself auto-installs `--no-deps` on first use |
 | gnomAD stage always falls to GraphQL | No local index configured for this build | Set `GEPER_GNOMAD_GRCH38_LOCAL_VCF` (or `_GRCH37_LOCAL_VCF`) to a provisioned tabix-indexed sites VCF |

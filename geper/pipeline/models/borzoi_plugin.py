@@ -203,11 +203,16 @@ class BorzoiPlugin(PluginModel):
                 "load anything else. See this module's docstring."
             )
 
-        # UPDATE 2026-09-11: requirements.txt now pins `transformers==4.56.2`
-        # (what the shipped image runs -- human ruling), not the
+        # UPDATE 2026-12-17 (QA-F02): requirements.txt now pins
+        # `transformers==5.27.1` (no 4.x release clears transformers' own
+        # pip-audit advisories), not the `==4.56.2` of 2026-09-11 or the
         # `>=5.12.1,<6.0.0` described below. The conclusion is unchanged:
         # borzoi-pytorch 0.5.1's `>=4.57.6,<5.0.0` still has zero overlap
-        # with the pin, so the constrained auto-install is still refused.
+        # with the pin, so the constrained auto-install is still refused and
+        # the image installs it --no-deps. Borzoi was then run on its real
+        # weights under 5.27.1 and its outputs match 4.56.2 to floating-point
+        # noise (docs/MODEL_STACK_UPGRADE_2026-12.md) -- the declared ceiling
+        # is stale metadata rather than a real incompatibility.
         #
         # MANUAL INSTALL REQUIRED IN A CORRECTLY-PINNED ENVIRONMENT -- BY
         # DESIGN, NOT A BUG. Same class of conflict as enformer_plugin.py's

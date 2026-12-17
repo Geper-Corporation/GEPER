@@ -303,20 +303,23 @@ jobs:
       # directions, which works because CPU builds still expose torch.cuda
       # and torch.cuda.get_device_name, and torch.device("cuda") constructs
       # without a device; the 53 tests across test_evo2/test_model_manager/
-      # test_torchaudio_pin_regression all pass on torch 2.7.1+cpu with zero
+      # test_torchaudio_pin_regression all pass on torch 2.14.1+cpu with zero
       # nvidia packages installed. (2) evo2 does not need the CUDA tree to
       # install: evo2 0.6.0 requires only biopython, huggingface_hub, torch,
       # vtx>=1.1.0, and vtx 1.1.0 requires only torch, numpy, einops,
       # packaging, rich, tqdm, PyYAML -- no flash-attn, no nvidia-* pins.
       #
-      # These three versions MUST match the torch/torchvision/torchaudio
-      # pins in requirements.txt. If they drift, pip resolves the conflict
-      # by reinstalling the CUDA build and the disk failure returns. The
+      # These two versions MUST match the torch/torchvision pins in
+      # requirements.txt. If they drift, pip resolves the conflict by
+      # reinstalling the CUDA build and the disk failure returns. The
       # guard step below turns that coupling into something CI enforces
       # rather than something a reader has to remember.
+      # QA-F02: torchaudio is no longer installed anywhere (no release pairs
+      # with this torch and GEPER imports it nowhere); verify_environment.py
+      # FAILS while any torchaudio is importable.
       - name: Install CPU-only torch
         run: >-
-          pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1
+          pip install torch==2.14.1 torchvision==0.29.1
           --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install dependencies
@@ -793,7 +796,7 @@ jobs:
 
       - name: Install CPU-only torch
         run: >-
-          pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1
+          pip install torch==2.14.1 torchvision==0.29.1
           --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install dependencies

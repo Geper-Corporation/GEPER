@@ -1,0 +1,198 @@
+# Model stack upgrade, 2026-12-17 (QA-F02)
+
+torch `2.7.1` → `2.14.1`, transformers `4.56.2` → `5.27.1`, torchvision
+`0.22.1` → `0.29.1`, torchaudio removed.
+
+This file records what the new pins were verified against, and — just as
+importantly — what they were **not**. Nothing below is a claim about an image
+build: **no image was built from the regenerated lock.**
+
+## 1. Why
+
+`pip-audit` on the old pins (run 2026-12-17 against PyPI's advisory data):
+
+| package | old pin | advisories | first release that clears them |
+|---|---|---|---|
+| torch | 2.7.1 | 8 — PYSEC-2026-139, PYSEC-2025-193/194/195/203, PYSEC-2026-1856/1970/2286 | **2.13.0** (PYSEC-2025-194 is the last to be fixed) |
+| transformers | 4.56.2 | 13 | **5.10.0** (PYSEC-2026-3929) |
+
+No 4.x transformers release and no torch below 2.13 clears them, so the major
+version bumps are forced, not optional. `torch==2.11.0` was checked explicitly
+and still carries PYSEC-2025-194.
+
+`torch==2.14.1` and `transformers==5.27.1` both report **no known
+vulnerabilities**.
+
+## 2. Why torchaudio is gone rather than re-pinned
+
+GEPER imports torchaudio nowhere. It was pinned to torch's own version as a
+defence: its compiled extension registers custom ops against torch's C++ API at
+import time, so a build made for a different torch fails with `OSError:
+undefined symbol: torch_library_impl` the moment *anything* in the process
+imports it — which can surface while loading an unrelated model (ESM-2 was the
+reported case, on Colab).
+
+torchaudio's newest release is 2.11.x. **No release pairs with torch 2.14.1**,
+so the pairing that fixed this can no longer be expressed. Installing none is
+the safe end of the same rule: nothing registers ops against the wrong ABI.
+Accordingly:
+
+- `geper/requirements.txt` installs no torchaudio and explains why;
+- `GEPER_Colab.ipynb` runs `pip uninstall -y torchaudio` (Colab ships its own);
+- `verify_environment.check_torchaudio()` now **FAILS** while any torchaudio is
+  importable, with `pip uninstall -y torchaudio` as the fix, and PASSES when it
+  is absent;
+- `geper/tests/test_torchaudio_pin_regression.py` was rewritten around the new
+  rule and still covers the original Colab crash.
+
+If torchaudio ever ships a release paired with this torch, pin that pair again
+and restore the version check.
+
+## 3. Enformer and Borzoi: both now `--no-deps`
+
+Their published metadata still names transformers 4.x:
+
+- `enformer-pytorch==0.8.12` → `transformers[torch]==4.56.2` (exact pin)
+- `borzoi-pytorch==0.5.1` → `transformers>=4.57.6,<5.0.0`
+
+Neither can be resolved alongside transformers 5.27.1, so **both** are installed
+`--no-deps` (the Dockerfile already did this for Borzoi). enformer-pytorch
+therefore left the lock's resolution and is hand-appended with its wheel hash,
+like borzoi-pytorch and mmsplice; its *other* dependencies
+(discrete-key-value-bottleneck-pytorch, einops, polars, pyfaidx, torchmetrics)
+are now named in `requirements-model-stack.in` so they stay resolved and hashed.
+
+Both models were then run on their **real weights** under both version sets
+(section 5). Their outputs match to floating-point noise, so the declared
+ceilings are stale metadata, not an observed incompatibility. `pip check` is
+expected to report both conflicts; the Dockerfile's gate message says so.
+
+## 4. Where the pins live (all updated)
+
+`geper/requirements.txt`, `geper/requirements-model-stack.in` and its `.lock`,
+`Dockerfile`, `audit/2026-12-17/Dockerfile.qa`, `.github/workflows/pytest.yml`
+(both "Install CPU-only torch" steps), `geper/GEPER_Colab.ipynb`,
+`geper/verify_environment.py` (`EXPECTED`), `geper/README.md` (compatibility
+matrix and both troubleshooting rows), `DOCKER.md`, `docs/TEST_ENVIRONMENT.md`,
+and the version assertions in `geper/tests/test_transformers_pin_matches_image.py`,
+`test_ops_n04_model_stack_lock.py` and `test_torchaudio_pin_regression.py`.
+
+Dated reports under `docs/review/`, `geper/VENV_BUILD_RECIPE.md`,
+`DEPENDENCY_MIGRATION_REPORT.md` and similar are historical records of what was
+true when they were written and were deliberately **left at the old numbers**;
+`VENV_BUILD_RECIPE.md` gained a pointer to this file.
+
+### Lock regeneration
+
+Regenerated with uv 0.11.32 on Linux x86_64 exactly as the lock's header
+prescribes, with `--exclude-newer` moved from `2026-11-29` to `2026-12-17`.
+Moving that date re-resolved the open-ended ranges in `requirements.txt`: **27
+pins changed in all.** Besides the four intended ones, the notable movers are
+tensorflow 2.21.0 → 2.22.0, huggingface-hub 0.36.2 → 2.7.0, tokenizers 0.22.2 →
+0.23.3, keras 3.15.1 → 3.16.0, scikit-learn 1.9.1 → 1.10.0, cryptography 50.0.2
+→ 51.0.1, pandas 3.1.1 → 3.1.2 and biopython 1.88 → 1.89. transformers 5.x also
+pulls in `kernels`, `typer`, `httpx2`/`httpcore2`, `truststore`, `shellingham`
+and `tomlkit`.
+
+## 5. Real-weight model comparison
+
+Seven models were run under **both** version sets, on the same inputs, with the
+real local weights (`C:\GEPER-DATA\geper_model_cache` and the HF caches), on an
+RTX 4070 Laptop GPU and on CPU. Raw tensors were captured with a forward hook
+and compared element-wise.
+
+Old = torch 2.7.1 + transformers 4.56.2. New = torch 2.14.1 + transformers
+5.27.1. "rel" = max relative difference.
+
+### GPU, old vs new
+
+| model | max rel diff | GEPER score old → new | classification |
+|---|---|---|---|
+| SpliceBERT | 0 (identical) | unchanged | unchanged |
+| RNA-FM | 0 (identical) | — | — |
+| HyenaDNA | 0 (identical) | — | — |
+| SpliceFormer | 4.7e-4 | unchanged in class | unchanged |
+| Enformer | 8.2e-4 | unchanged in class | unchanged |
+| Borzoi | 3.6e-4 | unchanged in class | unchanged |
+| ESM-2 | see below | — | — |
+
+### CPU, old vs new (this is what production runs)
+
+Every model differs by **≤ 1.05e-6 relative** — floating-point noise. Example:
+Enformer's GEPER score 0.000535367 → 0.000535359. **No GEPER classification
+changed in any run, on either device.**
+
+### ESM-2
+
+`last_hidden_state`, the only output GEPER uses (`esm2.py:98-105`), is
+**identical** (cosine 1.0). Only `pooler_output` differs (cosine −0.05), and the
+pooler is not in the checkpoint — it is randomly initialised at load, so this is
+expected and inconsequential.
+
+### Determinism and device differences
+
+A second GPU run under the new pins was byte-identical to the first, so the GPU
+is deterministic here. CPU-vs-GPU differences exist under **both** version sets
+and are unchanged by the upgrade (Enformer 1e-3, Borzoi 6.8e-4). SpliceFormer
+shows four small auxiliary tensors that disagree between CPU and GPU by a large
+margin, but **identically under the old pins** — not caused by the upgrade; its
+actual prediction agrees across devices and its class is the same.
+
+### Timing and memory (GPU, new pins)
+
+Enformer 1.3–1.5 s, Borzoi 5.4–14.7 s (CPU: 24–27 s and 32–33 s). Peak GPU
+memory: Enformer ~6.2 GB, Borzoi ~12.5 GB — beyond the card's 8 GB, so Borzoi
+spills into shared memory.
+
+## 6. DNABERT-2: BROKEN by transformers 5
+
+This is the one real regression found.
+
+DNABERT-2's weights live in hub **remote code** (`bert_layers.py`), which does
+`config.pad_token_id`. Under transformers 5.27.1 loading fails with:
+
+```
+'BertConfig' object has no attribute 'pad_token_id'
+```
+
+Under 4.56.2 the same checkpoint loads. Verified in a Linux container with the
+pinned revision `7bce263b…`, whose weights were downloaded for this test
+(468 MB).
+
+Two things to weigh against it:
+
+- **GEPER degrades gracefully.** The engine catches load failures and returns
+  `score: None`, which is "model unavailable", not an error.
+- **DNABERT-2 does not actually produce a score on this machine under *either*
+  version.** On Windows its code needs `triton`, which has no Windows wheel, so
+  it never loads at all. In Linux on CPU it loads under 4.56.2 but inference
+  then fails (its flash-attention path). On Linux GPU it additionally needs a C
+  compiler at runtime for triton's JIT, absent from `python:3.12-slim-bookworm`.
+
+So the upgrade turns "loads, then fails at inference" into "fails at load" on
+the one platform where it got that far. Either way no score is produced. **A
+working DNABERT-2 baseline was never obtained**, and whether the production
+image can run it at all is untested here.
+
+## 7. What was NOT verified
+
+- **No image was built** from the regenerated lock. The lock was installed in a
+  clean venv on `python:3.12-slim-bookworm@sha256:44cf1793…` with
+  `--require-hashes --no-deps` and checked there (section 8), but that is not an
+  image build.
+- **Evo2** was not run. The Colab notebook's comment that torch 2.7.1 was Arc
+  Institute's documented flash-attn combination is no longer true of this pin;
+  neither `evo2` nor `vtx` declares a torch ceiling, but nothing here proves
+  flash-attn still builds or that Evo2 runs. The notebook now says so. Evo2 is
+  auto-skipped rather than a hard failure.
+- **DNABERT-2** — see section 6.
+- **ESM-2 from the user's own cache.** GEPER's integrity check refuses it
+  because of stray `*.hf-link-target` marker files left there by an earlier copy
+  — under the **old** pins too, so this is a pre-existing local-cache issue, not
+  an upgrade effect. The comparison used a clean hard-linked mirror; the
+  original cache was not modified.
+- Nothing was run on real patient data; every input was synthetic.
+
+## 8. Test results
+
+(To be filled in by the run on the new pins before this branch is reviewed.)

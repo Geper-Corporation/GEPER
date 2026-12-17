@@ -1,5 +1,11 @@
 # GEPER `requirements.txt` — First Working Install Recipe (2026-08-20)
 
+> **Historical record, not current pins.** The versions below are the ones
+> `requirements.txt` declared on 2026-08-20. QA-F02 (2026-12-17) raised torch
+> to 2.14.1 and transformers to 5.27.1 and dropped torchaudio entirely; see
+> `geper/requirements.txt` for what is pinned now and
+> `docs/MODEL_STACK_UPGRADE_2026-12.md` for how that was verified.
+
 This records the first verified, from-scratch build of `geper/`'s
 declared dependency set that actually resolved cleanly and let the
 pipeline import. Built by Andy in an isolated venv, outside the git

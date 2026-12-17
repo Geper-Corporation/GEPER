@@ -47,22 +47,34 @@
 # dependency is compiled from source against a specific torch+CUDA ABI --
 # Arc Institute's own current install docs (github.com/ArcInstitute/evo2)
 # use this exact torch/CUDA combination:
-#   pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+#   pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu128
 #   pip install flash-attn==2.8.0.post2 --no-build-isolation
 #   pip install evo2
 # CPU-only development machines (no Evo2) can instead install plain
-# `torch==2.7.1` from PyPI -- everything else in this file works identically.
-torch==2.7.1
+# `torch==2.14.1` from PyPI -- everything else in this file works identically.
+# QA-F02: raised from 2.7.1, which pip-audit reports with eight advisories
+# (PYSEC-2026-139, -2025-193/194/195/203, -2026-1856/1970/2286). 2.14.1 is the
+# first release that clears every one of them and is still inside evo2's and
+# flash-attn's supported range. See docs/MODEL_STACK_UPGRADE_2026-12.md for the
+# real-weight comparison this pin was verified with.
+torch==2.14.1
 # transformers is pinned to EXACTLY what the shipped image runs (the
 # Dockerfile's last-wins `pip install "transformers==4.56.2"`), by human
 # ruling 2026-09-11: "The image is what ships, so a requirements file
 # demanding a version the runtime doesn't have is a claim about the product
-# that the product contradicts." Why the image needs 4.56.2: enformer-pytorch
-# 0.8.12 hard-pins transformers==4.56.2 and borzoi-pytorch requires <5 --
-# neither runs on 5.x (see the Dockerfile's transformers writeup). This line
-# was `>=5.12.1,<6.0.0` until then, a range the image never satisfied.
-# tests/test_transformers_pin_matches_image.py fails if the two diverge again.
-transformers==4.56.2
+# that the product contradicts." tests/test_transformers_pin_matches_image.py
+# fails if the two diverge again.
+# QA-F02: raised from 4.56.2, which pip-audit reports with thirteen advisories;
+# the newest of them (PYSEC-2026-3929) is only fixed in 5.10.0, so no 4.x
+# release clears them. enformer-pytorch 0.8.12 still hard-pins
+# transformers==4.56.2 and borzoi-pytorch 0.5.1 declares <5 in their published
+# metadata, so BOTH are installed with --no-deps (the Dockerfile already did
+# that for borzoi). Both were then run on their real weights under 5.27.1 and
+# their outputs match 4.56.2 to floating-point noise -- the declared ceilings
+# are stale metadata, not an observed failure. The one package that really does
+# break on 5.x is DNABERT-2's hub remote code; see
+# docs/MODEL_STACK_UPGRADE_2026-12.md.
+transformers==5.27.1
 accelerate>=1.14.0,<2.0.0
 
 # einops is pinned to exactly 0.8.1 (not left as a loose >=) because Evo2's
@@ -119,9 +131,9 @@ evo2==0.6.0
 # Official repo is not on PyPI; installed from source, see README.
 # git+https://github.com/HazyResearch/hyena-dna.git
 # standalone_hyenadna.py additionally requires torchvision (StochasticDepth).
-# 0.22.1 is the release paired with torch==2.7.1 in PyTorch's own
+# 0.29.1 is the release paired with torch==2.14.1 in PyTorch's own
 # version-compatibility matrix -- not an arbitrary floor.
-torchvision==0.22.1
+torchvision==0.29.1
 
 # omegaconf: NOT imported anywhere in GEPER's own code, nor in
 # standalone_hyenadna.py (the only file GEPER actually imports from the
@@ -146,25 +158,28 @@ torchvision==0.22.1
 # needs OmegaConf's DictConfig to exist, not a specific version.
 omegaconf==2.3.1
 
-# torchaudio is NOT imported anywhere in GEPER's own code (no model here
-# does audio processing) -- it is pinned explicitly anyway, exactly like
-# torchvision above, purely as a DEFENSIVE measure: several of this
-# project's dependencies (rna-fm, evo2/vtx) can pull an unpinned
-# `torchaudio` in transitively, and some hosted environments (Colab's
-# base image in particular) ship their own pre-installed torchaudio
-# build tied to whatever torch version *they* shipped, not the
-# torch==2.7.1 this file pins. An unpinned or mismatched torchaudio
-# whose compiled extension was built against a different torch ABI
-# fails at IMPORT time with `OSError: undefined symbol:
-# torch_library_impl` (torchaudio registers custom ops via
-# TORCH_LIBRARY_IMPL against the torch C++ API at import) -- and
-# because Python import errors are not scoped to the module that
-# triggered them, this can surface while importing an unrelated model
-# (e.g. ESM2) if anything earlier in the import chain touches
-# torchaudio. 2.7.1 is the release paired with torch==2.7.1 in PyTorch's
-# own compatibility matrix, exactly the same pairing logic as
-# torchvision==0.22.1 above.
-torchaudio==2.7.1
+# torchaudio: DELIBERATELY NOT INSTALLED (QA-F02, 2026-12-17).
+# It is NOT imported anywhere in GEPER's own code (no model here does audio
+# processing). It used to be pinned to torch's own version, exactly like
+# torchvision above, as a DEFENSIVE measure: several of this project's
+# dependencies (rna-fm, evo2/vtx) can pull an unpinned `torchaudio` in
+# transitively, and some hosted environments (Colab's base image in
+# particular) ship their own pre-installed build tied to whatever torch
+# version *they* shipped. A torchaudio whose compiled extension was built
+# against a different torch ABI fails at IMPORT time with `OSError:
+# undefined symbol: torch_library_impl` (it registers custom ops via
+# TORCH_LIBRARY_IMPL against the torch C++ API at import) -- and because
+# Python import errors are not scoped to the module that triggered them,
+# this can surface while importing an unrelated model (e.g. ESM2) if
+# anything earlier in the import chain touches torchaudio.
+# torchaudio's newest release is 2.11.x, so NO release pairs with
+# torch==2.14.1 and the pairing that fixed this can no longer be expressed.
+# Installing none of it is the safe end of the same rule: nothing in the
+# process registers ops against the wrong ABI. A host that ships its own
+# copy must REMOVE it (`pip uninstall -y torchaudio`, which
+# GEPER_Colab.ipynb now does), and verify_environment.py FAILS while any
+# torchaudio is importable. If torchaudio ever ships a release paired with
+# this torch, pin that pair here again and restore the matching check.
 
 # --- Sequence / bioinformatics utilities ------------------------------------
 biopython>=1.83
@@ -355,7 +370,8 @@ pypdf>=4.0.0
 # ALSO imports httpx directly (the HTTPS client for the clinical service). Undeclared
 # until 2026-09-11. Before then it arrived ONLY transitively: transformers
 # 5.x pulled huggingface_hub 1.x, which depends on httpx. Pinning
-# transformers==4.56.2 (above) resolves huggingface_hub 0.36.2, which does
+# transformers==4.56.2 (as this file did from 2026-09-11 until QA-F02 raised
+# it to 5.27.1 on 2026-12-17) resolved huggingface_hub 0.36.2, which does
 # not, so httpx disappeared and CI's geper job died at collection (run
 # 34623361700; master's run 34623788453 had httpx 0.28.1 via huggingface_hub
 # 1.31.0). Same lower bound as kim_pipeline/ and clinical/ requirements.txt.

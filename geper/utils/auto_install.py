@@ -35,7 +35,7 @@ logger = get_logger(__name__)
 # Passed to every auto-install as `pip install --constraint <this file>`
 # (see `ensure_pip_package_available` below). requirements.txt already
 # carries every version pin GEPER's own core stack actually depends on
-# (torch==2.7.1, transformers==4.56.2, torchvision==0.22.1, ...),
+# (torch==2.14.1, transformers==5.27.1, torchvision==0.29.1, ...),
 # so pointing pip's own constraint-resolution at it -- rather than
 # hand-maintaining a second, parallel list of "packages that must not
 # move" -- makes pip itself refuse (clean non-zero exit, no partial
@@ -311,7 +311,9 @@ def check_pip_package_availability(pip_name: str, import_name: Optional[str] = N
     try:
         result = subprocess.run(base_cmd, capture_output=True, text=True, timeout=install_timeout_seconds())
     except subprocess.TimeoutExpired:
-        logger.error(f"Automatic '{pip_name}' installation timed out after {install_timeout_seconds()}s and was abandoned.")
+        logger.error(
+            f"Automatic '{pip_name}' installation timed out after {install_timeout_seconds()}s and was abandoned."
+        )
         _INSTALL_RESULTS[pip_name] = False
         return PackageCheckStatus.ABSENT
     if result.returncode != 0 and "externally-managed-environment" in (result.stderr or ""):

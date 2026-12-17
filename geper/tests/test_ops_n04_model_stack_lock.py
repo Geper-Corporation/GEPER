@@ -135,13 +135,12 @@ def test_the_dockerfile_only_extras_are_in_the_lock_at_the_pinned_version(parsed
         "enformer-pytorch": "0.8.12",
         "borzoi-pytorch": "0.5.1",
         "mmsplice": "2.4.0",
-        "transformers": "4.56.2",
+        "transformers": "5.27.1",
         "rna-fm": "0.2.2",
         "evo2": "0.6.0",
-        "torch": "2.7.1+cpu",
-        "torchvision": "0.22.1+cpu",
-        "torchaudio": "2.7.1+cpu",
-        "tensorflow": "2.21.0",
+        "torch": "2.14.1+cpu",
+        "torchvision": "0.29.1+cpu",
+        "tensorflow": "2.22.0",  # QA-F02: moved with the 2026-12-17 regeneration (exclude-newer date)
     }.items():
         assert pins.get(name) == version, (name, pins.get(name))
     assert pins["intervaltree"].startswith("3.1."), "borzoi-pytorch requires intervaltree~=3.1.0"
@@ -157,7 +156,10 @@ def test_the_dockerfile_only_extras_are_in_the_lock_at_the_pinned_version(parsed
 def test_the_lock_has_no_cuda_package_and_the_torch_wheels_are_the_cpu_ones(parsed):
     pins, _hashes, _ = parsed
     assert not [name for name in pins if name.startswith("nvidia-") or name in ("triton", "cuda-toolkit")]
-    assert all(pins[name].endswith("+cpu") for name in ("torch", "torchvision", "torchaudio"))
+    assert all(pins[name].endswith("+cpu") for name in ("torch", "torchvision"))
+    # QA-F02: torchaudio is not installed at all -- no release pairs with this torch and GEPER imports it nowhere
+    # (geper/requirements.txt's torchaudio writeup, verify_environment.check_torchaudio).
+    assert "torchaudio" not in pins
 
 
 def test_the_dockerfile_installs_the_lock_with_require_hashes_and_no_deps_and_has_no_other_unhashed_package_install():

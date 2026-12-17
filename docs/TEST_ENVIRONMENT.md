@@ -40,7 +40,7 @@ import with `No module named 'shared'` (QA-ENV-008), and the Kim tests that spaw
 
 ```bash
 python3.12 -m venv .venv-geper && . .venv-geper/bin/activate
-pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1 torchvision==0.29.1   # QA-F02: no torchaudio
 pip install -c geper/requirements.constraints.txt -r geper/requirements.txt
 pip install bcrypt pytest   # plus the CI-pinned test extras
 ```

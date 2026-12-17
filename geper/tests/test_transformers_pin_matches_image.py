@@ -73,7 +73,7 @@ class TestTransformersRequirementMatchesShippedImage(unittest.TestCase):
         # Sanity for the parser, not the authority: if this fails because the
         # Dockerfile legitimately moved, update the literal; if it fails
         # because the parser found nothing sensible, the parser is broken.
-        self.assertEqual(self.shipped, "4.56.2")
+        self.assertEqual(self.shipped, "5.27.1")  # QA-F02: raised from 4.56.2 on 2026-12-17
 
     def test_requirements_txt_pins_exactly_what_the_image_ships(self):
         text = _read(os.path.join(_GEPER_ROOT, "requirements.txt"))

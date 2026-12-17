@@ -26,6 +26,7 @@ verification and the load (a check-then-use window), nor one who can edit the ma
 and deployment controls.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -393,6 +394,33 @@ def hf_artifact_id(repo_id: str, filename: str) -> str:
     return f"hf:{repo_id}:{filename}"
 
 
+@contextlib.contextmanager
+def hub_strictly_offline():
+    """Make one `huggingface_hub` call touch NOTHING but the local cache.
+
+    `local_files_only=True` is not enough on huggingface_hub 2.x. Building the request headers calls
+    `utils._detect_agent.detect_agent()`, which fetches an "agent harnesses" registry from
+    `{ENDPOINT}/api/agent-harnesses` (cached for 24h) to name the AI harness in the user-agent. So a purely LOCAL
+    cache read opens a connection to huggingface.co -- measured on huggingface_hub 2.7.0, QA-F02. For GEPER that is
+    wrong twice over: an on-site deployment may have no route off the hospital network (the call then merely blocks
+    until it times out), and a cache verification must not announce anything to a third party. Hub 2.x gates that
+    fetch on one switch only, `constants.HF_HUB_OFFLINE`, read at call time, so set it for the duration of the probe.
+    The fallback download outside this block is unaffected and still fetches over the network when a file is genuinely
+    not cached. huggingface_hub 0.36.2 did not make this call at all.
+    """
+    try:
+        from huggingface_hub import constants as _hub_constants
+    except Exception:  # noqa: BLE001 - no hub installed: nothing to pin
+        yield
+        return
+    previous = getattr(_hub_constants, "HF_HUB_OFFLINE", False)
+    _hub_constants.HF_HUB_OFFLINE = True
+    try:
+        yield
+    finally:
+        _hub_constants.HF_HUB_OFFLINE = previous
+
+
 def verify_hf_files(
     repo_id: str,
     revision: str,
@@ -429,9 +457,14 @@ def verify_hf_files(
         artifact_id = hf_artifact_id(repo_id, filename)
         fresh = False
         try:
-            local_path = hf_hub_download(
-                repo_id=repo_id, filename=filename, revision=revision, cache_dir=str(cache_dir), local_files_only=True
-            )
+            with hub_strictly_offline():
+                local_path = hf_hub_download(
+                    repo_id=repo_id,
+                    filename=filename,
+                    revision=revision,
+                    cache_dir=str(cache_dir),
+                    local_files_only=True,
+                )
         except Exception:  # noqa: BLE001 - not cached (or cache unreadable): fetch it. Any real network error surfaces from the call below.
             fresh = True
             local_path = hf_hub_download(

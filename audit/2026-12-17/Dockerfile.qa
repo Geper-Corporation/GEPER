@@ -28,7 +28,7 @@ COPY audit/2026-12-17/requirements-qa.txt /deps/qa/
 
 # The application's own dependencies, installed exactly as CI does.
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cpu \
+    pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu \
     && pip install -c /deps/geper/requirements.constraints.txt -r /deps/geper/requirements.txt \
     && pip install bcrypt "mypy==2.3.0" "markdown-it-py==3.0.0" \
     && pip install -r /deps/clinical/requirements-dev.lock \

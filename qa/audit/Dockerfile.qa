@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+# Disposable QA test runner for the 2026-12-17 audit (qa/audit/README.md).
+#
+# Mirrors .github/workflows/pytest.yml: the same digest-pinned base image as the product and CI, the htslib versions the
+# product Dockerfile pins, CPU-only torch plus geper/requirements.txt under its constraints, the clinical dev lock, and a
+# PostgreSQL 16 + pgvector server install for the suites that start their own throw-away servers. QA-only tools come from
+# qa/audit/requirements-qa.txt. The source tree is MOUNTED at /src at run time, never copied in, so the image holds no code
+# and no data.
+FROM python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145c85b262bb63dc0c7522254
+
+ENV DEBIAN_FRONTEND=noninteractive PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git ca-certificates curl gnupg build-essential \
+        samtools=1.16.1-1 bcftools=1.16-1 tabix=1.16+ds-3 libhts3=1.16+ds-3 bwa=0.7.17-7+b2 \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+        > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update && apt-get install -y --no-install-recommends postgresql-16 postgresql-16-pgvector \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY geper/requirements.txt geper/requirements.constraints.txt /deps/geper/
+COPY clinical/requirements-dev.lock clinical/requirements.lock /deps/clinical/
+COPY kim_pipeline/requirements.txt /deps/kim/
+COPY qa/audit/requirements-qa.txt /deps/qa/
+
+# The application's own dependencies, installed exactly as CI does.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cpu \
+    && pip install -c /deps/geper/requirements.constraints.txt -r /deps/geper/requirements.txt \
+    && pip install bcrypt "mypy==2.3.0" "markdown-it-py==3.0.0" \
+    && pip install -r /deps/clinical/requirements-dev.lock \
+    && pip install -c /deps/geper/requirements.constraints.txt -r /deps/kim/requirements.txt
+
+# QA-only tools, in their own layer. biocommons hgvs depends on psycopg2, which builds against libpq.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    apt-get update && apt-get install -y --no-install-recommends libpq-dev && rm -rf /var/lib/apt/lists/* \
+    && pip install -r /deps/qa/requirements-qa.txt \
+    && python -m playwright install --with-deps chromium
+
+# The throw-away PostgreSQL servers some clinical tests start refuse to run as root.
+RUN useradd -m -u 1000 qa
+USER qa
+WORKDIR /src

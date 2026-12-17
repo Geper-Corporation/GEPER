@@ -1,0 +1,21 @@
+QA audit 2026-12-17: the tool versions that produced QA_REPORT.md (all outside the application's dependencies)
+
+Host venv (scratch, from qa/audit/requirements-qa.txt):
+  ruff 0.16.1, mypy 2.3.0, bandit 1.9.4, semgrep 1.189.0, pip-audit 2.10.1
+
+Docker images (pulled, not built):
+  aquasec/trivy:latest            trivy 0.77.0
+  zricethezav/gitleaks:latest     gitleaks v8.30.1
+  ghcr.io/zaproxy/zaproxy:stable  ZAP 2.17.1 (zap-baseline.py)
+  realtimegenomics/rtg-tools      RTG Tools 3.13 (vcfeval)
+  ensemblorg/ensembl-vep:release_115.0
+  pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337 (the CI database image)
+
+QA runner image geper-qa:2026-12-17 (qa/audit/Dockerfile.qa), Python 3.12.14, PostgreSQL 16.16 client:
+  pytest 9.1.1, pytest-cov 7.1.0, coverage 7.18.0, hypothesis 6.177.0, schemathesis 4.36.2, httpx 0.28.1,
+  playwright 1.66.0 (Chromium), axe-playwright-python 0.1.10, locust 2.48.0, mutmut 3.10.0, uvicorn 0.52.4,
+  hgvs (biocommons) 1.5.7, pysam 0.24.1, samtools 1.16.1, bcftools 1.16, bwa 0.7.17-r1188
+
+GIAB image geper-qa-giab:2026-12-17 (qa/giab/Dockerfile.giab) adds: freebayes v1.3.6, tabix
+Downloaded binary: EBI vcf-validator v0.11.0 (vcf_validator_linux sha256 b365ca6c1d9dc32e0688167b37c8ab4d717fc3944cf35e3b6888220be3d5fc9e,
+  vcf_assembly_checker_linux sha256 8531809e1de476afe0bd3be4b1873fce3df49472cdab143106b7f3282b1a8cb0)

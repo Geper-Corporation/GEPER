@@ -97,7 +97,7 @@ services:
   clinical-db:
     <<: *clinical-logging
     profiles: ["with-db"]
-    image: ${CLINICAL_POSTGRES_IMAGE:-pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337}
+    image: ${CLINICAL_POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16-bookworm@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f}
     environment:
       POSTGRES_DB: ${CLINICAL_DB_NAME:-clinical}
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -502,7 +502,7 @@ services:
 # afterwards with `--profile test down`.
   clinical-test-db:
     profiles: ["test"]
-    image: ${CLINICAL_POSTGRES_IMAGE:-pgvector/pgvector:0.8.1-pg16@sha256:33198da2828a14c30348d2ccb4750833d5ed9a44c88d840a0e523d7417120337}
+    image: ${CLINICAL_POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg16-bookworm@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f}
     environment:
       POSTGRES_HOST_AUTH_METHOD: trust
     # The data directory is a tmpfs, which counts against the memory limit: the suite's schema and rows must fit in it.

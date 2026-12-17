@@ -96,6 +96,32 @@ def lenient_json_loads(text: str, *, source: str = "") -> Any:
         return recovered
 
 
+def describe_request_error(exc: BaseException) -> str:
+    """
+    A log-safe description of a failed NCBI request: the exception type and,
+    when there was a response, its HTTP status. Never the URL.
+
+    The E-utilities query string carries the NCBI `api_key`, the contact
+    e-mail and the search term (a variant description), and `requests` /
+    urllib3 render the full prepared URL into the exception text
+    (`HTTPError: 500 Server Error: ... for url: https://...&api_key=...`,
+    `ConnectionError: ... Max retries exceeded with url: /...?term=...`).
+    Logging `str(exc)` or the traceback (`exc_info=`) therefore writes the
+    key to every log sink (QA_REPORT.md QA-F05). Callers log this instead.
+    JSON decode errors keep their message: it names a position in the body,
+    not the request.
+    """
+    name = type(exc).__name__
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    if status is not None:
+        reason = getattr(response, "reason", None)
+        return f"{name} (HTTP {status}{f' {reason}' if reason else ''})"
+    if isinstance(exc, json.JSONDecodeError):
+        return f"{name}: {exc.msg} at line {exc.lineno} column {exc.colno}"
+    return name
+
+
 def parse_vcv_submitters(xml_text: str) -> Dict[str, List[Dict[str, Optional[str]]]]:
     """
     Parse a ClinVar VCV-XML `efetch` response (`rettype=vcv`) into

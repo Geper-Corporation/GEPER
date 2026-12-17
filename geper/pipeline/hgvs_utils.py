@@ -239,7 +239,36 @@ def to_hgvs_c(transcript_context: TranscriptContext, genomic_pos: int, ref: str,
 
     ref_t = _revcomp(ref) if strand < 0 else ref
     alt_t = _revcomp(alt) if strand < 0 else alt
-    return f"{transcript_context.transcript_id}:c.{_format_variant_description(cds_pos, ref_t, alt_t)}"
+    description = _format_variant_description(cds_pos, ref_t, alt_t)
+    if strand < 0:
+        description = _minus_strand_anchor_description(cds_pos, ref_t, alt_t) or description
+    return f"{transcript_context.transcript_id}:c.{description}"
+
+
+def _minus_strand_anchor_description(cds_pos: int, ref_t: str, alt_t: str) -> Optional[str]:
+    """
+    del / ins for a VCF indel on a minus-strand transcript (QA_REPORT.md QA-F03).
+
+    VCF anchors an indel on the base BEFORE it in genomic order, so REF and ALT
+    share their first base. Reverse-complementing them into coding orientation
+    moves that shared anchor base to the END: VCF `GAT>G` becomes `ATC>C`, where
+    `cds_pos` (the transcript-5'-most base of REF) is the first deleted base and
+    the anchor is the last. `_format_variant_description` only recognises the
+    front anchor, so without this it would write `c.199_201delinsC` for what is
+    `c.199_200del`. Returns None for anything else (substitutions, true delins,
+    and an insertion before c.1, whose left neighbour is not a CDS base).
+    """
+    if len(alt_t) < len(ref_t) and ref_t.endswith(alt_t):
+        # Deletion: the deleted bases are ref_t's leading bases, starting at cds_pos.
+        end = cds_pos + len(ref_t) - len(alt_t) - 1
+        return f"{cds_pos}del" if cds_pos == end else f"{cds_pos}_{end}del"
+    if len(alt_t) > len(ref_t) and alt_t.endswith(ref_t):
+        # Insertion: ref_t is the anchor at cds_pos; the new bases go just before it on the coding strand.
+        if cds_pos < 2:
+            return None
+        inserted = alt_t[: len(alt_t) - len(ref_t)]
+        return f"{cds_pos - 1}_{cds_pos}ins{inserted}"
+    return None
 
 
 # ---------------------------------------------------------------------------

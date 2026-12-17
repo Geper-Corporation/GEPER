@@ -52,6 +52,7 @@ from pipeline.vcf_parser import Variant
 from utils.exceptions import ExternalAPIError
 from utils.logger import get_logger
 from utils.ncbi_eutils import (
+    describe_request_error,
     ESEARCH_MAX_RECORDS,
     ESUMMARY_BATCH_SIZE,
     complete_esearch_idlist,
@@ -587,14 +588,14 @@ class DbSNPClient:
                 return result
             except (requests.RequestException, ValueError) as exc:
                 last_error = exc
-                logger.warning(f"dbSNP request attempt {attempt} failed: {exc}")
+                logger.warning(f"dbSNP request attempt {attempt} failed: {describe_request_error(exc)}")
                 if not is_transient_http_error(exc):
                     break
                 if attempt < CONFIG.api.MAX_RETRIES:
                     time.sleep(CONFIG.api.RETRY_BACKOFF_SECS * attempt)
         HEALTH.note_failure("dbSNP")
         logger.warning(
-            f"dbSNP request to '{url}' failed after {CONFIG.api.MAX_RETRIES} attempts: {last_error}",
-            exc_info=last_error,
+            f"dbSNP request to '{url}' failed after {CONFIG.api.MAX_RETRIES} attempts: "
+            f"{describe_request_error(last_error) if last_error else 'no response'}"
         )
         raise ExternalAPIError(f"dbSNP request failed after {CONFIG.api.MAX_RETRIES} attempts")

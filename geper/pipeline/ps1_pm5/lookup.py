@@ -34,6 +34,7 @@ from pipeline.pvs1.models import TranscriptContext
 from utils.exceptions import ExternalAPIError
 from utils.logger import get_logger
 from utils.ncbi_eutils import (
+    describe_request_error,
     ESEARCH_MAX_RECORDS,
     ESUMMARY_BATCH_SIZE,
     complete_esearch_idlist,
@@ -347,12 +348,12 @@ class ClinVarCodonLookup:
                 return lenient_json_loads(response.text, source=url)
             except (requests.RequestException, ValueError) as exc:
                 last_error = exc
-                logger.warning(f"PS1/PM5 ClinVar request attempt {attempt} failed: {exc}")
+                logger.warning(f"PS1/PM5 ClinVar request attempt {attempt} failed: {describe_request_error(exc)}")
                 if attempt < CONFIG.ps1_pm5.MAX_RETRIES:
                     time.sleep(CONFIG.ps1_pm5.RETRY_BACKOFF_SECS * attempt)
         logger.warning(
-            f"PS1/PM5 ClinVar request to '{url}' failed after {CONFIG.ps1_pm5.MAX_RETRIES} attempts: {last_error}",
-            exc_info=last_error,
+            f"PS1/PM5 ClinVar request to '{url}' failed after {CONFIG.ps1_pm5.MAX_RETRIES} attempts: "
+            f"{describe_request_error(last_error) if last_error else 'no response'}"
         )
         # Round 27: the message actually raised reaches `errors.append(...)`
         # in `pipeline/orchestrator.py::_run_clinvar_codon_stage`, which is

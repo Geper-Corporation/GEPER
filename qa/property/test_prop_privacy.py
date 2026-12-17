@@ -13,8 +13,9 @@ that text. These tests drive each client's retry loop with a mocked transport
   * the text of the exception that escapes to the caller.
 
 The raised exceptions were sanitized in earlier rounds (see "Round 26/27"
-comments in the source); the log lines were not. Strict xfails record the
-observed leak as QA-F05.
+comments in the source). The log lines leaked until QA-F05 was fixed: the
+clients now log `utils.ncbi_eutils.describe_request_error(exc)` (type and
+HTTP status only) and no traceback.
 """
 
 from __future__ import annotations
@@ -141,7 +142,6 @@ def test_P1_raised_error_carries_no_key_email_or_query(
         assert secret not in text, f"{label}/{tname}: raised error contains {secret!r}: {text[:300]}"
 
 
-@pytest.mark.xfail(strict=True, reason="QA-F05: NCBI api_key/email/search term written to logs via the exception text")
 @pytest.mark.parametrize("label,factory", _client_cases(), ids=[c[0] for c in _client_cases()])
 @pytest.mark.parametrize("tname,transport", TRANSPORTS, ids=[t[0] for t in TRANSPORTS])
 def test_P2_logs_carry_no_api_key_email_or_query(monkeypatch, ncbi_config, geper_log, label, factory, tname, transport):

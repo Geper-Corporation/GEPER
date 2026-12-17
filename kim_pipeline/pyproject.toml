@@ -96,6 +96,18 @@ python_files = ["test_*.py"]
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+extend-exclude = [
+    # A VERBATIM copy of geper/pipeline/models/checkpoint_integrity.py, kept
+    # byte-identical definition by definition --
+    # kim_pipeline/tests/test_vf20_model_integrity.py compares them and fails
+    # if they drift. The GEPER original is formatted under the repo root's
+    # ruff.toml (line-length 120) and this subtree's limit is 100, so letting
+    # the formatter touch this file rewraps lines the original keeps whole and
+    # breaks that test. The original is linted and formatted in its own tree;
+    # this copy follows it, exactly as the root config excludes the other files
+    # kept verbatim against an upstream.
+    "pipeline/ai/model_integrity.py",
+]
 
 [tool.ruff.lint]
 # Must mirror the root ruff.toml's `select`. Ruff resolves the *nearest*

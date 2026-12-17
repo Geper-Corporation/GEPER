@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
-# Disposable QA test runner for the 2026-12-17 audit (qa/audit/README.md).
+# Disposable QA test runner for the 2026-12-17 audit (audit/2026-12-17/README.md).
 #
 # Mirrors .github/workflows/pytest.yml: the same digest-pinned base image as the product and CI, the htslib versions the
 # product Dockerfile pins, CPU-only torch plus geper/requirements.txt under its constraints, the clinical dev lock, and a
 # PostgreSQL 16 + pgvector server install for the suites that start their own throw-away servers. QA-only tools come from
-# qa/audit/requirements-qa.txt. The source tree is MOUNTED at /src at run time, never copied in, so the image holds no code
+# audit/2026-12-17/requirements-qa.txt. The source tree is MOUNTED at /src at run time, never copied in, so the image holds no code
 # and no data.
 FROM python:3.12-slim-bookworm@sha256:782412e85d0f0984994c290652577d4018aff08145c85b262bb63dc0c7522254
 
@@ -24,7 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY geper/requirements.txt geper/requirements.constraints.txt /deps/geper/
 COPY clinical/requirements-dev.lock clinical/requirements.lock /deps/clinical/
 COPY kim_pipeline/requirements.txt /deps/kim/
-COPY qa/audit/requirements-qa.txt /deps/qa/
+COPY audit/2026-12-17/requirements-qa.txt /deps/qa/
 
 # The application's own dependencies, installed exactly as CI does.
 RUN --mount=type=cache,target=/root/.cache/pip \

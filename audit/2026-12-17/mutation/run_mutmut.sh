@@ -8,7 +8,7 @@
 #   password  clinical/password_policy.py                 tests: clinical/tests/test_closure_auth14_password_policy.py
 set -uo pipefail
 target=$1; out=$2
-cd "${WORK:-$(cd "$(dirname "$0")/../.." && pwd)}"
+cd "${WORK:-$(cd "$(dirname "$0")/../../.." && pwd)}"
 # geper's tests import its packages top-level (`from pipeline.variant_normalization import ...`, geper/ on sys.path), so for
 # geper targets mutmut runs from inside geper/ and the mutated package is `pipeline`; mutant keys then match the imports.
 case "$target" in

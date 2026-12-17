@@ -4,9 +4,9 @@
   -> kim_pipeline VariantCallingStage.run (FreeBayes + the pipeline's bcftools PASS filter)
   -> bcftools norm (left-align + split multi-allelics, both truth and query) -> region-restricted comparison.
 
-The scorer is rtg vcfeval (run separately, see qa/audit/README.md); this script also writes a simple allele-exact
+The scorer is rtg vcfeval (run separately, see audit/2026-12-17/README.md); this script also writes a simple allele-exact
 comparison (split, atomised (-a) and left-aligned CHROM/POS/REF/ALT + genotype) inside the confident BED so the result exists even without rtg.
-Usage: python qa/giab/run_giab.py <data_dir> <out_dir>
+Usage: python audit/2026-12-17/giab/run_giab.py <data_dir> <out_dir>
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "kim_pipeline"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "kim_pipeline"))
 
 from pipeline.alignment.bwa_runner import run_bwa_mem  # noqa: E402
 from pipeline.variant_calling.stage import VariantCallingStage  # noqa: E402

@@ -5,7 +5,7 @@ vep_check.py compare can read it exactly as they read the CLI's output.
 
 Only send public benchmark data to this service: it is a third-party API.
 
-    python -I qa/giab/vep_rest_to_vcf.py <calls.vcf[.gz]> <out.vep.vcf>
+    python -I audit/2026-12-17/giab/vep_rest_to_vcf.py <calls.vcf[.gz]> <out.vep.vcf>
 """
 
 from __future__ import annotations

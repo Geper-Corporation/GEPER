@@ -1,4 +1,4 @@
-"""Shared setup for the 2026-12-17 audit's property-based tests (qa/audit/README.md).
+"""Shared setup for the 2026-12-17 audit's property-based tests (audit/2026-12-17/README.md).
 
 The engine's modules import each other as top-level packages (`pipeline.*`, `report.*`, `config`), exactly as
 geper/conftest.py arranges for geper/tests, so geper/ goes on sys.path first.

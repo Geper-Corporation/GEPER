@@ -1,6 +1,6 @@
 """Audit STEP 2/3 follow-up: pin the ACMG/AMP points-to-class boundaries of `ACMGRuleEngine._combine`.
 
-Mutation testing (mutmut, qa/mutation/run_mutmut.sh acmg) showed that moving any class boundary by one point
+Mutation testing (mutmut, audit/2026-12-17/mutation/run_mutmut.sh acmg) showed that moving any class boundary by one point
 (`net >= 6` -> `>= 7`, `net <= -7` -> `< -7`, `net <= -1` -> `<= -2`) leaves all 1363 tests in the 53 ACMG-related test files
 passing. The current boundaries are correct, so these tests pass today. They exist so that a one-point drift, which would
 move a variant between Likely Pathogenic and VUS, fails the build.

@@ -20,6 +20,7 @@ from clinical.body_reader import (  # noqa: F401  (re-exported: the body-limit r
     request_body_limit_bytes,
 )
 
+
 class NoEchoRoute(BoundedBodyRoute):
     """
     A route class whose 422 for a MALFORMED REQUEST carries where and what kind of error (`loc`, `msg`, `type`) and NEVER `input`.
@@ -49,7 +50,9 @@ class NoEchoRoute(BoundedBodyRoute):
                     for error in exc.errors()[:20]
                 ]
                 response = JSONResponse(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content={"detail": problems}, headers={"Cache-Control": "no-store"}
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    content={"detail": problems},
+                    headers={"Cache-Control": "no-store"},
                 )
             self.on_response(response)
             return response

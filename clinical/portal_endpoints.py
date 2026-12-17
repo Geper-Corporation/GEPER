@@ -143,6 +143,7 @@ def _correlation_id(request: Request) -> str:
             return value
     return uuid.uuid4().hex
 
+
 # A DISTINCT COOKIE NAME. The staff cookie is `clinical_session`. The two id
 # spaces are different TABLES, so presenting one where the other is expected
 # already fails to find anything — the distinct name means the browser does not
@@ -970,7 +971,9 @@ def _iso(value) -> Optional[str]:
     return value.isoformat() if value else None
 
 
-@router.get("/me/account", response_model=PortalAccountResponse, summary="The authenticated patient's own sign-in details")
+@router.get(
+    "/me/account", response_model=PortalAccountResponse, summary="The authenticated patient's own sign-in details"
+)
 def get_my_account(
     patient_session: PatientSession = Depends(_get_patient_session),
     dao: DataAccess = Depends(_get_data_access),
@@ -989,7 +992,11 @@ def get_my_account(
     )
 
 
-@router.get("/me/test-details", response_model=List[PortalTestDetail], summary="Names and event dates of the patient's own tests")
+@router.get(
+    "/me/test-details",
+    response_model=List[PortalTestDetail],
+    summary="Names and event dates of the patient's own tests",
+)
 def list_my_test_details(
     patient_session: PatientSession = Depends(_get_patient_session),
     dao: DataAccess = Depends(_get_data_access),
@@ -1011,7 +1018,9 @@ def list_my_test_details(
     ]
 
 
-@router.get("/me/consents", response_model=List[PortalConsentItem], summary="The authenticated patient's own consent records")
+@router.get(
+    "/me/consents", response_model=List[PortalConsentItem], summary="The authenticated patient's own consent records"
+)
 def list_my_consents(
     patient_session: PatientSession = Depends(_get_patient_session),
     dao: DataAccess = Depends(_get_data_access),
@@ -1043,7 +1052,9 @@ def list_my_consents(
     },
 )
 def patient_logout(
-    patient_session: PatientSession = Depends(_get_patient_session_password_change_allowed),  # AUTH-14: may log out while required
+    patient_session: PatientSession = Depends(
+        _get_patient_session_password_change_allowed
+    ),  # AUTH-14: may log out while required
     dao: DataAccess = Depends(_get_data_access),
 ) -> Response:
     """
@@ -1100,7 +1111,10 @@ def get_my_data_summary(
         genomic_file_retention_days=summary["genomic_file_retention_days"],
         consents=[
             PortalConsentSummary(
-                scope=c["scope"], recorded_at=_iso(c["recorded_at"]), status=c["status"], withdrawn_at=_iso(c["withdrawn_at"])
+                scope=c["scope"],
+                recorded_at=_iso(c["recorded_at"]),
+                status=c["status"],
+                withdrawn_at=_iso(c["withdrawn_at"]),
             )
             for c in summary["consents"]
         ],
@@ -1295,7 +1309,9 @@ def get_my_data_contact(
         raise _anonymous_refusal()
     if contact is None:
         return PortalDataContactResponse(contact=None)
-    return PortalDataContactResponse(contact=PortalDataContact(**{**contact, "updated_at": contact["updated_at"].isoformat()}))
+    return PortalDataContactResponse(
+        contact=PortalDataContact(**{**contact, "updated_at": contact["updated_at"].isoformat()})
+    )
 
 
 class PortalConsentNotice(BaseModel):
@@ -1306,7 +1322,9 @@ class PortalConsentNotice(BaseModel):
     effective_from: str
 
 
-@router.get("/me/consent-notice", response_model=PortalConsentNotice, summary="The privacy notice consents are recorded under")
+@router.get(
+    "/me/consent-notice", response_model=PortalConsentNotice, summary="The privacy notice consents are recorded under"
+)
 def get_my_consent_notice(
     request: Request,
     patient_session: PatientSession = Depends(_get_patient_session),
@@ -1316,7 +1334,9 @@ def get_my_consent_notice(
         notice = dao.get_my_consent_notice(patient_session, correlation_id=_correlation_id(request))
     except (NotFoundError, AuthorizationError):
         raise _anonymous_refusal()
-    return PortalConsentNotice(version=notice["version"], text=notice["text"], effective_from=notice["effective_from"].isoformat())
+    return PortalConsentNotice(
+        version=notice["version"], text=notice["text"], effective_from=notice["effective_from"].isoformat()
+    )
 
 
 class PortalErasure(BaseModel):
@@ -1376,7 +1396,11 @@ class PortalBreachNotices(BaseModel):
     notices: List[PortalBreachNotice]
 
 
-@router.get("/me/breach-notices", response_model=PortalBreachNotices, summary="Notices about data breaches that affected the patient")
+@router.get(
+    "/me/breach-notices",
+    response_model=PortalBreachNotices,
+    summary="Notices about data breaches that affected the patient",
+)
 def list_my_breach_notices(
     request: Request,
     patient_session: PatientSession = Depends(_get_patient_session),
@@ -1387,5 +1411,8 @@ def list_my_breach_notices(
     except (NotFoundError, AuthorizationError):
         raise _anonymous_refusal()
     return PortalBreachNotices(
-        notices=[PortalBreachNotice(**{**r, "notice_id": str(r["notice_id"]), "sent_at": r["sent_at"].isoformat()}) for r in rows]
+        notices=[
+            PortalBreachNotice(**{**r, "notice_id": str(r["notice_id"]), "sent_at": r["sent_at"].isoformat()})
+            for r in rows
+        ]
     )

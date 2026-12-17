@@ -243,7 +243,6 @@ _FUNCTIONAL_EVIDENCE_PROVENANCE_NOTE = {
 }
 
 
-
 def _vcf_chunk_size() -> int:
     """QA-OBS-007: records held at once while streaming the input VCF (`GEPER_VCF_CHUNK_SIZE`); never below 1."""
     return max(1, int(CONFIG.VCF_CHUNK_SIZE))
@@ -1178,7 +1177,11 @@ class GeperPipeline:
         )
         json_document["findings_classification"] = result_builder.findings_classification
 
-        if self.negative_result_report and max_variants is None and negative_result.reportable_variant_count(json_document.get("variants", [])) == 0:
+        if (
+            self.negative_result_report
+            and max_variants is None
+            and negative_result.reportable_variant_count(json_document.get("variants", [])) == 0
+        ):
             # Records were analysed but none is reportable: attach the distinct negative-result block (additive key).
             neg_doc = self._negative_document(vcf_path, parser, json_document.get("variants", []), variant_count)
             json_document["negative_result"] = neg_doc["negative_result"]

@@ -722,7 +722,9 @@ def _analysis_request_view(row) -> dict:
     return AnalysisRequestView(**out).model_dump()
 
 
-def _create_analysis_request(dao: DataAccess, session: Session, sample_id: str, body: AnalysisRequestBody) -> JSONResponse:
+def _create_analysis_request(
+    dao: DataAccess, session: Session, sample_id: str, body: AnalysisRequestBody
+) -> JSONResponse:
     try:
         row = dao.create_analysis_request(session, _target(sample_id), body.vcf_path, body.assembly, body.sample_ref)
     except AuthorizationError:
@@ -740,7 +742,9 @@ def _create_analysis_request(dao: DataAccess, session: Session, sample_id: str, 
     response_model=AnalysisRequestView,
     summary="Ask for a QC-passed sample's VCF to be analysed (Lab technician, Interpreter). Synthetic data only until the DPDP decision",
     responses={
-        202: {"description": "Recorded and queued; the sender hands it to the service. A replayed Idempotency-Key returns the first answer"},
+        202: {
+            "description": "Recorded and queued; the sender hands it to the service. A replayed Idempotency-Key returns the first answer"
+        },
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},
@@ -903,7 +907,9 @@ def _start_pipeline_run(dao: DataAccess, session: Session, sample_id: str, body:
     response_model=PipelineRunView,
     summary="Start analysis: run a QC-passed sample's sequencing files through the pipeline (Lab technician, Interpreter)",
     responses={
-        202: {"description": "Recorded and queued; the starter runs the pipeline. A replayed Idempotency-Key returns the first answer"},
+        202: {
+            "description": "Recorded and queued; the starter runs the pipeline. A replayed Idempotency-Key returns the first answer"
+        },
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Not found (absent, malformed or another organisation's)"},

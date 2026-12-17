@@ -469,7 +469,11 @@ def _lazy_authenticator() -> Iterator[Callable[[], DataAccess]]:
 
 
 def _issue_step_up(
-    open_authenticator: Callable[[], DataAccess], session: Session, totp_code: Optional[str], purpose: str, target: Optional[str]
+    open_authenticator: Callable[[], DataAccess],
+    session: Session,
+    totp_code: Optional[str],
+    purpose: str,
+    target: Optional[str],
 ) -> Optional[str]:
     """The sealed step-up ticket for `purpose` / `target`, or None when the request carried no code (the act then refuses by itself when it needs one)."""
     if totp_code is None:
@@ -711,7 +715,10 @@ class ErrorResponse(BaseModel):
         201: {"description": "The role is assigned"},
         400: {"model": ErrorResponse, "description": "Unknown, unassignable, or under-justified role"},
         401: {"model": ErrorResponse, "description": "Not authenticated"},
-        403: {"model": ErrorResponse, "description": "Not permitted, a self-grant of Approver, or `step_up_failed` (an Approver grant or an Administrator grant needs the caller's fresh `totp_code`)"},
+        403: {
+            "model": ErrorResponse,
+            "description": "Not permitted, a self-grant of Approver, or `step_up_failed` (an Approver grant or an Administrator grant needs the caller's fresh `totp_code`)",
+        },
         404: {"model": ErrorResponse, "description": "Not found"},
     },
 )
@@ -744,7 +751,9 @@ def assign_role(
     one. No identifier, no row and no other tenant appears in any of them.
     """
     target = _target(user_id)
-    ticket = _issue_step_up(open_authenticator, session, body.totp_code, role_grant_step_up_purpose(body.role), str(target))
+    ticket = _issue_step_up(
+        open_authenticator, session, body.totp_code, role_grant_step_up_purpose(body.role), str(target)
+    )
     try:
         assignment_id = dao.assign_role_confirmed(session, target, body.role, body.basis, ticket)
     except SelfRoleGrantError as exc:
@@ -768,9 +777,15 @@ def assign_role(
         200: {"description": "Every live assignment of that role is withdrawn; the count is returned"},
         400: {"model": ErrorResponse, "description": "Unknown or unrevocable role"},
         401: {"model": ErrorResponse, "description": "Not authenticated"},
-        403: {"model": ErrorResponse, "description": "Not permitted, or `step_up_failed` (revoking Administrator needs the caller's fresh `totp_code`)"},
+        403: {
+            "model": ErrorResponse,
+            "description": "Not permitted, or `step_up_failed` (revoking Administrator needs the caller's fresh `totp_code`)",
+        },
         404: {"model": ErrorResponse, "description": "Not found"},
-        409: {"model": ErrorResponse, "description": "`last_administrator`: this would leave the organisation with no active Administrator (D6)"},
+        409: {
+            "model": ErrorResponse,
+            "description": "`last_administrator`: this would leave the organisation with no active Administrator (D6)",
+        },
     },
 )
 def revoke_role(
@@ -814,7 +829,9 @@ def revoke_role(
     also log them out of everything they are still entitled to do.
     """
     target = _target(user_id)
-    ticket = _issue_step_up(open_authenticator, session, body.totp_code if body else None, "administrator_revoke", str(target))
+    ticket = _issue_step_up(
+        open_authenticator, session, body.totp_code if body else None, "administrator_revoke", str(target)
+    )
     try:
         revoked = dao.revoke_role_confirmed(session, target, role, ticket)
     except LastAdministratorError:  # BEFORE ValueError: it is one (D6; 0024 / WP3 hand-over note 2a)
@@ -839,7 +856,10 @@ def revoke_role(
         401: {"model": ErrorResponse, "description": "Not authenticated"},
         403: {"model": ErrorResponse, "description": "Not permitted"},
         404: {"model": ErrorResponse, "description": "Not found"},
-        409: {"model": ErrorResponse, "description": "`last_administrator`: this would leave the organisation with no active Administrator (D6)"},
+        409: {
+            "model": ErrorResponse,
+            "description": "`last_administrator`: this would leave the organisation with no active Administrator (D6)",
+        },
     },
 )
 def set_user_disabled(
@@ -866,7 +886,9 @@ def set_user_disabled(
     target = _target(user_id)
     try:
         dao.set_user_disabled(session, target, body.disabled)
-    except LastAdministratorError:  # D6 (0024 / WP3): deactivating the last active Administrator; BEFORE the generic handlers
+    except (
+        LastAdministratorError
+    ):  # D6 (0024 / WP3): deactivating the last active Administrator; BEFORE the generic handlers
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=LastAdministratorError.reason)
     except AuthorizationError:
         raise _forbidden()
@@ -1678,7 +1700,9 @@ def read_own_organisation(
         raise _forbidden()
     if row is None:
         raise _not_found()
-    fields: Dict[str, Any] = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items() if k != "editable"}
+    fields: Dict[str, Any] = {
+        k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items() if k != "editable"
+    }
     fields["org_id"] = str(row["org_id"])
     return OrganisationProfile(**fields, editable=dict(row.get("editable") or {}))
 
@@ -1727,9 +1751,18 @@ router.add_api_route(
     summary="Edit the CALLER'S OWN organisation's address, phone, general e-mail and reference (Administrator)",
     responses={
         401: {"model": ErrorResponse, "description": "Not authenticated"},
-        403: {"model": ErrorResponse, "description": "Not permitted, or `step_up_failed` (changing `phone` or `general_email` needs the caller's fresh `totp_code`)"},
-        409: {"model": ErrorResponse, "description": "`organisation_not_active`: a pending or suspended organisation cannot be edited"},
-        422: {"model": ErrorResponse, "description": "A field outside the allow-list, an empty patch, or a value the database refused"},
+        403: {
+            "model": ErrorResponse,
+            "description": "Not permitted, or `step_up_failed` (changing `phone` or `general_email` needs the caller's fresh `totp_code`)",
+        },
+        409: {
+            "model": ErrorResponse,
+            "description": "`organisation_not_active`: a pending or suspended organisation cannot be edited",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "A field outside the allow-list, an empty patch, or a value the database refused",
+        },
     },
 )
 
@@ -1840,8 +1873,14 @@ router.add_api_route(
     summary="Replace the CALLER'S OWN organisation's retention policy (Administrator; step-up; clinical floor)",
     responses={
         401: {"model": ErrorResponse, "description": "Not authenticated"},
-        403: {"model": ErrorResponse, "description": "Not permitted, or `step_up_failed` (the caller's fresh `totp_code` is required for every change)"},
-        422: {"model": ErrorResponse, "description": "`below_clinical_floor`, `above_maximum`, `invalid_value`, or a malformed body"},
+        403: {
+            "model": ErrorResponse,
+            "description": "Not permitted, or `step_up_failed` (the caller's fresh `totp_code` is required for every change)",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "`below_clinical_floor`, `above_maximum`, `invalid_value`, or a malformed body",
+        },
     },
 )
 
@@ -1878,7 +1917,9 @@ class UpdateWaiting(BaseModel):
 
 
 class SystemUpdateStatus(BaseModel):
-    state: str = Field(description="`ok`, `not_configured` (offline updates are not set up here), `not_checked_yet` or `unreadable`")
+    state: str = Field(
+        description="`ok`, `not_configured` (offline updates are not set up here), `not_checked_yet` or `unreadable`"
+    )
     installed: Optional[UpdateInstalled] = None
     rollback_available: Optional[bool] = None
     data: Optional[UpdateDataAge] = None

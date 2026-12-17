@@ -284,7 +284,9 @@ class TestOverHttp:
         assert listing.status_code == 200 and listing.json()[0]["decision"] == "approved"
         assert _sample(dao, world["a"]["labtech"], failed)["qc_status"] == "passed"
 
-    def test_one_person_holding_both_roles_cannot_close_their_own_request_over_http(self, client, world, dao, conn, failed):
+    def test_one_person_holding_both_roles_cannot_close_their_own_request_over_http(
+        self, client, world, dao, conn, failed
+    ):
         """Strict requester/approver separation, end to end: an account that is BOTH Lab technician and Approver may request, may not decide
         its own request (generic 403, nothing written), and a DIFFERENT Approver then can."""
         _account(dao, conn, world["a"]["org_id"], "dual-http@a.example", ("Lab technician", "Approver"))
@@ -293,7 +295,9 @@ class TestOverHttp:
         assert made.status_code == 201, made.text
         request_id = made.json()["request_id"]
         own = client.post(
-            f"/lab/qc-corrections/{request_id}/decision", json={"decision": "approved", "reason": "self"}, cookies=cookie
+            f"/lab/qc-corrections/{request_id}/decision",
+            json={"decision": "approved", "reason": "self"},
+            cookies=cookie,
         )
         assert own.status_code == 403, own.text
         with conn.cursor() as cur:
@@ -310,7 +314,9 @@ class TestOverHttp:
 
     def test_an_approver_who_is_not_a_lab_technician_cannot_request(self, client, world, failed):
         refused = client.post(
-            f"/lab/samples/{failed}/qc-corrections", json={"reason": "wrong role"}, cookies=_cookie(client, world, "approver")
+            f"/lab/samples/{failed}/qc-corrections",
+            json={"reason": "wrong role"},
+            cookies=_cookie(client, world, "approver"),
         )
         assert refused.status_code == 403
 

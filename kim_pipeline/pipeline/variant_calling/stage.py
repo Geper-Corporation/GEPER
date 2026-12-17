@@ -105,14 +105,20 @@ class VariantCallingStage:
         samtools = shutil.which("samtools")
         header = ""
         if samtools:
-            header = _run([samtools, "view", "-H", bam_path], stage="variant_calling.manifest").stdout
-        argv = ["freebayes"] + freebayes_runner.freebayes_args(
-            reference_fasta,
-            min_base_quality=int(self._cfg.get("min_base_quality", 20)),
-            min_mapping_quality=int(self._cfg.get("min_mapping_quality", 20)),
-            min_alternate_fraction=float(self._cfg.get("min_alternate_fraction", 0.2)),
-            min_alternate_count=int(self._cfg.get("min_alternate_count", 2)),
-        ) + ["-b", bam_path]
+            header = _run(
+                [samtools, "view", "-H", bam_path], stage="variant_calling.manifest"
+            ).stdout
+        argv = (
+            ["freebayes"]
+            + freebayes_runner.freebayes_args(
+                reference_fasta,
+                min_base_quality=int(self._cfg.get("min_base_quality", 20)),
+                min_mapping_quality=int(self._cfg.get("min_mapping_quality", 20)),
+                min_alternate_fraction=float(self._cfg.get("min_alternate_fraction", 0.2)),
+                min_alternate_count=int(self._cfg.get("min_alternate_count", 2)),
+            )
+            + ["-b", bam_path]
+        )
         manifest = _manifest.build_manifest(
             run_id=run_id,
             sample_id=sample_id,
@@ -122,7 +128,12 @@ class VariantCallingStage:
             reference_fasta=reference_fasta,
             alignment_path=bam_path,
             alignment_header_sha256=hashlib.sha256(header.encode("utf-8")).hexdigest(),
-            command=argv + [f"# filter_min_qual={thresholds.min_qual}", f"# filter_min_depth={thresholds.min_depth}", f"# threads={threads}"],
+            command=argv
+            + [
+                f"# filter_min_qual={thresholds.min_qual}",
+                f"# filter_min_depth={thresholds.min_depth}",
+                f"# threads={threads}",
+            ],
             started_at=started_at,
             finished_at=finished_at,
             exit_code=0,

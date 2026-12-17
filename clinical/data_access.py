@@ -167,9 +167,13 @@ STAFF_CAPABILITIES = {
     "user.roles.manage": ("Administrator",),
     "system.update_status.read": ("Administrator",),  # the admin version page (`GET /admin/system/update-status`)
     "patient.mrn.set": ("Orderer",),  # the hospital record number (`PUT /clinic/patients/{patient_id}/mrn`)
-    "patient.details.update": ("Orderer",),  # correct a patient's name, date of birth or sex (`PATCH /clinic/patients/{patient_id}`)
+    "patient.details.update": (
+        "Orderer",
+    ),  # correct a patient's name, date of birth or sex (`PATCH /clinic/patients/{patient_id}`)
     "report.amend": ("Approver",),  # start a corrected report (`POST /review/reports/{report_id}/amendment`)
-    "report.corrected_notice.read": ("Orderer",),  # the ordering clinician's corrected-report notices (`/clinic/corrected-reports`)
+    "report.corrected_notice.read": (
+        "Orderer",
+    ),  # the ordering clinician's corrected-report notices (`/clinic/corrected-reports`)
 }
 # capability -> the DataAccess method whose gate it mirrors (read by the parity test only)
 STAFF_CAPABILITY_GATES = {
@@ -180,7 +184,8 @@ STAFF_CAPABILITY_GATES = {
     "sample.read": "list_samples",
     "sample.receive": "receive_sample",
     "sample.qc": "record_qc",
-    "report.read": "read_report_status", "report.list": "list_reports",
+    "report.read": "read_report_status",
+    "report.list": "list_reports",
     "report.document.read": "read_report_document",
     "report.approve": "_approve_report",
     "report.finalise": "finalise_report",
@@ -361,7 +366,6 @@ PORTAL_REPORT_REPLACED = "replaced"
 def portal_report_is_replaced(item: dict[str, Any]) -> bool:
     """True for the notice item `list_my_released_reports` / `get_my_released_report` return for a replaced report."""
     return item.get("status") == PORTAL_REPORT_REPLACED
-
 
 
 def _portal_replaced_item(row: Any) -> dict[str, Any]:
@@ -553,7 +557,12 @@ def describe_order_progress(stages: list[dict[str, str]], withdrawn: bool = Fals
     """
     state = {s["stage"]: s["state"] for s in stages}
     if state["order"] == "cancelled":
-        return {"current_stage": "order", "situation": "cancelled", "message": PORTAL_PROGRESS_MESSAGES["cancelled"], "attention": "cancelled"}
+        return {
+            "current_stage": "order",
+            "situation": "cancelled",
+            "message": PORTAL_PROGRESS_MESSAGES["cancelled"],
+            "attention": "cancelled",
+        }
     if state["order"] != "completed":
         situation, stage = "preparing", "order"
     elif state["sample"] != "completed":
@@ -584,8 +593,6 @@ def describe_order_progress(stages: list[dict[str, str]], withdrawn: bool = Fals
 # ─── Errors ──────────────────────────────────────────────────────────────────
 
 
-
-
 PORTAL_AUDIT_LIST_IDS_CAP = 100
 
 
@@ -613,8 +620,18 @@ def _portal_read_details(surface: str):
 
     return build
 
+
 # ── INDIA-READINESS / DPDP: Data Principal requests (migration 0027) ──
-DATA_PRINCIPAL_REQUEST_KINDS = ("grievance", "access", "correction", "erasure", "consent_withdrawal", "nomination", "other", "order_cancellation")
+DATA_PRINCIPAL_REQUEST_KINDS = (
+    "grievance",
+    "access",
+    "correction",
+    "erasure",
+    "consent_withdrawal",
+    "nomination",
+    "other",
+    "order_cancellation",
+)
 # Migration 0039: `order_cancellation` is a request about ONE order and is recorded only through its own act (it names the order), never by the
 # generic submit with a free-text kind. Asking cancels nothing: staff review it, cancel the order through the staff route, and then resolve it.
 DATA_PRINCIPAL_ORDER_KIND = "order_cancellation"
@@ -624,7 +641,9 @@ DATA_PRINCIPAL_REQUEST_EVENTS = ("acknowledged", "resolved", "rejected")
 # every kind of request. Migration 0030: the period actually promised, per kind, is set by the organisation (with a recorded basis) and shown to
 # the patient. The defaults below are ENGINEERING defaults used until an organisation sets its own: only the grievance figure is a legal figure
 # (and only as a ceiling); 30 days for the other kinds is NOT a statutory period and must not be described as one.
-DATA_PRINCIPAL_REQUEST_DUE_DAYS = 90  # the grievance ceiling (Rule 14(3)); kept under its original name for existing callers
+DATA_PRINCIPAL_REQUEST_DUE_DAYS = (
+    90  # the grievance ceiling (Rule 14(3)); kept under its original name for existing callers
+)
 DATA_PRINCIPAL_STATUTORY_CAP_DAYS = {"grievance": 90}
 DATA_PRINCIPAL_REQUEST_DEFAULT_DAYS = {
     "grievance": 90,
@@ -692,7 +711,11 @@ BREACH_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     # mirrors scripts/compliance/breach_notices.py (a test pins them together)
     "dpdp_board_initial": ("description", "nature", "extent", "timing", "location", "likely_impact"),
     "dpdp_board_detailed": (
-        "updated_description", "events_and_reasons", "mitigation", "findings_on_cause", "remedies_against_recurrence",
+        "updated_description",
+        "events_and_reasons",
+        "mitigation",
+        "findings_on_cause",
+        "remedies_against_recurrence",
         "report_of_intimations_to_principals",
     ),
     "dpdp_principal_notice": ("description", "consequences", "mitigation", "safety_measures", "contact"),
@@ -713,13 +736,17 @@ BREACH_INCIDENT_CATEGORIES_UNCONFIRMED = (
     "other",
 )
 BREACH_AFFECTED_SYSTEMS_MAX = 50
-BREACH_WARN_HOURS_ENV = "CLINICAL_BREACH_WARN_HOURS"  # how long before a deadline it is listed as due soon; default 2 hours
+BREACH_WARN_HOURS_ENV = (
+    "CLINICAL_BREACH_WARN_HOURS"  # how long before a deadline it is listed as due soon; default 2 hours
+)
 BREACH_WARN_HOURS_DEFAULT = 2
 BREACH_WARN_HOURS_MAX = 168
 BREACH_BUNDLE_VERSION = 1
 # BE-019. Idempotency keys for writes a client may retry (migration 0038). Both periods are application settings, not policy.
 IDEMPOTENCY_TTL_ENV = "CLINICAL_IDEMPOTENCY_TTL_SECONDS"  # how long a key is remembered; default 24 hours
-IDEMPOTENCY_STALE_ENV = "CLINICAL_IDEMPOTENCY_STALE_SECONDS"  # an unfinished request older than this is treated as abandoned; default 300 s
+IDEMPOTENCY_STALE_ENV = (
+    "CLINICAL_IDEMPOTENCY_STALE_SECONDS"  # an unfinished request older than this is treated as abandoned; default 300 s
+)
 IDEMPOTENCY_TTL_DEFAULT = 86400
 IDEMPOTENCY_STALE_DEFAULT = 300
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
@@ -771,6 +798,7 @@ def _dpr_portal_details(surface: str):
 
     return build
 
+
 QC_CONTRADICTION_MARKER = "QC_CONTRADICTION_RECORD"
 
 
@@ -819,6 +847,7 @@ def _contradiction_note(record: dict[str, Any]) -> str:
 
     return f"{QC_CONTRADICTION_MARKER} {_json.dumps(record, sort_keys=True, separators=(',', ':'))}"
 
+
 class AuthenticationError(Exception):
     """Raised for every failed authentication, always with GENERIC_AUTH_ERROR."""
 
@@ -860,7 +889,9 @@ class PossibleDuplicatePatientError(Exception):
     """
 
     def __init__(self, candidates: list[dict[str, Any]]):
-        super().__init__("A patient with the same name, date of birth and sex is already registered in this organisation.")
+        super().__init__(
+            "A patient with the same name, date of birth and sex is already registered in this organisation."
+        )
         self.candidates = candidates
 
 
@@ -892,6 +923,8 @@ PATIENT_SUMMARY_ENV = "CLINICAL_PATIENT_SUMMARY_ENABLED"
 
 def patient_summary_enabled() -> bool:
     return os.environ.get(PATIENT_SUMMARY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 #: An organisation whose own timezone is not configured but whose country is India is treated as this zone (the organisation-timezone rule is on by default).
 INDIA_DEFAULT_TIMEZONE = "Asia/Kolkata"
 
@@ -960,7 +993,6 @@ class AnalysisRequestRefusedError(ValueError):
         self.code = code
 
 
-
 class PipelineRunRefusedError(ValueError):
     """Migration 0057: Start analysis was refused. `code` is one of a closed set (the HTTP layer returns it as a 400's `code`). The text
     is fixed and echoes nothing the caller sent."""
@@ -1007,7 +1039,9 @@ class KnowledgeRefusedError(ValueError):
 
 
 QC_CORRECTION_REQUESTER_ROLE = "Lab technician"
-QC_CORRECTION_REVIEWER_ROLE = "Approver"  # a PRODUCT choice (the second person); the database enforces only "a different person"
+QC_CORRECTION_REVIEWER_ROLE = (
+    "Approver"  # a PRODUCT choice (the second person); the database enforces only "a different person"
+)
 QC_CORRECTION_REASON_MAX = 2000
 
 
@@ -1332,7 +1366,11 @@ def _step_up_audit_target(purpose: str, target: Any, org_id: Any) -> tuple[str, 
         ident: Optional[str] = str(uuid.UUID(str(target)))
     except ValueError:
         ident = None
-    fixed = {"administrator_revoke": "user", "password_reset_invite": "user", "privileged_invitation_resend": "invitation"}
+    fixed = {
+        "administrator_revoke": "user",
+        "password_reset_invite": "user",
+        "privileged_invitation_resend": "invitation",
+    }
     kind = fixed.get(purpose) or ("user" if ident else "invitee_address")
     return kind, ident
 
@@ -1364,7 +1402,9 @@ class IdentityVerification:
         """Return the attestation with surrounding whitespace removed, or raise `IdentityVerificationError` (fixed text)."""
         if not isinstance(self.method, str) or self.method not in IDENTITY_VERIFICATION_METHODS:
             raise IdentityVerificationError(
-                "An identity verification is required: the method must be one of " + ", ".join(IDENTITY_VERIFICATION_METHODS) + "."
+                "An identity verification is required: the method must be one of "
+                + ", ".join(IDENTITY_VERIFICATION_METHODS)
+                + "."
             )
         fields = []
         for value, label, limit in (
@@ -1447,7 +1487,9 @@ class OnboardingError(Exception):
     sqlstate: str = ""
     reason: str = "onboarding_error"
 
-    def __init__(self, reason: Optional[str] = None, message: Optional[str] = None, sqlstate: Optional[str] = None) -> None:
+    def __init__(
+        self, reason: Optional[str] = None, message: Optional[str] = None, sqlstate: Optional[str] = None
+    ) -> None:
         if reason is not None:
             self.reason = reason
         if sqlstate is not None:
@@ -1710,7 +1752,8 @@ def dpdp_declared_processors(environ: Any = None) -> dict[str, Any]:
         except ValueError:
             parsed = None
         if isinstance(parsed, list) and all(
-            isinstance(p, dict) and all(isinstance(p.get(k), str) and p.get(k).strip() for k in ("name", "role", "data_shared"))
+            isinstance(p, dict)
+            and all(isinstance(p.get(k), str) and p.get(k).strip() for k in ("name", "role", "data_shared"))
             for p in parsed
         ):
             entries = [{k: p[k].strip() for k in ("name", "role", "data_shared")} for p in parsed]
@@ -1765,7 +1808,9 @@ def resolve_retention_floors(environ: Any = None) -> tuple[int, int]:
             raise ConfigurationError(f"{name} must be between {low} (the DAO minimum) and {high} days.")
         out.append(value)
     if out[1] < out[0]:
-        raise ConfigurationError("CLINICAL_RETENTION_POLICY_FLOOR_MINOR_DAYS must not be below CLINICAL_RETENTION_POLICY_FLOOR_DAYS.")
+        raise ConfigurationError(
+            "CLINICAL_RETENTION_POLICY_FLOOR_MINOR_DAYS must not be below CLINICAL_RETENTION_POLICY_FLOOR_DAYS."
+        )
     return out[0], out[1]
 
 
@@ -1871,7 +1916,11 @@ class ConsentNoLongerValidError(ValueError):
         self.reason = reason
         super().__init__(
             f"Sample {sample_id}: the result was not recorded because "
-            + ("the order was cancelled." if reason == "order_cancelled" else "the consent covering the order is no longer valid.")
+            + (
+                "the order was cancelled."
+                if reason == "order_cancelled"
+                else "the consent covering the order is no longer valid."
+            )
         )
 
 
@@ -2116,7 +2165,9 @@ class BcryptHasher:
 
         raw = plaintext.encode("utf-8")
         if len(raw) > self._BCRYPT_MAX_BYTES:
-            return LONG_PASSWORD_HASH_PREFIX + bcrypt.hashpw(_long_password_prehash(raw), bcrypt.gensalt(self._rounds)).decode("ascii")
+            return LONG_PASSWORD_HASH_PREFIX + bcrypt.hashpw(
+                _long_password_prehash(raw), bcrypt.gensalt(self._rounds)
+            ).decode("ascii")
         return bcrypt.hashpw(raw, bcrypt.gensalt(self._rounds)).decode("ascii")
 
     # bcrypt reads at most 72 bytes of a password; bcrypt 5 REFUSES a longer one with a ValueError, before any hashing.
@@ -2396,7 +2447,9 @@ def default_secret_cipher(raw: Optional[str] = None) -> Optional[SecretCipher]:
     def _through_kms(legacy_cipher: Optional[SecretCipher]) -> Optional[SecretCipher]:
         if _provider is None:
             return legacy_cipher
-        return _kms.EnvelopeSecretCipher(_provider, "totp-secret", legacy=legacy_cipher, data_key_cache_seconds=_cache_seconds)
+        return _kms.EnvelopeSecretCipher(
+            _provider, "totp-secret", legacy=legacy_cipher, data_key_cache_seconds=_cache_seconds
+        )
 
     if raw is None:
         # D-09 (founder decision: two distinct custodians for key access). In the production configuration the key is accepted ONLY as two
@@ -2934,7 +2987,16 @@ AUDIT_DETAILS_MAX_CHARS = 16000
 AUDIT_DETAILS_MAX_ITEMS = 64
 AUDIT_DETAILS_MAX_DEPTH = 6
 AUDIT_PHI_DETAIL_KEYS = frozenset(
-    {"dob", "date_of_birth", "birth_date", "patient_name", "patient_dob", "patient_date_of_birth", "full_name", "patient_email"}
+    {
+        "dob",
+        "date_of_birth",
+        "birth_date",
+        "patient_name",
+        "patient_dob",
+        "patient_date_of_birth",
+        "full_name",
+        "patient_email",
+    }
 )
 AUDIT_WITHHELD = "[withheld: patient identifier]"
 _AUDIT_EMAIL_SHAPE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}$")
@@ -3047,7 +3109,10 @@ def _bind_database_tenant(self, args: tuple, kwargs: dict) -> None:
         if self._tenant_mode != "worker":
             raise refuse()
         # the job key names the unit of work this process was handed; the database refuses to bind one job to two organisations
-        statement, params = "SELECT public.worker_job_bind(%s, %s)", (session.job or f"org:{session.org_id}", session.org_id)
+        statement, params = (
+            "SELECT public.worker_job_bind(%s, %s)",
+            (session.job or f"org:{session.org_id}", session.org_id),
+        )
         expected_kind = None
     else:
         from clinical.session_tokens import MalformedToken, parse_token, token_hash
@@ -3301,7 +3366,9 @@ def auditable(
         )
 
     if denied_on and resource_id_param is None:
-        raise ConfigurationError("@auditable: denied_on records the id the caller supplied, so it needs resource_id_param.")
+        raise ConfigurationError(
+            "@auditable: denied_on records the id the caller supplied, so it needs resource_id_param."
+        )
 
     # DBP-01: the effective atomicity, fixed once per decoration. None means atomic; a denials-only wrapper never is.
     atomic_effective = (True if atomic is None else bool(atomic)) and not audit_denials_only
@@ -3435,7 +3502,9 @@ def auditable(
             # commits once. A refusal or failure rolls the act back FIRST and then records the denied/error row
             # separately, so a refused act leaves no partial write and still leaves its record.
             owns_tx = atomic_effective and not self._in_transaction
-            committed = False  # QA round 3: whether THIS call committed its act (runs the after-commit work queued inside it)
+            committed = (
+                False  # QA round 3: whether THIS call committed its act (runs the after-commit work queued inside it)
+            )
             if owns_tx:
                 self._in_transaction = True
             # AUTH-05: the role that SATISFIED this call's gate is what its audit row names. It is remembered per top-level call
@@ -3572,7 +3641,9 @@ def auditable(
                             org_id=principal_org_id,
                             user_id=principal_user_id,
                             actor_role=self._get_actor_role(session) if session else None,
-                            details=(details_builder(bound_params, None) or None) if (denied_details and details_builder) else None,
+                            details=(details_builder(bound_params, None) or None)
+                            if (denied_details and details_builder)
+                            else None,
                             ip_address=bound_params.get("ip_address"),
                         )
                         self._DataAccess__connection.commit()
@@ -3655,7 +3726,9 @@ REQUEST_TIMEOUT_SETTINGS = (
     ("lock_timeout", "CLINICAL_LOCK_TIMEOUT_MS", 5_000),
     ("idle_in_transaction_session_timeout", "CLINICAL_IDLE_IN_TRANSACTION_TIMEOUT_MS", 60_000),
 )
-_MAX_REQUEST_TIMEOUT_MS = 3_600_000  # an hour: a ceiling for a configured value, so "unlimited" cannot be configured by accident
+_MAX_REQUEST_TIMEOUT_MS = (
+    3_600_000  # an hour: a ceiling for a configured value, so "unlimited" cannot be configured by accident
+)
 
 
 def request_timeouts_from_environment(environ: Optional[Mapping[str, str]] = None) -> dict[str, int]:
@@ -3673,7 +3746,9 @@ def request_timeouts_from_environment(environ: Optional[Mapping[str, str]] = Non
         except ValueError:
             raise ConfigurationError(f"{variable}={raw!r} is not a whole number of milliseconds.") from None
         if not 1 <= value <= _MAX_REQUEST_TIMEOUT_MS:
-            raise ConfigurationError(f"{variable}={value} must be between 1 and {_MAX_REQUEST_TIMEOUT_MS} milliseconds.")
+            raise ConfigurationError(
+                f"{variable}={value} must be between 1 and {_MAX_REQUEST_TIMEOUT_MS} milliseconds."
+            )
         out[setting] = value
     return out
 
@@ -3972,7 +4047,11 @@ class DataAccess:
         self._execute(
             'INSERT INTO audit_log (org_id, user_id, "timestamp", actor_role, action, resource_type, resource_id, outcome, details, ip_address'
             + (", user_agent) " if user_agent is not None else ") ")
-            + ("VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)" if user_agent is not None else "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"),
+            + (
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+                if user_agent is not None
+                else "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            ),
             (
                 org_id,
                 user_id,
@@ -4005,7 +4084,9 @@ class DataAccess:
         if gate is not None and gate[0] == session.user_id and gate[1] == session.org_id:
             return gate[2]
         if self._tenant_mode == "auth":
-            held = self._user_roles_rows(session)  # VF-14: through the narrow definer function; the authenticator reads no table of roles
+            held = self._user_roles_rows(
+                session
+            )  # VF-14: through the narrow definer function; the authenticator reads no table of roles
             return held[-1].role if held else None  # the most recently assigned (the function orders by assigned_at)
         rows = self._query(
             "SELECT role FROM role_assignments WHERE user_id = %s AND org_id = %s AND revoked_at IS NULL ORDER BY assigned_at DESC LIMIT 1",
@@ -4027,10 +4108,16 @@ class DataAccess:
         not exist is the event most worth recording, and it has no valid
         org_id to record against.
         """
-        user_agent = request_context.current_user_agent()  # QA-OBS-004: named in the statement only when there is one (see _write_audit_entry)
+        user_agent = (
+            request_context.current_user_agent()
+        )  # QA-OBS-004: named in the statement only when there is one (see _write_audit_entry)
         self._execute(
             'INSERT INTO audit_log (org_id, user_id, action, details, ip_address, "timestamp"'
-            + (", user_agent) VALUES (%s, %s, %s, %s, %s, %s, %s)" if user_agent is not None else ") VALUES (%s, %s, %s, %s, %s, %s)"),
+            + (
+                ", user_agent) VALUES (%s, %s, %s, %s, %s, %s, %s)"
+                if user_agent is not None
+                else ") VALUES (%s, %s, %s, %s, %s, %s)"
+            ),
             (
                 org_id,
                 user_id,
@@ -4218,7 +4305,9 @@ class DataAccess:
             # DATA-11 cutover: the database mints the session row and stores only the SHA-256 of a 256-bit token this call returns
             # once. `clinical_auth` has no INSERT on `sessions`; `mint_session` is the only way a session comes into being.
             # the authenticator records that THIS user was just verified; the database refuses to mint without that single-use mark
-            self._execute("UPDATE users SET auth_verified_at = now() WHERE user_id = %s AND org_id = %s", (user_id, org_id))
+            self._execute(
+                "UPDATE users SET auth_verified_at = now() WHERE user_id = %s AND org_id = %s", (user_id, org_id)
+            )
             raw, token_text, minted = self._mint_token_session(
                 "SELECT public.mint_session(%s, %s, %s, %s, %s, %s::inet, %s)",
                 (user_id, org_id),
@@ -4287,7 +4376,8 @@ class DataAccess:
             raise SessionExpired() from None
         try:
             row = self._query_one(
-                "SELECT org_id, principal_kind, principal_id, session_id FROM public.bind_tenant_by_hash(%s)", (token_hash(raw),)
+                "SELECT org_id, principal_kind, principal_id, session_id FROM public.bind_tenant_by_hash(%s)",
+                (token_hash(raw),),
             )
         except Exception as exc:  # noqa: BLE001
             if (getattr(exc, "sqlstate", None) or "") in ("28000", "42501"):
@@ -4470,7 +4560,9 @@ class DataAccess:
         if self._tenant_mode in _BOUND_TENANT_MODES:
             org_id, principal_id, bound_session_id, token_text = self._validate_token_session(session_id, "staff")
             try:
-                self._require_enrolled_staff(principal_id, org_id)  # AUTH-15: no session survives without an enrolled factor
+                self._require_enrolled_staff(
+                    principal_id, org_id
+                )  # AUTH-15: no session survives without an enrolled factor
             except SessionExpired:
                 self.__connection.rollback()
                 raise
@@ -4518,7 +4610,8 @@ class DataAccess:
         True. A missing row reads False: session validity is `session_valid`'s decision, not this flag's.
         """
         row = self._query_one(
-            "SELECT password_reset_required FROM users WHERE user_id = %s AND org_id = %s", (session.user_id, session.org_id)
+            "SELECT password_reset_required FROM users WHERE user_id = %s AND org_id = %s",
+            (session.user_id, session.org_id),
         )
         return bool(row[0]) if row else False
 
@@ -4687,7 +4780,9 @@ class DataAccess:
         if role == "Administrator":
             held, self._administrator_grant_confirmed = self._administrator_grant_confirmed, None
             if held != (session.user_id, session.org_id, target_user_id):
-                raise self._step_up_refused(session, "administrator_grant", str(target_user_id), "confirmation_required")
+                raise self._step_up_refused(
+                    session, "administrator_grant", str(target_user_id), "confirmation_required"
+                )
         # AUTH-09 follow-up (after the role gate): bounded, NUL-free free text.
         _bound_text(basis, "basis", FREE_TEXT_MAX)
         if role not in ROLES:
@@ -4949,7 +5044,8 @@ class DataAccess:
             email = row[0] if row else None
         if email is None and org_id is not None and patient_login_id is not None:
             row = self._query_one(
-                "SELECT email FROM patient_logins WHERE patient_login_id = %s AND org_id = %s", (patient_login_id, org_id)
+                "SELECT email FROM patient_logins WHERE patient_login_id = %s AND org_id = %s",
+                (patient_login_id, org_id),
             )
             email = row[0] if row else None
         _password_policy.check_password(password, email=email, org_name=org_name)
@@ -4995,7 +5091,9 @@ class DataAccess:
             "SELECT totp_enrolled_at, is_system_account FROM users WHERE user_id = %s AND org_id = %s",
             (session.user_id, session.org_id),
         )
-        if row is None or (row[0] is None and not row[1]):  # a system account is a background principal, not a staff member
+        if row is None or (
+            row[0] is None and not row[1]
+        ):  # a system account is a background principal, not a staff member
             raise SecondFactorRequiredError("A second factor must be enrolled before access is granted.")
 
     def _require_enrolled_staff(self, user_id: uuid.UUID, org_id: uuid.UUID) -> None:
@@ -5007,7 +5105,8 @@ class DataAccess:
         if not staff_mfa_mandatory():
             return
         row = self._query_one(
-            "SELECT totp_enrolled_at, is_system_account FROM users WHERE user_id = %s AND org_id = %s", (user_id, org_id)
+            "SELECT totp_enrolled_at, is_system_account FROM users WHERE user_id = %s AND org_id = %s",
+            (user_id, org_id),
         )
         if row is None or (row[0] is None and not row[1]):
             raise SessionExpired()
@@ -5192,7 +5291,8 @@ class DataAccess:
             )
         else:  # the bound architecture: through the authenticator's narrow definer function (migration 0023)
             self._execute(
-                "SELECT public.auth_sessions_end_user(%s, %s, %s)", (session.user_id, session.org_id, session.session_id)
+                "SELECT public.auth_sessions_end_user(%s, %s, %s)",
+                (session.user_id, session.org_id, session.session_id),
             )
         return session.user_id
 
@@ -5234,7 +5334,9 @@ class DataAccess:
         if target is None:
             raise NotFoundError(f"No such user in this organisation: {target_user_id}")
         _bound_text(new_password, "password", 1024)
-        new_hash = self._hash_new_password(new_password, org_id=session.org_id, user_id=target_user_id)  # AUTH-14: the TARGET's e-mail
+        new_hash = self._hash_new_password(
+            new_password, org_id=session.org_id, user_id=target_user_id
+        )  # AUTH-14: the TARGET's e-mail
         now = self._clock.now()
         self._execute(
             "UPDATE users SET password_hash = %s, password_changed_at = %s, password_reset_required = TRUE, "
@@ -5466,7 +5568,8 @@ class DataAccess:
             )
         else:
             self._execute(
-                "SELECT public.auth_patient_sessions_end_login(%s, %s, %s)", (login_id, org_id, patient_session.session_id)
+                "SELECT public.auth_patient_sessions_end_login(%s, %s, %s)",
+                (login_id, org_id, patient_session.session_id),
             )
         return login_id
 
@@ -5527,7 +5630,8 @@ class DataAccess:
         self._require_authenticator("reset_own_patient_password_by_code")
         _bound_text(new_password, "password", 1024)
         row = self._query_one(
-            "SELECT 1 FROM patient_logins WHERE patient_login_id = %s AND org_id = %s AND NOT disabled", (patient_login_id, org_id)
+            "SELECT 1 FROM patient_logins WHERE patient_login_id = %s AND org_id = %s AND NOT disabled",
+            (patient_login_id, org_id),
         )
         if row is None:
             raise NotFoundError("not_available")
@@ -5548,7 +5652,11 @@ class DataAccess:
         else:
             self._execute("SELECT public.auth_patient_sessions_end_login(%s, %s, NULL)", (patient_login_id, org_id))
         self._audit(
-            "patient_password_reset_by_code", org_id, None, {"patient_login_id": str(patient_login_id), "self_service": True}, ip_address
+            "patient_password_reset_by_code",
+            org_id,
+            None,
+            {"patient_login_id": str(patient_login_id), "self_service": True},
+            ip_address,
         )
 
     @auditable(
@@ -6259,7 +6367,12 @@ class DataAccess:
         verdicts: List[Optional[bool]] = []
         for slot in range(LOGIN_RESOLUTION_BUDGET):
             candidate = candidates[slot] if slot < len(candidates) else None
-            if candidate is None or (candidate[4] is not None and candidate[4] > now) or candidate[9] != "active" or candidate[10]:
+            if (
+                candidate is None
+                or (candidate[4] is not None and candidate[4] > now)
+                or candidate[9] != "active"
+                or candidate[10]
+            ):
                 self._equalise_password_work(pw)
                 verdicts.append(None)
             else:
@@ -6272,7 +6385,10 @@ class DataAccess:
                 if verdict is None:
                     locked = candidate[4] is not None and candidate[4] > now
                     self.log_failed_login(
-                        logged, candidate[1], ip_address, reason=f"{action}_locked_out" if locked else f"{action}_unknown_or_disabled_organisation"
+                        logged,
+                        candidate[1],
+                        ip_address,
+                        reason=f"{action}_locked_out" if locked else f"{action}_unknown_or_disabled_organisation",
                     )
                 else:
                     self._register_failed_attempt(candidate[0], candidate[1], candidate[3], now)
@@ -6330,7 +6446,9 @@ class DataAccess:
         org = self._query_one("SELECT org_id, disabled FROM organisations WHERE org_id = %s", (org_id,))
         if org is None or org[1]:
             self._equalise_password_work(password)
-            self.log_failed_login(email, None if org is None else org_id, ip_address, reason=f"{action}_unknown_or_disabled_organisation")
+            self.log_failed_login(
+                email, None if org is None else org_id, ip_address, reason=f"{action}_unknown_or_disabled_organisation"
+            )
             raise AuthenticationError()
         row = self._query_one(
             "SELECT user_id, password_hash, failed_login_attempts, locked_until, disabled, totp_secret, is_system_account, "
@@ -6342,7 +6460,18 @@ class DataAccess:
             self._equalise_password_work(password)
             self.log_failed_login(email, org_id, ip_address, reason=f"{action}_unknown_user")
             raise AuthenticationError()
-        (user_id, password_hash, failed_attempts, locked_until, disabled, totp_secret, is_system, code_hash, code_expires, _reset) = row
+        (
+            user_id,
+            password_hash,
+            failed_attempts,
+            locked_until,
+            disabled,
+            totp_secret,
+            is_system,
+            code_hash,
+            code_expires,
+            _reset,
+        ) = row
         if locked_until is not None and locked_until > now:
             self._equalise_password_work(password)
             self.log_failed_login(email, org_id, ip_address, reason=f"{action}_locked_out")
@@ -6401,7 +6530,9 @@ class DataAccess:
         """
         self._require_authenticator("begin_second_factor_enrolment")
         if self._cipher is None:
-            raise ConfigurationError(f"Enrolling a second factor requires a secret cipher; {TOTP_SECRET_KEYS_ENV} is not configured.")
+            raise ConfigurationError(
+                f"Enrolling a second factor requires a secret cipher; {TOTP_SECRET_KEYS_ENV} is not configured."
+            )
         row = self._enrolment_candidate(email, org_id, password, enrolment_code, ip_address, action="enrol_begin")
         user_id, code_hash, org_id = row[0], row[7], row[10]  # ONB-52: the organisation the account turned out to be in
         now = self._clock.now()
@@ -6554,9 +6685,14 @@ class DataAccess:
     ) -> Session:
         """The session half of `login`, for a caller that has just verified the user (password AND a second factor)."""
         if self._tenant_mode != "legacy":
-            self._execute("UPDATE users SET auth_verified_at = now() WHERE user_id = %s AND org_id = %s", (user_id, org_id))
+            self._execute(
+                "UPDATE users SET auth_verified_at = now() WHERE user_id = %s AND org_id = %s", (user_id, org_id)
+            )
             raw, token_text, minted = self._mint_token_session(
-                "SELECT public.mint_session(%s, %s, %s, %s, %s, %s::inet, %s)", (user_id, org_id), ip_address, user_agent
+                "SELECT public.mint_session(%s, %s, %s, %s, %s, %s::inet, %s)",
+                (user_id, org_id),
+                ip_address,
+                user_agent,
             )
             return Session(session_id=minted, user_id=user_id, org_id=org_id, token=token_text)
         session_id = uuid.uuid4()
@@ -6564,8 +6700,15 @@ class DataAccess:
             "INSERT INTO sessions (session_id, user_id, org_id, created_at, expires_at, last_activity_at, "
             "                      idle_timeout_minutes, ip_address, user_agent) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
-                session_id, user_id, org_id, now, now + _datetime.timedelta(hours=SESSION_ABSOLUTE_HOURS), now,
-                SESSION_IDLE_MINUTES, ip_address, user_agent,
+                session_id,
+                user_id,
+                org_id,
+                now,
+                now + _datetime.timedelta(hours=SESSION_ABSOLUTE_HOURS),
+                now,
+                SESSION_IDLE_MINUTES,
+                ip_address,
+                user_agent,
             ),
         )
         return Session(session_id=session_id, user_id=user_id, org_id=org_id)
@@ -6611,7 +6754,9 @@ class DataAccess:
             raise MfaRecoveryError("An Administrator cannot issue an enrolment code for their own account.")
         _, enrolled, _, _ = self._enrolment_target(session, target_user_id)
         if enrolled:
-            raise MfaRecoveryError("This account already has a second factor; replacing it needs the two-custodian recovery.")
+            raise MfaRecoveryError(
+                "This account already has a second factor; replacing it needs the two-custodian recovery."
+            )
         return self._issue_enrolment_code(target_user_id, session.org_id, self._clock.now())
 
     def _require_step_up(self, session: Session, totp_code: Any) -> None:
@@ -6766,7 +6911,9 @@ class DataAccess:
         if requested_at + _datetime.timedelta(hours=MFA_RECOVERY_REQUEST_HOURS) <= now:
             raise MfaRecoveryError("The recovery request has expired; a new request is needed.")
         if requested_by == session.user_id:
-            raise MfaRecoveryError("A recovery must be approved by a different Administrator than the one who requested it.")
+            raise MfaRecoveryError(
+                "A recovery must be approved by a different Administrator than the one who requested it."
+            )
         if requested_by == target_user_id:
             raise MfaRecoveryError("A recovery cannot be requested and approved on the account's own behalf.")
         if not isinstance(verification, IdentityVerification):
@@ -6776,7 +6923,8 @@ class DataAccess:
             # VF-14: the authenticator holds no SELECT on the audit trail. This one row (custodian 1's recorded attestation) is read
             # through a definer function that answers for exactly this action, this requester, this target and this organisation.
             first = self._query_one(
-                "SELECT public.auth_recovery_request_details(%s, %s, %s)", (session.org_id, requested_by, target_user_id)
+                "SELECT public.auth_recovery_request_details(%s, %s, %s)",
+                (session.org_id, requested_by, target_user_id),
             )
             first = first if first and first[0] is not None else None
         else:
@@ -6786,7 +6934,10 @@ class DataAccess:
                 (session.org_id, requested_by, str(target_user_id)),
             )
         first_attestation = (first[0] or {}).get("identity_verification") if first else None
-        if not isinstance(first_attestation, dict) or first_attestation.get("method") not in IDENTITY_VERIFICATION_METHODS:
+        if (
+            not isinstance(first_attestation, dict)
+            or first_attestation.get("method") not in IDENTITY_VERIFICATION_METHODS
+        ):
             raise IdentityVerificationError(
                 "The pending request carries no recorded identity verification; a new request is needed."
             )
@@ -6815,7 +6966,10 @@ class DataAccess:
         issued = self._issue_enrolment_code(target_user_id, session.org_id, now)
         custody = {
             "custodian_requested": {"user_id": str(requested_by), "identity_verification": first_attestation},
-            "custodian_approved": {"user_id": str(session.user_id), "identity_verification": _verification_audit(verification)},
+            "custodian_approved": {
+                "user_id": str(session.user_id),
+                "identity_verification": _verification_audit(verification),
+            },
         }
         return EnrolmentCode(user_id=issued.user_id, code=issued.code, expires_at=issued.expires_at, custody=custody)
 
@@ -6957,7 +7111,9 @@ class DataAccess:
             # does not pre-check): the person's value cannot be stored, which is a validation error, never a 500 and never database text
             return OnboardingInputError("field_patch_invalid", sqlstate=state)
         if state == "23505":
-            reason = token if token in cls._ONB_CONFLICT_REASONS else cls._ONB_CONSTRAINT_REASONS.get(constraint, "conflict")
+            reason = (
+                token if token in cls._ONB_CONFLICT_REASONS else cls._ONB_CONSTRAINT_REASONS.get(constraint, "conflict")
+            )
             return OnboardingConflictError(reason, sqlstate=state)
         if state == "55000":
             return OnboardingConflictError(token if token in cls._ONB_CONFLICT_REASONS else "conflict", sqlstate=state)
@@ -7002,8 +7158,14 @@ class DataAccess:
     def _invitation_ttl(ttl_hours: Any) -> _datetime.timedelta:
         if ttl_hours is None:
             ttl_hours = INVITATION_DEFAULT_TTL_HOURS
-        if isinstance(ttl_hours, bool) or not isinstance(ttl_hours, (int, float)) or not 0 < ttl_hours <= INVITATION_MAX_TTL_HOURS:
-            raise OnboardingInputError("invalid_expiry", "ttl_hours must be a number from above 0 to 336.", sqlstate="22023")
+        if (
+            isinstance(ttl_hours, bool)
+            or not isinstance(ttl_hours, (int, float))
+            or not 0 < ttl_hours <= INVITATION_MAX_TTL_HOURS
+        ):
+            raise OnboardingInputError(
+                "invalid_expiry", "ttl_hours must be a number from above 0 to 336.", sqlstate="22023"
+            )
         return _datetime.timedelta(hours=ttl_hours)
 
     @classmethod
@@ -7128,7 +7290,7 @@ class DataAccess:
             raise self._step_up_refused(session, purpose, target, "ticket_expired")
         self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"step-up-ticket:{ref}",))
         spent = self._query_one(
-            'SELECT 1 FROM audit_log WHERE org_id = %s AND action = %s AND "timestamp" >= %s AND details ->> \'step_up_ref\' = %s LIMIT 1',
+            "SELECT 1 FROM audit_log WHERE org_id = %s AND action = %s AND \"timestamp\" >= %s AND details ->> 'step_up_ref' = %s LIMIT 1",
             (session.org_id, STEP_UP_AUDIT_VERIFIED, issued - _datetime.timedelta(seconds=5), ref),
         )
         if spent is not None:
@@ -7180,7 +7342,9 @@ class DataAccess:
                     "t": target_text,
                     "x": expires.isoformat(),
                     "i": issued.isoformat(),
-                    "j": secrets.token_hex(16),  # the ticket's own reference: what makes it single use (see `_require_step_up_ticket`)
+                    "j": secrets.token_hex(
+                        16
+                    ),  # the ticket's own reference: what makes it single use (see `_require_step_up_ticket`)
                 },
                 separators=(",", ":"),
             )
@@ -7232,9 +7396,13 @@ class DataAccess:
         ttl = self._invitation_ttl(ttl_hours)
         if "Approver" in role_list:
             if basis is None:
-                raise OnboardingInputError("approver_basis_required", "An Approver needs a qualification basis.", sqlstate="22023")
+                raise OnboardingInputError(
+                    "approver_basis_required", "An Approver needs a qualification basis.", sqlstate="22023"
+                )
         elif basis is not None:
-            raise OnboardingInputError("approver_basis_not_applicable", "A basis applies only to the Approver role.", sqlstate="22023")
+            raise OnboardingInputError(
+                "approver_basis_not_applicable", "A basis applies only to the Approver role.", sqlstate="22023"
+            )
         # WP9 (founder decision): an invitation that proposes ADMINISTRATOR is a grant of that role and needs a ticket of purpose `administrator_grant` (the one
         # ticket also covers an Approver proposed with it); an invitation that proposes only Approver needs `approver_grant`, as before; any other roles need none.
         proof: Optional[_StepUpProof] = None
@@ -7245,7 +7413,8 @@ class DataAccess:
         raw, digest = self._new_invitation_token()
         self._bind_definer_principal(session)
         rows = self._call_definer(
-            "SELECT public.tenant_invitation_create(%s, %s, %s::text[], %s, %s::interval)", (address, digest, role_list, basis, ttl)
+            "SELECT public.tenant_invitation_create(%s, %s, %s::text[], %s, %s::interval)",
+            (address, digest, role_list, basis, ttl),
         )
         invitation_id = rows[0][0]
         if proof is not None:
@@ -7261,7 +7430,8 @@ class DataAccess:
 
     def _invitation_expires_at(self, session: Session, invitation_id: uuid.UUID) -> _datetime.datetime:
         row = self._query_one(
-            "SELECT expires_at FROM staff_invitations WHERE org_id = %s AND invitation_id = %s", (session.org_id, invitation_id)
+            "SELECT expires_at FROM staff_invitations WHERE org_id = %s AND invitation_id = %s",
+            (session.org_id, invitation_id),
         )
         if row is None:  # cannot happen inside the transaction that created it; fail loudly rather than invent a time
             raise NotFoundError("No such invitation here.")
@@ -7288,7 +7458,9 @@ class DataAccess:
 
     @auditable(action="staff_invitation_list", resource_type="staff_invitation", requires_session=True)
     @transactional
-    def list_invitations(self, session: Session, status: Any = None, limit: Any = None, offset: Any = None) -> dict[str, Any]:
+    def list_invitations(
+        self, session: Session, status: Any = None, limit: Any = None, offset: Any = None
+    ) -> dict[str, Any]:
         """
         A page of the caller's organisation's invitations (staff and password-reset ones; the operator's initial-administrator invitation is not an
         Administrator's to see), newest first. `status` in `pending` / `expired` / `accepted` / `revoked`: EXPIRY IS DERIVED (a pending row past
@@ -7306,7 +7478,9 @@ class DataAccess:
             params.append(want)
         total, rows = self._staff_page_of(
             "staff_invitations i",
-            "i.invitation_id, i.email, i.purpose, i.proposed_roles, " + self._INVITATION_EFFECTIVE_STATUS_SQL + ", i.created_at, "
+            "i.invitation_id, i.email, i.purpose, i.proposed_roles, "
+            + self._INVITATION_EFFECTIVE_STATUS_SQL
+            + ", i.created_at, "
             "i.created_by_user, i.expires_at, i.last_sent_at, i.resend_count, i.target_user_id, i.accepted_at, i.revoked_at",
             conditions,
             params,
@@ -7359,19 +7533,27 @@ class DataAccess:
         target = self._staff_id_filter(invitation_id) or uuid.UUID(int=0)
         ttl = self._invitation_ttl(ttl_hours)
         kind = self._query_one(
-            "SELECT purpose, proposed_roles FROM staff_invitations WHERE org_id = %s AND invitation_id = %s", (session.org_id, target)
+            "SELECT purpose, proposed_roles FROM staff_invitations WHERE org_id = %s AND invitation_id = %s",
+            (session.org_id, target),
         )
         proof: Optional[_StepUpProof] = None
-        if kind is not None and kind[0] != "initial_administrator" and (kind[0] == "password_reset" or "Administrator" in (kind[1] or [])):
+        if (
+            kind is not None
+            and kind[0] != "initial_administrator"
+            and (kind[0] == "password_reset" or "Administrator" in (kind[1] or []))
+        ):
             proof = self._require_step_up_ticket(session, step_up_ticket, "privileged_invitation_resend", str(target))
         raw, digest = self._new_invitation_token()
         self._bind_definer_principal(session)
         rows = self._call_definer("SELECT public.tenant_invitation_rotate(%s, %s, %s::interval)", (target, digest, ttl))
         expires = rows[0][0]
         if proof is not None:
-            self._record_step_up_verified(session, proof, "invitation", target, invitation_purpose=kind[0] if kind else None)
+            self._record_step_up_verified(
+                session, proof, "invitation", target, invitation_purpose=kind[0] if kind else None
+            )
         info = self._query_one(
-            "SELECT email, purpose, proposed_roles FROM staff_invitations WHERE org_id = %s AND invitation_id = %s", (session.org_id, target)
+            "SELECT email, purpose, proposed_roles FROM staff_invitations WHERE org_id = %s AND invitation_id = %s",
+            (session.org_id, target),
         )
         if info is None:
             raise NotFoundError("No such invitation here.")
@@ -7403,15 +7585,25 @@ class DataAccess:
         proof = self._require_step_up_ticket(session, step_up_ticket, "password_reset_invite", str(target))
         raw, digest = self._new_invitation_token()
         self._bind_definer_principal(session)
-        rows = self._call_definer("SELECT public.tenant_password_reset_invite(%s, %s, %s::interval)", (target, digest, ttl))
+        rows = self._call_definer(
+            "SELECT public.tenant_password_reset_invite(%s, %s, %s::interval)", (target, digest, ttl)
+        )
         invitation_id = rows[0][0]
         self._record_step_up_verified(session, proof, "user", target, invitation_id=str(invitation_id))
         info = self._query_one(
-            "SELECT email, expires_at FROM staff_invitations WHERE org_id = %s AND invitation_id = %s", (session.org_id, invitation_id)
+            "SELECT email, expires_at FROM staff_invitations WHERE org_id = %s AND invitation_id = %s",
+            (session.org_id, invitation_id),
         )
         if info is None:
             raise NotFoundError("No such invitation here.")
-        return InvitationIssued(invitation_id=invitation_id, token=raw, expires_at=info[1], email=info[0], purpose="password_reset", roles=[])
+        return InvitationIssued(
+            invitation_id=invitation_id,
+            token=raw,
+            expires_at=info[1],
+            email=info[0],
+            purpose="password_reset",
+            roles=[],
+        )
 
     # -- the confirmed (step-up) role acts ---------------------------------------------------------------------------------------------
 
@@ -7483,7 +7675,9 @@ class DataAccess:
         A per-organisation transaction-scoped advisory lock serialises the check, so two Administrators removing each other at the same
         moment cannot both pass it. Only a target that IS currently an active Administrator is affected.
         """
-        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"last-administrator:{session.org_id}",))
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"last-administrator:{session.org_id}",)
+        )
         row = self._query_one(
             "SELECT count(DISTINCT ra.user_id) FILTER (WHERE ra.user_id = %s), count(DISTINCT ra.user_id) FILTER (WHERE ra.user_id <> %s) "
             "FROM role_assignments ra JOIN users u ON u.user_id = ra.user_id AND u.org_id = ra.org_id "
@@ -7514,7 +7708,9 @@ class DataAccess:
         except ValueError:
             return None
 
-    def _lookup_invitation(self, digest: bytes, purposes: Sequence[str], stage: str, ip_address: Optional[str] = None) -> tuple:
+    def _lookup_invitation(
+        self, digest: bytes, purposes: Sequence[str], stage: str, ip_address: Optional[str] = None
+    ) -> tuple:
         """`auth_invitation_lookup`, then the purpose rule: one row (invitation_id, org_id, org_name, email, purpose, roles, expires_at,
         target_user_id) or the generic refusal (audited with its stage). Not tenant-bound: the token is the credential."""
         rows = self._call_definer(
@@ -7566,7 +7762,9 @@ class DataAccess:
         """
         self._require_authenticator("begin_invitation_activation")
         if self._cipher is None:
-            raise ConfigurationError(f"Activating an account requires a secret cipher; {TOTP_SECRET_KEYS_ENV} is not configured.")
+            raise ConfigurationError(
+                f"Activating an account requires a secret cipher; {TOTP_SECRET_KEYS_ENV} is not configured."
+            )
         try:
             digest = self._presented_token_hash(token)
         except InvalidInvitationError:
@@ -7636,7 +7834,9 @@ class DataAccess:
             digest = self._presented_token_hash(token)
         except InvalidInvitationError:
             raise self._refuse_invitation("activation_complete", "malformed_token", ip_address) from None
-        row = self._lookup_invitation(digest, ("initial_administrator", "staff_member"), "activation_complete", ip_address)
+        row = self._lookup_invitation(
+            digest, ("initial_administrator", "staff_member"), "activation_complete", ip_address
+        )
         now = self._clock.now()
         try:
             payload = json.loads(self._cipher.decrypt(ticket if isinstance(ticket, str) else ""))
@@ -7664,14 +7864,24 @@ class DataAccess:
         if step is None:
             raise self._refuse_invitation("activation_complete", "invalid_first_code", ip_address)
         name = _clean_identity_value(full_name, "full_name", allow_none=True)
-        password_hash = self._hash_new_password(password, email=row[3], org_name=row[2])  # AUTH-14: the policy, then bcrypt
+        password_hash = self._hash_new_password(
+            password, email=row[3], org_name=row[2]
+        )  # AUTH-14: the policy, then bcrypt
         backup_hashes = [self._hasher.hash(c) for c in plain_codes]
         # migration 0051: the token, ticket and first code are proven and nothing is written yet; outside the organisation's network the
         # invitation is NOT consumed and no account exists (the person activates again from the hospital network)
         self._refuse_outside_staff_network(row[3], row[1], self._clean_ip(ip_address))
         rows = self._call_definer(
             "SELECT user_id, org_id FROM public.auth_invitation_activate(%s, %s, %s, %s, %s::text[], %s, %s::inet)",
-            (digest, password_hash, self._cipher.encrypt(secret), step, backup_hashes, name, self._clean_ip(ip_address)),
+            (
+                digest,
+                password_hash,
+                self._cipher.encrypt(secret),
+                step,
+                backup_hashes,
+                name,
+                self._clean_ip(ip_address),
+            ),
         )
         user_id, org_id = rows[0]
         session = self._open_session_after_verification(user_id, org_id, now, self._clean_ip(ip_address), user_agent)
@@ -7685,7 +7895,9 @@ class DataAccess:
         reason="`auth_password_reset_complete` writes the `password_reset_completed` row itself (migration 0024); a refusal is audited by `_refuse_invitation`",
     )
     @transactional
-    def complete_password_reset(self, token: Any, new_password: str, ip_address: Optional[str] = None) -> PasswordResetResult:
+    def complete_password_reset(
+        self, token: Any, new_password: str, ip_address: Optional[str] = None
+    ) -> PasswordResetResult:
         """
         The person sets their OWN new password with the one-time token an Administrator initiated (`invite_password_reset`). The policy is applied
         with the account's address and the organisation's name as context; the database sets the hash, clears the reset / lockout flags, ends every
@@ -7788,7 +8000,9 @@ class DataAccess:
             raise AuthenticationError()
         eligible = []
         for candidate in matched:
-            if candidate[5]:  # `disabled`: checked AFTER the password, so the answer to "is this account disabled?" needs the password
+            if candidate[
+                5
+            ]:  # `disabled`: checked AFTER the password, so the answer to "is this account disabled?" needs the password
                 self.log_failed_login(logged, candidate[1], ip_address, reason="user_disabled")
             else:
                 eligible.append(candidate)
@@ -7807,7 +8021,9 @@ class DataAccess:
                 self._register_failed_attempt(user_id, found_org, failed_attempts, now)
                 self.log_failed_login(logged, found_org, ip_address, reason="invalid_totp")
                 raise AuthenticationError()
-        self._refuse_outside_staff_network(logged, found_org, ip_address)  # migration 0051: proven, organisation known, no session yet
+        self._refuse_outside_staff_network(
+            logged, found_org, ip_address
+        )  # migration 0051: proven, organisation known, no session yet
         self._execute(
             "UPDATE users SET failed_login_attempts = 0, locked_until = NULL, updated_at = %s WHERE user_id = %s AND org_id = %s",
             (now, user_id, found_org),
@@ -7872,13 +8088,17 @@ class DataAccess:
         """
         self._require_role(session, "Administrator")
         if not isinstance(changes, dict) or not changes or len(changes) > 32:
-            raise OnboardingInputError("field_patch_invalid", "changes must be a non-empty mapping of field to text.", sqlstate="22023")
+            raise OnboardingInputError(
+                "field_patch_invalid", "changes must be a non-empty mapping of field to text.", sqlstate="22023"
+            )
         patch: dict[str, Optional[str]] = {}
         for key, value in changes.items():
             if not isinstance(key, str) or not re.fullmatch(r"[a-z_][a-z0-9_]{0,63}", key):
                 raise OnboardingInputError("field_not_editable", "unknown field.", sqlstate="22023")
             if value is not None and (not isinstance(value, str) or len(value) > 500 or "\x00" in value):
-                raise OnboardingInputError("field_patch_invalid", "a value is at most 500 characters of text.", sqlstate="22023")
+                raise OnboardingInputError(
+                    "field_patch_invalid", "a value is at most 500 characters of text.", sqlstate="22023"
+                )
             patch[key] = value
         proof: Optional[_StepUpProof] = None
         if any(k in patch for k in self._ONB_PROFILE_CONTACT_FIELDS):
@@ -7898,7 +8118,9 @@ class DataAccess:
         action="administration_activity_read",
         resource_type="audit_log",
         requires_session=True,
-        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
+        resource_id_from_result=lambda result: (
+            None
+        ),  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     @transactional
     def read_administration_activity(
@@ -7937,7 +8159,11 @@ class DataAccess:
         for log_id, stamp, user_id, actor_role, action, resource_type, resource_id, outcome, details in page:
             platform = actor_role in ("PlatformOperator", "PlatformBootstrap")
             allowed = ADMIN_ACTIVITY_DETAIL_KEYS + ADMIN_STEP_UP_ACTIVITY_DETAIL_KEYS.get(action, ())
-            keep = {k: _audit_safe_value(v) for k, v in (details or {}).items() if k in allowed} if isinstance(details, dict) else {}
+            keep = (
+                {k: _audit_safe_value(v) for k, v in (details or {}).items() if k in allowed}
+                if isinstance(details, dict)
+                else {}
+            )
             items.append(
                 {
                     "log_id": log_id,
@@ -7959,7 +8185,9 @@ class DataAccess:
         action="system_update_status_read",
         resource_type="system_update",
         requires_session=True,
-        resource_id_from_result=lambda result: None,  # a status of the installation: no single resource (INDIA-READINESS audit coverage)
+        resource_id_from_result=lambda result: (
+            None
+        ),  # a status of the installation: no single resource (INDIA-READINESS audit coverage)
     )
     @transactional
     def read_system_update_status(self, session: Session) -> dict[str, Any]:
@@ -8071,7 +8299,9 @@ class DataAccess:
         action="audit_read",
         resource_type="audit_log",
         requires_session=True,
-        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
+        resource_id_from_result=lambda result: (
+            None
+        ),  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     @transactional
     def read_audit(
@@ -8285,7 +8515,14 @@ class DataAccess:
             self._execute(
                 "INSERT INTO patient_duplicate_decisions (org_id, decision, patient_id, matched_patient_ids, reason, decided_by, decided_at) "
                 "VALUES (%s, 'registered_anyway', %s, %s, %s, %s, %s)",
-                (session.org_id, patient_id, [c["patient_id"] for c in candidates], decision_reason, session.user_id, now),
+                (
+                    session.org_id,
+                    patient_id,
+                    [c["patient_id"] for c in candidates],
+                    decision_reason,
+                    session.user_id,
+                    now,
+                ),
             )
         return patient_id
 
@@ -8326,12 +8563,16 @@ class DataAccess:
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("A reason for the correction is required.")
         if len(reason) > PATIENT_DETAIL_CHANGE_REASON_MAX or "\x00" in reason:
-            raise ValueError(f"The reason is at most {PATIENT_DETAIL_CHANGE_REASON_MAX} characters and cannot contain NUL bytes.")
+            raise ValueError(
+                f"The reason is at most {PATIENT_DETAIL_CHANGE_REASON_MAX} characters and cannot contain NUL bytes."
+            )
         if name is not None:
             if not isinstance(name, str) or not name.strip():
                 raise ValueError("A patient name cannot be empty.")
             if len(name) > STAFF_PATIENT_NAME_MAX or "\x00" in name:
-                raise ValueError(f"A patient name is at most {STAFF_PATIENT_NAME_MAX} characters and cannot contain NUL bytes.")
+                raise ValueError(
+                    f"A patient name is at most {STAFF_PATIENT_NAME_MAX} characters and cannot contain NUL bytes."
+                )
         if dob is not None:
             if isinstance(dob, str):
                 try:
@@ -8371,7 +8612,11 @@ class DataAccess:
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (patient_registration_lock_key(session.org_id, after_dob, after_sex, after_name),),
         )
-        others = [c for c in self._duplicate_patient_candidates(session, after_name, after_dob, after_sex) if c["patient_id"] != patient_id]
+        others = [
+            c
+            for c in self._duplicate_patient_candidates(session, after_name, after_dob, after_sex)
+            if c["patient_id"] != patient_id
+        ]
         if others:
             raise PossibleDuplicatePatientError(others)
 
@@ -8380,8 +8625,17 @@ class DataAccess:
             "INSERT INTO patient_detail_changes (org_id, patient_id, previous_name, previous_dob, previous_sex, new_name, new_dob, new_sex, "
             "reason, changed_by, changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
-                session.org_id, patient_id, before_name, before_dob, before_sex, after_name, after_dob, after_sex,
-                reason.strip(), session.user_id, now,
+                session.org_id,
+                patient_id,
+                before_name,
+                before_dob,
+                before_sex,
+                after_name,
+                after_dob,
+                after_sex,
+                reason.strip(),
+                session.user_id,
+                now,
             ),
         )
         self._execute(
@@ -8469,7 +8723,12 @@ class DataAccess:
                 dob = _datetime.date.fromisoformat(dob)
             except ValueError:
                 raise ValueError(f"Date of birth must be an ISO-8601 date (YYYY-MM-DD), not {dob!r}")
-        if not isinstance(name, str) or not name.strip() or not isinstance(dob, _datetime.date) or sex not in ("M", "F", "O", "U"):
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(dob, _datetime.date)
+            or sex not in ("M", "F", "O", "U")
+        ):
             raise ValueError("A name, a date of birth and a sex (M/F/O/U) are required.")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Using the existing patient needs a reason.")
@@ -8481,7 +8740,14 @@ class DataAccess:
         self._execute(
             "INSERT INTO patient_duplicate_decisions (org_id, decision, patient_id, matched_patient_ids, reason, decided_by, decided_at) "
             "VALUES (%s, 'used_existing', %s, %s, %s, %s, %s)",
-            (session.org_id, existing_patient_id, [c["patient_id"] for c in candidates], reason, session.user_id, self._clock.now()),
+            (
+                session.org_id,
+                existing_patient_id,
+                [c["patient_id"] for c in candidates],
+                reason,
+                session.user_id,
+                self._clock.now(),
+            ),
         )
         return existing_patient_id
 
@@ -8650,7 +8916,9 @@ class DataAccess:
             raise NotFoundError(f"Patient {patient_id} not found")
         # INDIA PRIVACY (migration 0060; DPDP Act s.12(3)): an approved erasure RESTRICTS the record: no new order
         if self._patient_restriction(session.org_id, patient_id) is not None:
-            raise PatientRestrictedError("This patient's record is restricted because an erasure was approved. No new order can be placed.")
+            raise PatientRestrictedError(
+                "This patient's record is restricted because an erasure was approved. No new order can be placed."
+            )
 
         # Validate test exists in this org
         test = self._query_one(
@@ -9114,7 +9382,9 @@ class DataAccess:
         if sample is None:
             raise NotFoundError(f"Sample {sample_id} not found")
         if sample[1] == "failed":
-            raise QcFailureIsFinalError("A failed QC result is final and cannot be re-recorded; request a correction for a second reviewer.")
+            raise QcFailureIsFinalError(
+                "A failed QC result is final and cannot be re-recorded; request a correction for a second reviewer."
+            )
 
         now = self._clock.now()
         self._execute(
@@ -9162,7 +9432,17 @@ class DataAccess:
             "INSERT INTO sample_qc_correction_requests (org_id, request_id, sample_id, original_qc_status, original_qc_reason, "
             "original_recorded_by, original_recorded_at, proposed_qc_status, reason, requested_by, requested_at) "
             "VALUES (%s, %s, %s, 'failed', %s, %s, %s, 'passed', %s, %s, %s)",
-            (session.org_id, request_id, sample_id, row[1], row[2], row[3], reason.strip(), session.user_id, self._clock.now()),
+            (
+                session.org_id,
+                request_id,
+                sample_id,
+                row[1],
+                row[2],
+                row[3],
+                reason.strip(),
+                session.user_id,
+                self._clock.now(),
+            ),
         )
         return request_id
 
@@ -9197,9 +9477,12 @@ class DataAccess:
             raise NotFoundError("Correction request not found")
         # serialise concurrent decisions on the SAMPLE row (the request roles may lock `samples`, not the append-only request table; the UNIQUE
         # `request_id` on the decisions table is the backstop)
-        self._query_one("SELECT 1 FROM samples WHERE sample_id = %s AND org_id = %s FOR UPDATE", (req[0], session.org_id))
+        self._query_one(
+            "SELECT 1 FROM samples WHERE sample_id = %s AND org_id = %s FOR UPDATE", (req[0], session.org_id)
+        )
         if self._query_one(
-            "SELECT 1 FROM sample_qc_correction_decisions WHERE request_id = %s AND org_id = %s", (request_id, session.org_id)
+            "SELECT 1 FROM sample_qc_correction_decisions WHERE request_id = %s AND org_id = %s",
+            (request_id, session.org_id),
         ):
             raise QcCorrectionError("This correction request has already been decided.")
         if session.user_id == req[1] or (req[2] is not None and session.user_id == req[2]):
@@ -9393,7 +9676,9 @@ class DataAccess:
         action="portal_patient_record_read",
         resource_type="patient",
         requires_session=False,
-        resource_id_from_result=lambda result: str(result["patient_id"]) if isinstance(result, dict) and result.get("patient_id") else None,
+        resource_id_from_result=lambda result: (
+            str(result["patient_id"]) if isinstance(result, dict) and result.get("patient_id") else None
+        ),
         details_builder=_portal_read_details("record"),
     )
     @transactional
@@ -9586,7 +9871,11 @@ class DataAccess:
     )
     @transactional
     def submit_my_order_cancellation_request(
-        self, patient_session: "PatientSession", order_id: uuid.UUID, reason: Optional[str] = None, correlation_id: Optional[str] = None
+        self,
+        patient_session: "PatientSession",
+        order_id: uuid.UUID,
+        reason: Optional[str] = None,
+        correlation_id: Optional[str] = None,
     ) -> dict[str, Any]:
         """The authenticated patient asks for ONE of their own orders to be cancelled. Cancels NOTHING: it records a request that staff
         review (acknowledge, then cancel the order and resolve, or reject with a reason). The order is looked up through the patient's own
@@ -9616,7 +9905,13 @@ class DataAccess:
         if already is not None:
             raise DataPrincipalRequestError("A request to cancel this order is already open.")
         return self._insert_dpr(
-            patient_session.org_id, patient_session.patient_id, DATA_PRINCIPAL_ORDER_KIND, text, "portal", None, order_id
+            patient_session.org_id,
+            patient_session.patient_id,
+            DATA_PRINCIPAL_ORDER_KIND,
+            text,
+            "portal",
+            None,
+            order_id,
         )
 
     @auditable(
@@ -9661,7 +9956,9 @@ class DataAccess:
         details_builder=_portal_read_details("data_contact"),
     )
     @transactional
-    def get_my_data_contact(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> Optional[dict[str, Any]]:
+    def get_my_data_contact(
+        self, patient_session: "PatientSession", correlation_id: Optional[str] = None
+    ) -> Optional[dict[str, Any]]:
         """DPDP Rules 2025, Rule 9: the person at the patient's hospital who answers questions about how their data is used, or None when
         the hospital has not published one. Read through the patient's own row, so a session whose patient is gone reads as a miss."""
         self._require_patient_session(patient_session)
@@ -9679,7 +9976,14 @@ class DataAccess:
         )
         if row is None:
             return None
-        return {"name": row[0], "title": row[1], "email": row[2], "phone": row[3], "address": row[4], "updated_at": row[5]}
+        return {
+            "name": row[0],
+            "title": row[1],
+            "email": row[2],
+            "phone": row[3],
+            "address": row[4],
+            "updated_at": row[5],
+        }
 
     @auditable(
         action="portal_consent_notice_read",
@@ -9689,7 +9993,9 @@ class DataAccess:
         details_builder=_portal_read_details("consent_notice"),
     )
     @transactional
-    def get_my_consent_notice(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> dict[str, Any]:
+    def get_my_consent_notice(
+        self, patient_session: "PatientSession", correlation_id: Optional[str] = None
+    ) -> dict[str, Any]:
         """DPDP Act s.5: the privacy notice in force (its version, text and date), the one a consent recorded today is given under."""
         from clinical import india_privacy
 
@@ -9710,7 +10016,9 @@ class DataAccess:
         details_builder=_portal_read_details("erasure"),
     )
     @transactional
-    def get_my_erasure(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> Optional[dict[str, Any]]:
+    def get_my_erasure(
+        self, patient_session: "PatientSession", correlation_id: Optional[str] = None
+    ) -> Optional[dict[str, Any]]:
         """DPDP Act s.12(3), Rules 2025 Rule 8(2): the patient's latest approved erasure (scheduled, cancelled or completed), when it
         takes effect, what it deletes and what is kept. None when no erasure was approved. Staff identities are not shown."""
         from clinical import india_privacy
@@ -9740,7 +10048,9 @@ class DataAccess:
         details_builder=_portal_read_details("breach_notices"),
     )
     @transactional
-    def list_my_breach_notices(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> list[dict[str, Any]]:
+    def list_my_breach_notices(
+        self, patient_session: "PatientSession", correlation_id: Optional[str] = None
+    ) -> list[dict[str, Any]]:
         """DPDP Rules 2025, Rule 7(1): every breach notice the hospital gave this patient (`send_breach_notice_to_affected`), newest first,
         in the approved words. Never another patient's, never the incident's internal record."""
         self._require_patient_session(patient_session)
@@ -9758,7 +10068,10 @@ class DataAccess:
                 {
                     "notice_id": delivery_id,
                     "sent_at": sent_at,
-                    **{k: body.get(k, "") for k in ("description", "consequences", "mitigation", "safety_measures", "contact")},
+                    **{
+                        k: body.get(k, "")
+                        for k in ("description", "consequences", "mitigation", "safety_measures", "contact")
+                    },
                 }
             )
         return out
@@ -10112,7 +10425,12 @@ class DataAccess:
             # DATA-16 / RPT-19: withdrawn. The caller gets the same bare notice item the list carries (id and the two dates) and
             # the access is audited as a read of a withdrawn report. No order id, no other field.
             self._audit_portal_withdrawn_reads(patient_session, [row[0]], "detail")
-            return {"status": PORTAL_REPORT_WITHDRAWN, "report_id": row[0], "released_at": row[2], "withdrawn_at": row[8]}
+            return {
+                "status": PORTAL_REPORT_WITHDRAWN,
+                "report_id": row[0],
+                "released_at": row[2],
+                "withdrawn_at": row[8],
+            }
         if row[9] is not None:
             # Replaced-report rule: replaced by an approved corrected version. The caller gets the replaced notice item (the id, the
             # first release date, when the correction was approved, and the corrected version's id when it is released to them).
@@ -10149,7 +10467,11 @@ class DataAccess:
         """The B1 body for one report, from its result documents' states (live at approval once approved) and the signed overrides.
         ValueError when there is nothing to summarise."""
         rows = self._query(self._REPORT_LIVE_RESULT_DOCS_SQL, (session.org_id, report_id))
-        under_review = ("small_variant",) if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id)) else ()
+        under_review = (
+            ("small_variant",)
+            if self._query_one(self._REPORT_HAS_UPHELD_DISAGREEMENT_SQL, (session.org_id, report_id))
+            else ()
+        )
         # OWNER RULE: the patient is told only what the panel-limited report says. A layer whose findings cannot be limited to the
         # ordered panel is shown as unavailable (never its engine state, which may come from a gene outside the panel). The
         # small-variant layer, when variants outside the panel were left out, states the result of the panel's variants (owner
@@ -10158,7 +10480,10 @@ class DataAccess:
         engine_states = {r[0]: r[1] for r in rows}
         withheld, panel_states = self._panel_summary_layers(session, report_id, engine_states)
         return _patient_summary.build_summary(
-            ((r[0], r[1], r[2]) for r in rows), withheld=withheld, under_doctor_review=under_review, panel_states=panel_states
+            ((r[0], r[1], r[2]) for r in rows),
+            withheld=withheld,
+            under_doctor_review=under_review,
+            panel_states=panel_states,
         )
 
     def _panel_summary_layers(
@@ -10200,7 +10525,9 @@ class DataAccess:
                     withheld.append(analysis_type)
         panel_states: dict[str, str] = {}
         if small_variant_out_of_panel and "small_variant" in engine_states:
-            panel_states["small_variant"] = _panel_scope.panel_small_variant_state(scoped, engine_states["small_variant"])
+            panel_states["small_variant"] = _panel_scope.panel_small_variant_state(
+                scoped, engine_states["small_variant"]
+            )
         return tuple(withheld), panel_states
 
     PATIENT_SUMMARY_READ_ROLES = ("Interpreter", "Approver")
@@ -10268,16 +10595,29 @@ class DataAccess:
             raise AuthorizationError("Only the Approver who signed the report can seal its patient summary.")
         if self._read_retraction_row(session, report_id) is not None:
             raise ValueError("A retracted report's patient summary cannot be sealed.")
-        if self._query_one(
-            "SELECT 1 FROM patient_report_summaries WHERE org_id = %s AND report_id = %s", (session.org_id, report_id)
-        ) is not None:
+        if (
+            self._query_one(
+                "SELECT 1 FROM patient_report_summaries WHERE org_id = %s AND report_id = %s",
+                (session.org_id, report_id),
+            )
+            is not None
+        ):
             raise ValueError("The patient summary of this report is already sealed.")
         body = self._build_patient_summary_body(session, report_id)
         digest = _patient_summary.body_digest(body)
         self._execute(
             "INSERT INTO patient_report_summaries (org_id, report_id, template_version, report_content_hash, body, body_sha256, sealed_by, sealed_at) "
             "VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s)",
-            (session.org_id, report_id, body["template_version"], content_hash, json.dumps(body), digest, session.user_id, self._clock.now()),
+            (
+                session.org_id,
+                report_id,
+                body["template_version"],
+                content_hash,
+                json.dumps(body),
+                digest,
+                session.user_id,
+                self._clock.now(),
+            ),
         )
         return {"sealed": True, "template_version": body["template_version"], "body": body, "body_sha256": digest}
 
@@ -10317,11 +10657,17 @@ class DataAccess:
         if sealed is None:
             raise NotFoundError(REPORT_NOT_FOUND)
         body = sealed[0] if isinstance(sealed[0], dict) else json.loads(sealed[0])
-        if sealed[2] != sealed[3] or not _patient_summary.is_well_formed(body) or _patient_summary.body_digest(body) != sealed[1]:
+        if (
+            sealed[2] != sealed[3]
+            or not _patient_summary.is_well_formed(body)
+            or _patient_summary.body_digest(body) != sealed[1]
+        ):
             raise NotFoundError(REPORT_NOT_FOUND)
         return {"report_id": row[0], "released_at": row[2], "summary": body}
 
-    def _audit_portal_replaced_reads(self, patient_session: "PatientSession", report_ids: list[Any], surface: str) -> None:
+    def _audit_portal_replaced_reads(
+        self, patient_session: "PatientSession", report_ids: list[Any], surface: str
+    ) -> None:
         """
         Replaced-report rule, mirroring `_audit_portal_withdrawn_reads`: a patient's request that reaches a REPLACED report is recorded,
         one row per report, as `portal_replaced_report_read` (outcome `denied`: the report was not served as current, the replaced
@@ -10338,7 +10684,9 @@ class DataAccess:
                 details={"surface": surface, "patient_id": str(patient_session.patient_id)},
             )
 
-    def _audit_portal_withdrawn_reads(self, patient_session: "PatientSession", report_ids: list[Any], surface: str) -> None:
+    def _audit_portal_withdrawn_reads(
+        self, patient_session: "PatientSession", report_ids: list[Any], surface: str
+    ) -> None:
         """
         DATA-16: a patient's request that reaches a WITHDRAWN report is recorded, one audit row per report, as
         `portal_withdrawn_report_read` (outcome `denied`: the report was NOT served, the notice was). The row carries the report id as
@@ -10409,7 +10757,9 @@ class DataAccess:
         for r in rows:
             if r[7] != patient_session.patient_id:
                 raise AuthorizationError("Not permitted.")
-        live = [r for r in rows if r[8] is None]  # r[8] is withdrawn_at: a withdrawn report contributes nothing (DATA-16)
+        live = [
+            r for r in rows if r[8] is None
+        ]  # r[8] is withdrawn_at: a withdrawn report contributes nothing (DATA-16)
         # The shared statement no longer carries the document (DATA-16 / RPT-19). The interpretations are exactly those it
         # already selected for THIS patient, so the ids are not caller input; the statement re-binds the session's patient and
         # organisation through the same patient-to-interpretation chain anyway (every portal statement must).
@@ -10589,7 +10939,9 @@ class DataAccess:
         section state, validation state, `research_use_only`, digest, creation time -- WITHOUT the documents. See the block comment
         above for the gate, the consent rule and the audit.
         """
-        return [self._genomic_result_entry(r) for r in self._patient_genomic_result_rows(session, patient_id, None, False)]
+        return [
+            self._genomic_result_entry(r) for r in self._patient_genomic_result_rows(session, patient_id, None, False)
+        ]
 
     @auditable(
         action="genome_read",
@@ -12388,7 +12740,9 @@ class DataAccess:
         if account_id is not None:
             sql += " AND patient_login_id = %s"
             params.append(account_id)
-        rows = self._query(sql + " ORDER BY guardian_id NULLS FIRST, patient_login_id LIMIT %s", (*params, LOGIN_RESOLUTION_BUDGET))
+        rows = self._query(
+            sql + " ORDER BY guardian_id NULLS FIRST, patient_login_id LIMIT %s", (*params, LOGIN_RESOLUTION_BUDGET)
+        )
         if not rows:
             self._equalise_password_work(password)
             self.log_failed_login(email, org_id, ip_address, reason="unknown_patient_login")
@@ -12590,7 +12944,9 @@ class DataAccess:
         },
     )
     @transactional
-    def set_own_patient_phone(self, patient_session: "PatientSession", phone: Optional[str], *, authorised_by: str) -> uuid.UUID:
+    def set_own_patient_phone(
+        self, patient_session: "PatientSession", phone: Optional[str], *, authorised_by: str
+    ) -> uuid.UUID:
         """
         Saves (or, with None, removes) the number of the patient the session belongs to. The caller has ALREADY (1) had the
         owner's permission from a code sent to the account's CURRENT number or e-mail address, named by `authorised_by`
@@ -12600,7 +12956,9 @@ class DataAccess:
         self._require_authenticator("set_own_patient_phone")
         self._require_patient_session(patient_session)
         if authorised_by not in ("phone", "email"):
-            raise ValueError("A change of the sign-in number needs a code sent to the current number or e-mail address.")
+            raise ValueError(
+                "A change of the sign-in number needs a code sent to the current number or e-mail address."
+            )
         if phone is not None and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise ValueError("The phone number must be international, like +919876543210.")
         now = self._clock.now()
@@ -12926,7 +13284,9 @@ class DataAccess:
             for c, verdict in zip(candidates, verdicts):
                 if verdict is None:
                     locked = c[4] is not None and c[4] > now
-                    self.log_failed_login(address, c[1], ip_address, reason="locked_out" if locked else "organisation_disabled")
+                    self.log_failed_login(
+                        address, c[1], ip_address, reason="locked_out" if locked else "organisation_disabled"
+                    )
                 else:
                     self._register_failed_patient_attempt(c[0], c[1], c[3], now)
                     self.log_failed_login(address, c[1], ip_address, reason="invalid_password")
@@ -12944,7 +13304,10 @@ class DataAccess:
             own = [c[1] for c in eligible if c[10] is None]
             same_organisation = len(set(own)) != len(own)
             self.log_failed_login(
-                address, None, ip_address, reason="ambiguous_identity" if same_organisation else "organisation_choice_required"
+                address,
+                None,
+                ip_address,
+                reason="ambiguous_identity" if same_organisation else "organisation_choice_required",
             )
             self.__connection.commit()  # the row above must survive the refusal
             if same_organisation:
@@ -13052,7 +13415,13 @@ class DataAccess:
             self.__connection.rollback()
             raise SessionExpired()
         return self._with_acting_guardian(
-            PatientSession(session_id=bound_session_id, patient_login_id=login_id, patient_id=row[0], org_id=org_id, token=token_text)
+            PatientSession(
+                session_id=bound_session_id,
+                patient_login_id=login_id,
+                patient_id=row[0],
+                org_id=org_id,
+                token=token_text,
+            )
         )
 
     @auditable(
@@ -13747,7 +14116,15 @@ class DataAccess:
             off,
         )
         items = [
-            {"patient_id": r[0], "name": r[1], "dob": r[2], "sex": r[3], "created_at": r[4], "disabled": r[5], "mrn": r[6]}
+            {
+                "patient_id": r[0],
+                "name": r[1],
+                "dob": r[2],
+                "sex": r[3],
+                "created_at": r[4],
+                "disabled": r[5],
+                "mrn": r[6],
+            }
             for r in rows
         ]
         return {"items": items, "total": total, "limit": lim, "offset": off}
@@ -13792,12 +14169,18 @@ class DataAccess:
         """
         self._require_role(session, "Orderer")
         value = self._patient_mrn_value(mrn)
-        if self._query_one(
-            "SELECT patient_id FROM patients WHERE org_id = %s AND patient_id = %s FOR NO KEY UPDATE", (session.org_id, patient_id)
-        ) is None:
+        if (
+            self._query_one(
+                "SELECT patient_id FROM patients WHERE org_id = %s AND patient_id = %s FOR NO KEY UPDATE",
+                (session.org_id, patient_id),
+            )
+            is None
+        ):
             raise NotFoundError(f"Patient {patient_id} not found")
         # Two people giving the same MRN to two patients at once take turns, so the second sees the first and is refused.
-        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"patient-mrn:{session.org_id}:{value}",))
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"patient-mrn:{session.org_id}:{value}",)
+        )
         holder = self._query_one(
             "SELECT patient_id FROM external_identifiers WHERE org_id = %s AND id_type = %s AND id_value = %s",
             (session.org_id, PATIENT_MRN_ID_TYPE, value),
@@ -15044,17 +15427,21 @@ class DataAccess:
         if len({d["run_id"] for d in docs}) != 1:
             reasons.append("documents_disagree_on_run_id")
         if reasons:
-            raise GenomicResultDocumentError("the documents do not describe one run of one sample; nothing was stored", reasons)
+            raise GenomicResultDocumentError(
+                "the documents do not describe one run of one sample; nothing was stored", reasons
+            )
         pipeline_sample_id = docs[0]["sample_id"]
 
         run = self._query_one(
-            "SELECT id, sample_id FROM sequencing_runs WHERE org_id = %s AND id = %s", (session.org_id, sequencing_run_id)
+            "SELECT id, sample_id FROM sequencing_runs WHERE org_id = %s AND id = %s",
+            (session.org_id, sequencing_run_id),
         )
         if run is None:
             raise NotFoundError(f"Sequencing run {sequencing_run_id} not found")
         # One writer per run at a time: the live-document reads below and the inserts are serialised with any concurrent batch.
         self._query_one(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"genomic_results:{session.org_id}:{sequencing_run_id}",)
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"genomic_results:{session.org_id}:{sequencing_run_id}",),
         )
 
         vcf_samples: set[str] = set()
@@ -15091,7 +15478,11 @@ class DataAccess:
                 "documents already stored for this run name another sample; nothing was stored",
                 ["sample_id_differs_from_stored_documents"],
             )
-        duplicates = [d["analysis_type"] for d in docs if d["analysis_type"] in live and live[d["analysis_type"]][2] == d["digest_sha256"]]
+        duplicates = [
+            d["analysis_type"]
+            for d in docs
+            if d["analysis_type"] in live and live[d["analysis_type"]][2] == d["digest_sha256"]
+        ]
         if duplicates:
             raise DuplicateGenomicResultError(
                 "a document is already the live document of its layer for this run; nothing was stored",
@@ -15325,7 +15716,9 @@ class DataAccess:
             if value > high:
                 raise RetentionPolicyBoundsError("above_maximum", f"{label} must be between {floor} and {high} days.")
             if value < floor:
-                raise RetentionPolicyBoundsError("below_clinical_floor", f"{label} must be between {floor} and {high} days.")
+                raise RetentionPolicyBoundsError(
+                    "below_clinical_floor", f"{label} must be between {floor} and {high} days."
+                )
         proof = self._require_step_up_ticket(
             session,
             step_up_ticket,
@@ -15368,11 +15761,21 @@ class DataAccess:
             raise NotFoundError()
         return row
 
-    def _support_status_change(self, session: Session, ticket_id: uuid.UUID, from_status: str, to_status: str, now: Any) -> None:
+    def _support_status_change(
+        self, session: Session, ticket_id: uuid.UUID, from_status: str, to_status: str, now: Any
+    ) -> None:
         self._execute(
             "INSERT INTO support_ticket_messages (org_id, ticket_id, kind, from_status, to_status, author_kind, author_user_id, author_name, "
             "created_at) VALUES (%s, %s, 'status_change', %s, %s, 'hospital', %s, %s, %s)",
-            (session.org_id, ticket_id, from_status, to_status, session.user_id, self._support_author_name(session), now),
+            (
+                session.org_id,
+                ticket_id,
+                from_status,
+                to_status,
+                session.user_id,
+                self._support_author_name(session),
+                now,
+            ),
         )
         self._execute(
             "UPDATE support_tickets SET status = %s, status_changed_at = %s, updated_at = %s WHERE org_id = %s AND ticket_id = %s",
@@ -15398,7 +15801,8 @@ class DataAccess:
         # Administrator who raised the ticket while that account is enabled. The endpoint removes `notify_email` before it answers.
         org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
         raiser = self._query_one(
-            "SELECT email FROM users WHERE org_id = %s AND user_id = %s AND NOT disabled", (session.org_id, view["created_by"])
+            "SELECT email FROM users WHERE org_id = %s AND user_id = %s AND NOT disabled",
+            (session.org_id, view["created_by"]),
         )
         view["organisation_name"] = org[0] if org else None
         view["notify_email"] = raiser[0] if raiser else None
@@ -15438,7 +15842,9 @@ class DataAccess:
             "FROM support_access_actions WHERE org_id = %s AND ticket_id = %s ORDER BY created_at, action_id",
             (session.org_id, ticket_id),
         )
-        reopen_until = changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS) if status_ in ("resolved", "closed") else None
+        reopen_until = (
+            changed + _datetime.timedelta(days=st.REOPEN_WINDOW_DAYS) if status_ in ("resolved", "closed") else None
+        )
         return {
             "ticket_id": row[0],
             "reference": st.reference(row[0]),
@@ -15454,7 +15860,12 @@ class DataAccess:
             "status_changed_at": changed,
             "assigned_to": label("geper", row[11]) if row[11] else None,
             "attachment": (
-                {"file_name": attachment[0], "content_type": attachment[1], "size_bytes": attachment[2], "uploaded_at": attachment[3]}
+                {
+                    "file_name": attachment[0],
+                    "content_type": attachment[1],
+                    "size_bytes": attachment[2],
+                    "uploaded_at": attachment[3],
+                }
                 if attachment
                 else None
             ),
@@ -15536,7 +15947,9 @@ class DataAccess:
 
     @auditable(action="support_tickets_list", resource_type="support_ticket", requires_session=True)
     @transactional
-    def list_support_tickets(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
+    def list_support_tickets(
+        self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0
+    ) -> List[dict[str, Any]]:
         """The organisation's own tickets, most recently changed first, optionally of one status. Administrator only."""
         from clinical import support_tickets as st
 
@@ -15577,7 +15990,11 @@ class DataAccess:
         requires_session=True,
         resource_id_from_result=lambda result: result["ticket_id"] if result else None,
         details_builder=lambda params, result: (
-            {"category": result["category"], "priority": result["priority"], "has_attachment": result["attachment"] is not None}
+            {
+                "category": result["category"],
+                "priority": result["priority"],
+                "has_attachment": result["attachment"] is not None,
+            }
             if result
             else {}
         ),
@@ -15678,7 +16095,9 @@ class DataAccess:
         requires_session=True,
         resource_id_param="ticket_id",
         denied_on=(NotFoundError,),
-        details_builder=lambda params, result: {"content_type": result["content_type"], "size_bytes": result["size_bytes"]} if result else {},
+        details_builder=lambda params, result: (
+            {"content_type": result["content_type"], "size_bytes": result["size_bytes"]} if result else {}
+        ),
     )
     @transactional
     def get_support_attachment(self, session: Session, ticket_id: Any) -> dict[str, Any]:
@@ -15728,7 +16147,8 @@ class DataAccess:
             self._support_status_change(session, target, current, "in_progress" if assignee else "open", now)
         else:
             self._execute(
-                "UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s", (now, session.org_id, target)
+                "UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s",
+                (now, session.org_id, target),
             )
         return self._support_view_after_write(session, target)
 
@@ -15830,7 +16250,9 @@ class DataAccess:
         requires_session=True,
         resource_id_param="ticket_id",
         denied_on=(NotFoundError,),
-        details_builder=lambda params, result: {"grant_id": str(result["ended_grant_id"])} if result and result.get("ended_grant_id") else {},
+        details_builder=lambda params, result: (
+            {"grant_id": str(result["ended_grant_id"])} if result and result.get("ended_grant_id") else {}
+        ),
     )
     @transactional
     def revoke_support_access(self, session: Session, ticket_id: Any) -> dict[str, Any]:
@@ -15911,8 +16333,12 @@ class DataAccess:
         key = self._support_exchange_key()
         return self._support_export(session, self._support_target(ticket_id), key)
 
-    @auditable(action="support_tickets_exported", resource_type="support_ticket", requires_session=True,
-               details_builder=lambda params, result: {"tickets": len(result)} if result is not None else {})
+    @auditable(
+        action="support_tickets_exported",
+        resource_type="support_ticket",
+        requires_session=True,
+        details_builder=lambda params, result: {"tickets": len(result)} if result is not None else {},
+    )
     @transactional
     def export_open_support_tickets(self, session: Session) -> List[dict[str, Any]]:
         """Every ticket GEPER is still working, as signed files, for the approved link (`link` mode). Administrator only."""
@@ -15970,8 +16396,17 @@ class DataAccess:
                 "INSERT INTO support_ticket_messages (org_id, message_id, ticket_id, kind, body, from_status, to_status, author_kind, "
                 "author_name, created_at, imported) VALUES (%s, %s, %s, %s, %s, %s, %s, 'geper', %s, %s, true) "
                 "ON CONFLICT (message_id) DO NOTHING RETURNING message_id",
-                (session.org_id, m["message_id"], target, m["kind"], m["body"], m["from_status"], m["to_status"], m["author_name"],
-                 m["created_at"]),
+                (
+                    session.org_id,
+                    m["message_id"],
+                    target,
+                    m["kind"],
+                    m["body"],
+                    m["from_status"],
+                    m["to_status"],
+                    m["author_name"],
+                    m["created_at"],
+                ),
             )
             added += 1 if row else 0
         now = self._clock.now()
@@ -15984,7 +16419,10 @@ class DataAccess:
                 (status_, file_changed, now, session.org_id, target),
             )
         elif added:
-            self._execute("UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s", (now, session.org_id, target))
+            self._execute(
+                "UPDATE support_tickets SET updated_at = %s WHERE org_id = %s AND ticket_id = %s",
+                (now, session.org_id, target),
+            )
         view = self._support_view_after_write(session, target)
         view["import_messages_added"] = added
         return view
@@ -16022,7 +16460,8 @@ class DataAccess:
         return [
             r[0]
             for r in self._query(
-                "SELECT cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL ORDER BY cidr", (org_id,)
+                "SELECT cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL ORDER BY cidr",
+                (org_id,),
             )
         ]
 
@@ -16083,10 +16522,7 @@ class DataAccess:
             "WHERE org_id = %s AND removed_at IS NULL ORDER BY cidr",
             (org_id,),
         )
-        return [
-            {"range_id": r[0], "cidr": r[1], "label": r[2], "added_by": r[3], "added_at": r[4]}
-            for r in rows
-        ]
+        return [{"range_id": r[0], "cidr": r[1], "label": r[2], "added_by": r[3], "added_at": r[4]} for r in rows]
 
     def _network_list_view(self, session: Session, current_address: Optional[str]) -> dict[str, Any]:
         from clinical import staff_network
@@ -16144,9 +16580,13 @@ class DataAccess:
         text = label.strip() if isinstance(label, str) else ""
         if not text or len(text) > staff_network.LABEL_MAX or "\x00" in text:
             raise StaffNetworkRangeError(staff_network.LABEL_INVALID)
-        active = [r[0] for r in self._query(
-            "SELECT cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL FOR UPDATE", (session.org_id,)
-        )]
+        active = [
+            r[0]
+            for r in self._query(
+                "SELECT cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL FOR UPDATE",
+                (session.org_id,),
+            )
+        ]
         if normalised in active:
             raise StaffNetworkRangeError(staff_network.DUPLICATE_RANGE)
         if staff_network.decide(self._clean_ip(current_address), active + [normalised]) is not None:
@@ -16192,7 +16632,8 @@ class DataAccess:
         except ValueError:
             raise NotFoundError() from None
         rows = self._query(
-            "SELECT range_id, cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL FOR UPDATE", (session.org_id,)
+            "SELECT range_id, cidr::text FROM staff_network_ranges WHERE org_id = %s AND removed_at IS NULL FOR UPDATE",
+            (session.org_id,),
         )
         if not any(r[0] == target for r in rows):
             raise NotFoundError()
@@ -16206,6 +16647,7 @@ class DataAccess:
         )
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
         return self._network_list_view(session, current_address)
+
     # ── HOSPITAL COMPUTERS ONLY (migration 0058, clinical/staff_computers.py) ─────────────────────────────────────────────────────────
 
     def _computer_match(self, org_id: uuid.UUID, key: Optional[str]) -> tuple[bool, bool]:
@@ -16233,7 +16675,9 @@ class DataAccess:
         matches, any_registered = self._computer_match(org_id, staff_computers.gated_key())
         if not any_registered or matches:
             return
-        self.log_failed_login(email if isinstance(email, str) else "", org_id, ip_address, reason=staff_computers.NOT_REGISTERED)
+        self.log_failed_login(
+            email if isinstance(email, str) else "", org_id, ip_address, reason=staff_computers.NOT_REGISTERED
+        )
         raise StaffComputerRefusedError(staff_computers.NOT_REGISTERED)
 
     @auditable(
@@ -16244,7 +16688,9 @@ class DataAccess:
         reason="validation read on every staff request (the hospital-computer gate); an allowed request writes nothing, a refused one writes `staff_computer_refused` itself",
     )
     @transactional
-    def staff_computer_refusal_for_session(self, session: Session, key: Optional[str], address: Optional[str] = None) -> Optional[str]:
+    def staff_computer_refusal_for_session(
+        self, session: Session, key: Optional[str], address: Optional[str] = None
+    ) -> Optional[str]:
         """
         The per-request half of the computer gate (`endpoints._get_session_password_change_allowed`): None when the browser's `key` names one
         of the session's organisation's registered computers (or, in SET-UP, when the session is an Administrator's), otherwise the refusal
@@ -16290,7 +16736,8 @@ class DataAccess:
             return False
         row = self._query_one(
             # the organisation is read and dropped: the answer is one boolean
-            "SELECT org_id FROM staff_computers WHERE key_hash = %s AND registered_at IS NOT NULL AND removed_at IS NULL", (digest,)
+            "SELECT org_id FROM staff_computers WHERE key_hash = %s AND registered_at IS NOT NULL AND removed_at IS NULL",
+            (digest,),
         )
         return row is not None
 
@@ -16421,7 +16868,12 @@ class DataAccess:
             (session.org_id, computer_id, text, staff_computers.code_hash(code), expires, session.user_id, now),
         )
         self._record_step_up_verified(session, proof, "organisation", session.org_id)
-        return {"computer_id": computer_id, "code": code, "code_expires_at": expires, **self._computer_list_view(session, None)}
+        return {
+            "computer_id": computer_id,
+            "code": code,
+            "code_expires_at": expires,
+            **self._computer_list_view(session, None),
+        }
 
     @auditable(
         action="staff_computer_registered",
@@ -16469,7 +16921,11 @@ class DataAccess:
     )
     @transactional
     def remove_staff_computer(
-        self, session: Session, computer_id: Any, current_key: Optional[str] = None, step_up_ticket: Optional[str] = None
+        self,
+        session: Session,
+        computer_id: Any,
+        current_key: Optional[str] = None,
+        step_up_ticket: Optional[str] = None,
     ) -> dict[str, Any]:
         """
         Withdraw one computer of the organisation (registered or waiting; `removed_by` / `removed_at`, the row is kept): its key, or its code,
@@ -16547,17 +17003,30 @@ class DataAccess:
 
         held = self._require_staff_member(session)
         return {
-            "administrators": [{"name": r[1], "email": r[2]} for r in self._administrator_rows(session) if r[0] != session.user_id],
+            "administrators": [
+                {"name": r[1], "email": r[2]} for r in self._administrator_rows(session) if r[0] != session.user_id
+            ],
             "you_are_administrator": "Administrator" in held,
             "categories": [{"value": c, "label": sr.CATEGORY_LABELS[c]} for c in sr.CATEGORIES],
             "patient_data_warning": sr.PATIENT_DATA_WARNING,
         }
 
-    def _request_status_change(self, session: Session, request_id: uuid.UUID, from_status: str, to_status: str, side: str, now: Any) -> None:
+    def _request_status_change(
+        self, session: Session, request_id: uuid.UUID, from_status: str, to_status: str, side: str, now: Any
+    ) -> None:
         self._execute(
             "INSERT INTO staff_request_messages (org_id, request_id, kind, from_status, to_status, author_side, author_user_id, author_name, "
             "created_at) VALUES (%s, %s, 'status_change', %s, %s, %s, %s, %s, %s)",
-            (session.org_id, request_id, from_status, to_status, side, session.user_id, self._support_author_name(session), now),
+            (
+                session.org_id,
+                request_id,
+                from_status,
+                to_status,
+                side,
+                session.user_id,
+                self._support_author_name(session),
+                now,
+            ),
         )
         self._execute(
             "UPDATE staff_requests SET status = %s, status_changed_at = %s, updated_at = %s WHERE org_id = %s AND request_id = %s",
@@ -16575,7 +17044,9 @@ class DataAccess:
             raise NotFoundError()
         return row
 
-    def _request_view_or_none(self, session: Session, request_id: uuid.UUID, *, administrator: bool) -> Optional[dict[str, Any]]:
+    def _request_view_or_none(
+        self, session: Session, request_id: uuid.UUID, *, administrator: bool
+    ) -> Optional[dict[str, Any]]:
         from clinical import staff_requests as sr
         from clinical import support_tickets as st
 
@@ -16606,7 +17077,9 @@ class DataAccess:
             "updated_at": row[8],
             "status_changed_at": row[9],
             "support_ticket": (
-                {"ticket_id": row[10], "reference": st.reference(row[10]), "escalated_at": row[11]} if row[10] is not None else None
+                {"ticket_id": row[10], "reference": st.reference(row[10]), "escalated_at": row[11]}
+                if row[10] is not None
+                else None
             ),
             "messages": [
                 {
@@ -16632,7 +17105,9 @@ class DataAccess:
             raise NotFoundError()
         return view
 
-    def _request_view_after_write(self, session: Session, request_id: uuid.UUID, *, administrator: bool) -> dict[str, Any]:
+    def _request_view_after_write(
+        self, session: Session, request_id: uuid.UUID, *, administrator: bool
+    ) -> dict[str, Any]:
         """The request this transaction has just written. For the email that follows the commit (clinical/staff_request_mail.py), never for
         the answer: the organisation's name, the sender's address while that account is enabled (`notify_email`) and the enabled
         Administrators' addresses (`notify_admins`). The endpoint removes both before it answers."""
@@ -16641,7 +17116,8 @@ class DataAccess:
             raise RuntimeError("staff request written in this transaction is not readable")
         org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
         sender = self._query_one(
-            "SELECT email FROM users WHERE org_id = %s AND user_id = %s AND NOT disabled", (session.org_id, view["created_by"])
+            "SELECT email FROM users WHERE org_id = %s AND user_id = %s AND NOT disabled",
+            (session.org_id, view["created_by"]),
         )
         view["organisation_name"] = org[0] if org else None
         view["notify_email"] = sender[0] if sender else None
@@ -16674,7 +17150,9 @@ class DataAccess:
         "AND (%s::text IS NULL OR q.status = %s::text) ORDER BY q.updated_at DESC, q.request_id LIMIT %s OFFSET %s"
     )
 
-    def _list_requests(self, session: Session, sender: Optional[uuid.UUID], status: Optional[str], limit: int, offset: int) -> List[dict]:
+    def _list_requests(
+        self, session: Session, sender: Optional[uuid.UUID], status: Optional[str], limit: int, offset: int
+    ) -> List[dict]:
         from clinical import staff_requests as sr
 
         if status is not None and status not in sr.STATUSES:
@@ -16686,14 +17164,18 @@ class DataAccess:
 
     @auditable(action="staff_requests_list_mine", resource_type="staff_request", requires_session=True)
     @transactional
-    def list_sent_staff_requests(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
+    def list_sent_staff_requests(
+        self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0
+    ) -> List[dict[str, Any]]:
         """The requests the caller sent, most recently changed first. Any member of staff."""
         self._require_staff_member(session)
         return self._list_requests(session, session.user_id, status, limit, offset)
 
     @auditable(action="staff_requests_list", resource_type="staff_request", requires_session=True)
     @transactional
-    def list_staff_requests(self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[dict[str, Any]]:
+    def list_staff_requests(
+        self, session: Session, status: Optional[str] = None, limit: int = 50, offset: int = 0
+    ) -> List[dict[str, Any]]:
         """Every request of the organisation (the Administrators' inbox), most recently changed first. Administrator only."""
         self._require_role(session, "Administrator")
         return self._list_requests(session, None, status, limit, offset)
@@ -16729,12 +17211,26 @@ class DataAccess:
         self._execute(
             "INSERT INTO staff_requests (org_id, request_id, subject, category, body, status, created_by, created_by_name, created_at, "
             "updated_at, status_changed_at) VALUES (%s, %s, %s, %s, %s, 'open', %s, %s, %s, %s, %s)",
-            (session.org_id, request_id, clean_subject, category, clean_body, session.user_id, self._support_author_name(session), now, now, now),
+            (
+                session.org_id,
+                request_id,
+                clean_subject,
+                category,
+                clean_body,
+                session.user_id,
+                self._support_author_name(session),
+                now,
+                now,
+                now,
+            ),
         )
         return self._request_view_after_write(session, request_id, administrator=False)
 
     @auditable(
-        action="staff_request_read", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        action="staff_request_read",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_param="request_id",
         denied_on=(NotFoundError,),
     )
     @transactional
@@ -16745,7 +17241,10 @@ class DataAccess:
         return self._request_view(session, self._request_target(request_id), administrator=False)
 
     @auditable(
-        action="staff_request_read_admin", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        action="staff_request_read_admin",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_param="request_id",
         denied_on=(NotFoundError,),
     )
     @transactional
@@ -16773,12 +17272,19 @@ class DataAccess:
         if after is not None:
             self._request_status_change(session, target, current, after, side, now)
         else:
-            self._execute("UPDATE staff_requests SET updated_at = %s WHERE org_id = %s AND request_id = %s", (now, session.org_id, target))
+            self._execute(
+                "UPDATE staff_requests SET updated_at = %s WHERE org_id = %s AND request_id = %s",
+                (now, session.org_id, target),
+            )
         return self._request_view_after_write(session, target, administrator=administrator)
 
     @auditable(
-        action="staff_request_replied", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
-        denied_on=(NotFoundError,), details_builder=lambda params, result: {"status": result["status"]} if result else {},
+        action="staff_request_replied",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_param="request_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"status": result["status"]} if result else {},
     )
     @transactional
     def reply_sent_staff_request(self, session: Session, request_id: Any, body: Any) -> dict[str, Any]:
@@ -16788,8 +17294,12 @@ class DataAccess:
         return self._reply_request(session, request_id, body, administrator=False)
 
     @auditable(
-        action="staff_request_answered", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
-        denied_on=(NotFoundError,), details_builder=lambda params, result: {"status": result["status"]} if result else {},
+        action="staff_request_answered",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_param="request_id",
+        denied_on=(NotFoundError,),
+        details_builder=lambda params, result: {"status": result["status"]} if result else {},
     )
     @transactional
     def reply_staff_request(self, session: Session, request_id: Any, body: Any) -> dict[str, Any]:
@@ -16804,11 +17314,16 @@ class DataAccess:
         current, _sender, _ticket = self._request_lock(session, target, sender_only=not administrator)
         if current == "resolved":
             raise StaffRequestError(sr.ALREADY_RESOLVED)
-        self._request_status_change(session, target, current, "resolved", "administrator" if administrator else "sender", self._clock.now())
+        self._request_status_change(
+            session, target, current, "resolved", "administrator" if administrator else "sender", self._clock.now()
+        )
         return self._request_view_after_write(session, target, administrator=administrator)
 
     @auditable(
-        action="staff_request_resolved", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        action="staff_request_resolved",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_param="request_id",
         denied_on=(NotFoundError,),
     )
     @transactional
@@ -16818,7 +17333,10 @@ class DataAccess:
         return self._resolve_request(session, request_id, administrator=False)
 
     @auditable(
-        action="staff_request_resolved_admin", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        action="staff_request_resolved_admin",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_param="request_id",
         denied_on=(NotFoundError,),
     )
     @transactional
@@ -16828,7 +17346,10 @@ class DataAccess:
         return self._resolve_request(session, request_id, administrator=True)
 
     @auditable(
-        action="staff_request_escalated", resource_type="staff_request", requires_session=True, resource_id_param="request_id",
+        action="staff_request_escalated",
+        resource_type="staff_request",
+        requires_session=True,
+        resource_id_param="request_id",
         denied_on=(NotFoundError,),
         details_builder=lambda params, result: {"ticket_id": str(result["ticket"]["ticket_id"])} if result else {},
     )
@@ -16929,7 +17450,16 @@ class DataAccess:
                     "INSERT INTO staff_alerts (org_id, recipient_user_id, kind, subject_type, subject_id, order_id, occurrence, created_at) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON CONFLICT (org_id, recipient_user_id, kind, subject_id, occurrence) DO NOTHING RETURNING alert_id",
-                    (session.org_id, user_id, kind, sa.SUBJECT_TYPES[kind], subject_id, order_id, max(1, min(int(occurrence), 1000)), now),
+                    (
+                        session.org_id,
+                        user_id,
+                        kind,
+                        sa.SUBJECT_TYPES[kind],
+                        subject_id,
+                        order_id,
+                        max(1, min(int(occurrence), 1000)),
+                        now,
+                    ),
                 )
                 if made is not None:
                     told.append(email)
@@ -16977,7 +17507,9 @@ class DataAccess:
 
     @auditable(action="staff_alerts_listed", resource_type="staff_alert", requires_session=True)
     @transactional
-    def list_received_staff_alerts(self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None) -> dict[str, Any]:
+    def list_received_staff_alerts(
+        self, session: Session, unread_only: Any = None, limit: Any = None, offset: Any = None
+    ) -> dict[str, Any]:
         """The CALLER'S OWN alerts (migration 0053), newest first, with how many of them are unread. Any member of staff; nobody reads
         another person's alerts. `unread_only=true` keeps the unread ones."""
         from clinical import staff_alerts as sa
@@ -17290,8 +17822,12 @@ class DataAccess:
         rows = self._query(
             "SELECT r.id, r.state, " + retracted_sql + ", r.created_at, r.approved_at, o.order_id, "
             "s.sample_id, o.test_id, o.priority, o.patient_id, "
-            "EXISTS (" + self._OPEN_DISAGREEMENTS_EXISTS_SQL + ") "
-            + self._STAFF_REPORT_FROM + where + " ORDER BY r.created_at DESC, r.id DESC LIMIT %s OFFSET %s",
+            "EXISTS ("
+            + self._OPEN_DISAGREEMENTS_EXISTS_SQL
+            + ") "
+            + self._STAFF_REPORT_FROM
+            + where
+            + " ORDER BY r.created_at DESC, r.id DESC LIMIT %s OFFSET %s",
             [*params, lim, off],
         )
         items = [
@@ -17330,7 +17866,10 @@ class DataAccess:
         earliest live release event, or None. `interpreted_at`: when an Interpreter last recorded a review claim on it, or
         None. Unpaged: one order has a handful of reports."""
         self._require_any_role(session, STAFF_ORDER_READ_ROLES)
-        if self._query_one("SELECT 1 FROM orders WHERE org_id = %s AND order_id = %s", (session.org_id, order_id)) is None:
+        if (
+            self._query_one("SELECT 1 FROM orders WHERE org_id = %s AND order_id = %s", (session.org_id, order_id))
+            is None
+        ):
             return None
         retracted_sql = (
             "EXISTS (SELECT 1 FROM report_retractions x WHERE x.org_id = r.org_id AND x.report_id = r.id "
@@ -17387,7 +17926,8 @@ class DataAccess:
     )
     _CORRECTED_NOTICE_MINE = (
         "n.org_id = %s AND o.ordered_by = %s AND r.state = 'released' AND n.tombstoned_at IS NULL "
-        "AND am.tombstoned_at IS NULL AND " + "r.tombstoned_at IS NULL AND i.tombstoned_at IS NULL AND v.tombstoned_at IS NULL"
+        "AND am.tombstoned_at IS NULL AND "
+        + "r.tombstoned_at IS NULL AND i.tombstoned_at IS NULL AND v.tombstoned_at IS NULL"
     )
 
     @auditable(action="corrected_report_notices_read", resource_type="notification", requires_session=True)
@@ -17411,9 +17951,12 @@ class DataAccess:
         rows = self._query(
             "SELECT n.id, o.order_id, o.patient_id, am.original_report_id, n.amendment_report_id, n.reason_for_change, "
             "(SELECT min(e.released_at) FROM release_events e WHERE e.org_id = r.org_id AND e.report_id = r.id "
-            " AND e.tombstoned_at IS NULL) AS released_at, " + read_sql + " "
+            " AND e.tombstoned_at IS NULL) AS released_at, "
+            + read_sql
+            + " "
             + self._CORRECTED_NOTICE_FROM
-            + "WHERE " + where
+            + "WHERE "
+            + where
             + " ORDER BY released_at DESC NULLS LAST, n.id DESC LIMIT %s OFFSET %s",
             (session.user_id,) + params + (lim, off),
         )
@@ -17505,17 +18048,25 @@ class DataAccess:
         self._require_any_role(session, ANALYSIS_REQUEST_ROLES)
         if not self._analysis_request_vcf_path_ok(vcf_path):
             raise AnalysisRequestRefusedError(
-                "vcf_path_refused", "The VCF path must be absolute, at most 1024 characters, and contain no '..' segment."
+                "vcf_path_refused",
+                "The VCF path must be absolute, at most 1024 characters, and contain no '..' segment.",
             )
         if assembly not in ANALYSIS_REQUEST_ASSEMBLIES:
             raise AnalysisRequestRefusedError("assembly_refused", "The assembly must be GRCh37 or GRCh38.")
-        if not isinstance(sample_ref, str) or not sample_ref.strip() or len(sample_ref) > ANALYSIS_REQUEST_SAMPLE_REF_MAX:
+        if (
+            not isinstance(sample_ref, str)
+            or not sample_ref.strip()
+            or len(sample_ref) > ANALYSIS_REQUEST_SAMPLE_REF_MAX
+        ):
             raise AnalysisRequestRefusedError(
                 "sample_ref_refused", "The sample name in the VCF must be given, in at most 256 characters."
             )
         # Existence first, unlocked: every refusal of the three kinds `transactional` commits on comes before the row lock below
         # (tests/test_dbp31_transaction_guard.py reads a locking clause as a write).
-        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+        if (
+            self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id))
+            is None
+        ):
             raise NotFoundError(f"Sample {sample_id} not found")
         row = self._query_one(
             "SELECT s.qc_status, s.order_id, o.state, " + self._CALLSET_CONSENT_OK_SQL + " "
@@ -17527,11 +18078,15 @@ class DataAccess:
             raise RuntimeError("sample disappeared while it was being locked")
         qc_status, order_id, order_state, consent_ok = row
         if qc_status != "passed":
-            raise AnalysisRequestRefusedError("sample_not_qc_passed", "Only a sample whose QC has passed can be sent for analysis.")
+            raise AnalysisRequestRefusedError(
+                "sample_not_qc_passed", "Only a sample whose QC has passed can be sent for analysis."
+            )
         if order_state in ("cancelled", "closed"):
             raise AnalysisRequestRefusedError("order_not_active", "The sample's order is cancelled or closed.")
         if not consent_ok:
-            raise AnalysisRequestRefusedError("consent_not_active", "The patient's consent for this order is not active.")
+            raise AnalysisRequestRefusedError(
+                "consent_not_active", "The patient's consent for this order is not active."
+            )
         if self._query_one(
             "SELECT 1 FROM analysis_requests WHERE org_id = %s AND sample_id = %s AND status IN ('queued', 'dispatched')",
             (session.org_id, sample_id),
@@ -17560,7 +18115,9 @@ class DataAccess:
         """One analysis request of the caller's organisation, or None (unknown and another organisation's are the same answer)."""
         self._require_any_role(session, ANALYSIS_REQUEST_READ_ROLES)
         row = self._query_one(
-            "SELECT " + self._ANALYSIS_REQUEST_COLUMNS + " FROM analysis_requests a WHERE a.org_id = %s AND a.request_id = %s",
+            "SELECT "
+            + self._ANALYSIS_REQUEST_COLUMNS
+            + " FROM analysis_requests a WHERE a.org_id = %s AND a.request_id = %s",
             (session.org_id, request_id),
         )
         return None if row is None else self._analysis_request_row(row)
@@ -17576,10 +18133,15 @@ class DataAccess:
     def list_sample_analysis_requests(self, session: Session, sample_id: uuid.UUID) -> Optional[list[dict[str, Any]]]:
         """Every analysis request for one sample of the caller's organisation, newest first, or None for an unknown sample."""
         self._require_any_role(session, ANALYSIS_REQUEST_READ_ROLES)
-        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+        if (
+            self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id))
+            is None
+        ):
             return None
         rows = self._query(
-            "SELECT " + self._ANALYSIS_REQUEST_COLUMNS + " FROM analysis_requests a WHERE a.org_id = %s AND a.sample_id = %s "
+            "SELECT "
+            + self._ANALYSIS_REQUEST_COLUMNS
+            + " FROM analysis_requests a WHERE a.org_id = %s AND a.sample_id = %s "
             "ORDER BY a.requested_at DESC, a.request_id",
             (session.org_id, sample_id),
         )
@@ -17610,29 +18172,54 @@ class DataAccess:
         inactive_sql = "(o.state IN ('cancelled', 'closed') OR NOT " + self._CALLSET_CONSENT_OK_SQL + ")"
         exhausted = self._query(
             "UPDATE analysis_requests a SET status = 'failed', last_error_code = 'attempts_exhausted', next_attempt_at = NULL, "
-            "updated_at = %s WHERE a.org_id = %s AND " + due_sql + " AND a.attempts >= %s RETURNING a.request_id, a.requested_by, a.order_id",
+            "updated_at = %s WHERE a.org_id = %s AND "
+            + due_sql
+            + " AND a.attempts >= %s RETURNING a.request_id, a.requested_by, a.order_id",
             (now, session.org_id, now, ANALYSIS_REQUEST_MAX_ATTEMPTS),
         )
         for failed_id, requested_by, failed_order in exhausted:
             # Migration 0053: out of attempts is a failure for good; the laboratory and whoever asked hear it (see record_analysis_request_outcome)
             self._raise_staff_alerts(
-                session, "analysis_failed", failed_id, order_id=failed_order, also_user_ids=(requested_by,), geper_email=True
+                session,
+                "analysis_failed",
+                failed_id,
+                order_id=failed_order,
+                also_user_ids=(requested_by,),
+                geper_email=True,
             )
         self._execute(
             "UPDATE analysis_requests a SET status = 'cancelled', next_attempt_at = NULL, updated_at = %s, last_error_code = "
             "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END "
-            "FROM orders o WHERE a.org_id = %s AND o.org_id = a.org_id AND o.order_id = a.order_id AND " + due_sql + " AND " + inactive_sql,
+            "FROM orders o WHERE a.org_id = %s AND o.org_id = a.org_id AND o.order_id = a.order_id AND "
+            + due_sql
+            + " AND "
+            + inactive_sql,
             (now, session.org_id, now),
         )
         backoff = list(ANALYSIS_REQUEST_BACKOFF_SECONDS)
         rows = self._query(
             "UPDATE analysis_requests a SET attempts = a.attempts + 1, updated_at = %s, "
             "next_attempt_at = %s + make_interval(secs => (%s::int[])[LEAST(a.attempts, %s) + 1]) "
-            "FROM orders o WHERE a.org_id = %s AND o.org_id = a.org_id AND o.order_id = a.order_id AND " + due_sql + " AND NOT " + inactive_sql + " "
+            "FROM orders o WHERE a.org_id = %s AND o.org_id = a.org_id AND o.order_id = a.order_id AND "
+            + due_sql
+            + " AND NOT "
+            + inactive_sql
+            + " "
             "AND a.attempts < %s AND a.request_id IN (SELECT q.request_id FROM analysis_requests q WHERE q.org_id = %s "
             "AND q.status = 'queued' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= %s) ORDER BY q.requested_at, q.request_id LIMIT %s) "
             "RETURNING a.request_id, a.sample_id, a.order_id, a.vcf_path, a.assembly, a.sample_ref, a.attempts, o.consent_id, a.requested_at",
-            (now, now, backoff, len(backoff) - 1, session.org_id, now, ANALYSIS_REQUEST_MAX_ATTEMPTS, session.org_id, now, lim),
+            (
+                now,
+                now,
+                backoff,
+                len(backoff) - 1,
+                session.org_id,
+                now,
+                ANALYSIS_REQUEST_MAX_ATTEMPTS,
+                session.org_id,
+                now,
+                lim,
+            ),
         )
         keys = ("request_id", "sample_id", "order_id", "vcf_path", "assembly", "sample_ref", "attempt", "consent_id")
         return [dict(zip(keys, r[:8])) for r in sorted(rows, key=lambda r: (r[8], str(r[0])))]
@@ -17700,7 +18287,10 @@ class DataAccess:
         resource_type="analysis_request",
         requires_session=True,
         resource_id_param="request_id",
-        details_builder=lambda params, result: {"outcome": params.get("outcome"), "error_code": params.get("error_code")},
+        details_builder=lambda params, result: {
+            "outcome": params.get("outcome"),
+            "error_code": params.get("error_code"),
+        },
     )
     @transactional
     def record_analysis_request_outcome(
@@ -17757,7 +18347,12 @@ class DataAccess:
             # Migration 0053: a failed analysis is told to the laboratory and to whoever asked for it, and (by email, when set) to GEPER's
             # own team. Once: the status compare-and-set above lets only one sender record the failure.
             self._raise_staff_alerts(
-                session, "analysis_failed", request_id, order_id=changed[2], also_user_ids=(changed[1],), geper_email=True
+                session,
+                "analysis_failed",
+                request_id,
+                order_id=changed[2],
+                also_user_ids=(changed[1],),
+                geper_email=True,
             )
         return changed is not None
 
@@ -17798,7 +18393,10 @@ class DataAccess:
         """The FASTQ sets the scanner has recorded for one sample of the caller's organisation, newest first, or None for an unknown
         sample. The file NAMES only, never the directory: where the lab keeps its files is the deployment's business, not the screen's."""
         self._require_any_role(session, PIPELINE_RUN_READ_ROLES)
-        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+        if (
+            self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id))
+            is None
+        ):
             return None
         rows = self._query(
             "SELECT fastq_set_id, r1_path, r2_path, state, detected_at FROM fastq_sets WHERE org_id = %s AND sample_id = %s "
@@ -17837,7 +18435,10 @@ class DataAccess:
         self._require_any_role(session, PIPELINE_RUN_ROLES)
         if assembly not in ANALYSIS_REQUEST_ASSEMBLIES:
             raise PipelineRunRefusedError("assembly_refused", "The assembly must be GRCh37 or GRCh38.")
-        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+        if (
+            self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id))
+            is None
+        ):
             raise NotFoundError(f"Sample {sample_id} not found")
         row = self._query_one(
             "SELECT s.qc_status, s.order_id, o.state, " + self._CALLSET_CONSENT_OK_SQL + " "
@@ -17873,12 +18474,16 @@ class DataAccess:
             "SELECT 1 FROM pipeline_runs WHERE org_id = %s AND sample_id = %s AND status IN ('queued', 'running')",
             (session.org_id, sample_id),
         ):
-            raise PipelineRunRefusedError("pipeline_already_active", "An analysis of this sample's sequencing files is already running.")
+            raise PipelineRunRefusedError(
+                "pipeline_already_active", "An analysis of this sample's sequencing files is already running."
+            )
         if self._query_one(
             "SELECT 1 FROM analysis_requests WHERE org_id = %s AND sample_id = %s AND status IN ('queued', 'dispatched')",
             (session.org_id, sample_id),
         ):
-            raise PipelineRunRefusedError("analysis_already_active", "An analysis request for this sample is already queued or sent.")
+            raise PipelineRunRefusedError(
+                "analysis_already_active", "An analysis request for this sample is already queued or sent."
+            )
         run_id = uuid.uuid4()
         now = self._clock.now()
         created = self._query_one(
@@ -17886,8 +18491,17 @@ class DataAccess:
             "next_attempt_at, requested_by, requested_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING "
             + self._PIPELINE_RUN_COLUMNS,
             (
-                session.org_id, run_id, sample_id, order_id, fq[0], assembly, "GEPER-" + run_id.hex[:20],
-                now, session.user_id, now, now,
+                session.org_id,
+                run_id,
+                sample_id,
+                order_id,
+                fq[0],
+                assembly,
+                "GEPER-" + run_id.hex[:20],
+                now,
+                session.user_id,
+                now,
+                now,
             ),  # fmt: skip
         )
         return self._pipeline_run_row(created)
@@ -17903,7 +18517,10 @@ class DataAccess:
     def list_sample_pipeline_runs(self, session: Session, sample_id: uuid.UUID) -> Optional[list[dict[str, Any]]]:
         """Every pipeline run for one sample of the caller's organisation, newest first, or None for an unknown sample."""
         self._require_any_role(session, PIPELINE_RUN_READ_ROLES)
-        if self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id)) is None:
+        if (
+            self._query_one("SELECT 1 FROM samples WHERE org_id = %s AND sample_id = %s", (session.org_id, sample_id))
+            is None
+        ):
             return None
         rows = self._query(
             "SELECT " + self._PIPELINE_RUN_COLUMNS + " FROM pipeline_runs p WHERE p.org_id = %s AND p.sample_id = %s "
@@ -17941,7 +18558,10 @@ class DataAccess:
         self._execute(
             "UPDATE pipeline_runs p SET status = 'cancelled', next_attempt_at = NULL, updated_at = %s, finished_at = %s, last_error_code = "
             "CASE WHEN o.state IN ('cancelled', 'closed') THEN 'order_cancelled' ELSE 'consent_withdrawn' END "
-            "FROM orders o WHERE p.org_id = %s AND o.org_id = p.org_id AND o.order_id = p.order_id AND " + due_sql + " AND " + inactive_sql,
+            "FROM orders o WHERE p.org_id = %s AND o.org_id = p.org_id AND o.order_id = p.order_id AND "
+            + due_sql
+            + " AND "
+            + inactive_sql,
             (now, now, session.org_id, now),
         )
         backoff = list(PIPELINE_RUN_BACKOFF_SECONDS)
@@ -17949,14 +18569,39 @@ class DataAccess:
             "UPDATE pipeline_runs p SET attempts = p.attempts + 1, updated_at = %s, "
             "next_attempt_at = %s + make_interval(secs => (%s::int[])[LEAST(p.attempts, %s) + 1]) "
             "FROM orders o, fastq_sets f WHERE p.org_id = %s AND o.org_id = p.org_id AND o.order_id = p.order_id "
-            "AND f.org_id = p.org_id AND f.fastq_set_id = p.fastq_set_id AND " + due_sql + " AND NOT " + inactive_sql + " "
+            "AND f.org_id = p.org_id AND f.fastq_set_id = p.fastq_set_id AND "
+            + due_sql
+            + " AND NOT "
+            + inactive_sql
+            + " "
             "AND p.attempts < %s AND p.run_id IN (SELECT q.run_id FROM pipeline_runs q WHERE q.org_id = %s "
             "AND q.status = 'queued' AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= %s) ORDER BY q.requested_at, q.run_id LIMIT %s) "
             "RETURNING p.run_id, p.sample_id, p.order_id, p.fastq_set_id, f.r1_path, f.r2_path, p.assembly, p.pipeline_sample_ref, "
             "p.attempts, p.requested_at",
-            (now, now, backoff, len(backoff) - 1, session.org_id, now, PIPELINE_RUN_MAX_ATTEMPTS, session.org_id, now, lim),
+            (
+                now,
+                now,
+                backoff,
+                len(backoff) - 1,
+                session.org_id,
+                now,
+                PIPELINE_RUN_MAX_ATTEMPTS,
+                session.org_id,
+                now,
+                lim,
+            ),
         )
-        keys = ("run_id", "sample_id", "order_id", "fastq_set_id", "r1_path", "r2_path", "assembly", "pipeline_sample_ref", "attempt")
+        keys = (
+            "run_id",
+            "sample_id",
+            "order_id",
+            "fastq_set_id",
+            "r1_path",
+            "r2_path",
+            "assembly",
+            "pipeline_sample_ref",
+            "attempt",
+        )
         return [dict(zip(keys, r[:9])) for r in sorted(rows, key=lambda r: (r[9], str(r[0])))]
 
     @auditable(
@@ -18023,14 +18668,20 @@ class DataAccess:
         "audited (record_pipeline_run_outcome, complete_pipeline_run)",
     )
     @transactional
-    def record_pipeline_run_progress(self, session: Session, run_id: uuid.UUID, stage: Optional[str], progress_pct: Any) -> bool:
+    def record_pipeline_run_progress(
+        self, session: Session, run_id: uuid.UUID, stage: Optional[str], progress_pct: Any
+    ) -> bool:
         """WORKER ONLY (system principal). What the pipeline last said it is doing. Writes only when something changed, so `updated_at`
         is when the run last moved. Returns False when the run is not running (or nothing changed)."""
         self._require_role(session, "System")
         if stage is not None and not (isinstance(stage, str) and re.fullmatch(r"[a-z0-9_]{1,64}", stage)):
             stage = None
         pct = None
-        if isinstance(progress_pct, (int, float)) and not isinstance(progress_pct, bool) and math.isfinite(progress_pct):
+        if (
+            isinstance(progress_pct, (int, float))
+            and not isinstance(progress_pct, bool)
+            and math.isfinite(progress_pct)
+        ):
             pct = round(min(100.0, max(0.0, float(progress_pct))), 2)
         changed = self._query_one(
             "UPDATE pipeline_runs SET stage = %s, progress_pct = %s, updated_at = %s WHERE org_id = %s AND run_id = %s "
@@ -18052,7 +18703,10 @@ class DataAccess:
         resource_type="pipeline_run",
         requires_session=True,
         resource_id_param="run_id",
-        details_builder=lambda params, result: {"outcome": params.get("outcome"), "error_code": params.get("error_code")},
+        details_builder=lambda params, result: {
+            "outcome": params.get("outcome"),
+            "error_code": params.get("error_code"),
+        },
     )
     @transactional
     def record_pipeline_run_outcome(
@@ -18085,9 +18739,16 @@ class DataAccess:
             "finished_at = CASE WHEN %s THEN %s ELSE finished_at END "
             "WHERE org_id = %s AND run_id = %s AND status = ANY(%s) RETURNING run_id",
             (
-                new_status, now, pipeline_run_ref if outcome == "started" else None,
-                None if outcome == "started" else error_code, outcome != "retry", ended, now,
-                session.org_id, run_id, list(allowed),
+                new_status,
+                now,
+                pipeline_run_ref if outcome == "started" else None,
+                None if outcome == "started" else error_code,
+                outcome != "retry",
+                ended,
+                now,
+                session.org_id,
+                run_id,
+                list(allowed),
             ),  # fmt: skip
         )
         return changed is not None
@@ -18097,9 +18758,11 @@ class DataAccess:
         resource_type="pipeline_run",
         requires_session=True,
         resource_id_param="run_id",
-        details_builder=lambda params, result: {"status": result["status"], "analysis_request_id": str(result["analysis_request_id"])}
-        if result and result.get("analysis_request_id")
-        else ({"status": result["status"]} if result else {}),
+        details_builder=lambda params, result: (
+            {"status": result["status"], "analysis_request_id": str(result["analysis_request_id"])}
+            if result and result.get("analysis_request_id")
+            else ({"status": result["status"]} if result else {})
+        ),
     )
     @transactional
     def complete_pipeline_run(self, session: Session, run_id: uuid.UUID, vcf_path: Any) -> Optional[dict[str, Any]]:
@@ -18143,7 +18806,11 @@ class DataAccess:
             (session.org_id, sample_id),
         ):
             ended = self._query_one(end_sql, ("failed", "analysis_already_active", now, now, session.org_id, run_id))
-            return None if ended is None else {"status": "failed", "error_code": "analysis_already_active", "analysis_request_id": None}
+            return (
+                None
+                if ended is None
+                else {"status": "failed", "error_code": "analysis_already_active", "analysis_request_id": None}
+            )
         request = self._query_one(
             "INSERT INTO analysis_requests (org_id, sample_id, order_id, vcf_path, assembly, sample_ref, next_attempt_at, "
             "requested_by, requested_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING request_id",
@@ -18202,7 +18869,9 @@ class DataAccess:
         if not self._knowledge_text_ok(source_label, 200):
             raise KnowledgeRefusedError("source_label_refused", "The source must be given, in at most 200 characters.")
         if not self._knowledge_text_ok(version_label, 100):
-            raise KnowledgeRefusedError("version_label_refused", "The version must be given, in at most 100 characters.")
+            raise KnowledgeRefusedError(
+                "version_label_refused", "The version must be given, in at most 100 characters."
+            )
         if language not in ("en", "hi"):
             raise KnowledgeRefusedError("language_refused", "The language must be en or hi.")
         if not isinstance(chunks, (list, tuple)) or not 1 <= len(chunks) <= KNOWLEDGE_MAX_CHUNKS:
@@ -18212,7 +18881,9 @@ class DataAccess:
             if not isinstance(chunk, dict):
                 raise KnowledgeRefusedError("chunks_refused", "Each chunk has a heading, a text and an embedding.")
             if not self._knowledge_text_ok(chunk.get("text"), KNOWLEDGE_CHUNK_MAX):
-                raise KnowledgeRefusedError("chunk_text_refused", "Each chunk's text must be given, in at most 4000 characters.")
+                raise KnowledgeRefusedError(
+                    "chunk_text_refused", "Each chunk's text must be given, in at most 4000 characters."
+                )
             if not self._knowledge_text_ok(chunk.get("heading"), 500, allow_none=True):
                 raise KnowledgeRefusedError("heading_refused", "A chunk's heading is at most 500 characters.")
             vector = self._knowledge_vector(chunk.get("embedding"))
@@ -18303,8 +18974,21 @@ class DataAccess:
             "WHERE org_id = %s AND (%s::text IS NULL OR status = %s::text) ORDER BY uploaded_at DESC, document_id DESC LIMIT %s",
             (session.org_id, status, status, KNOWLEDGE_LIST_LIMIT),
         )
-        names = ("document_id", "title", "source_label", "version_label", "language", "status", "chunk_count", "uploaded_by", "uploaded_at",
-                 "approved_by", "approved_at", "retired_by", "retired_at")
+        names = (
+            "document_id",
+            "title",
+            "source_label",
+            "version_label",
+            "language",
+            "status",
+            "chunk_count",
+            "uploaded_by",
+            "uploaded_at",
+            "approved_by",
+            "approved_at",
+            "retired_by",
+            "retired_at",
+        )
         return {"documents": [dict(zip(names, row)) for row in rows]}
 
     @auditable(
@@ -18315,12 +18999,17 @@ class DataAccess:
         details_builder=lambda params, result: {"result_count": len(result)} if result is not None else {},
     )
     @transactional
-    def search_knowledge(self, session: Session, search_text: Any, embedding: Any = None, limit: Any = 5) -> list[dict[str, Any]]:
+    def search_knowledge(
+        self, session: Session, search_text: Any, embedding: Any = None, limit: Any = 5
+    ) -> list[dict[str, Any]]:
         """The passages of the caller's organisation's APPROVED knowledge documents that best match `search_text`: full-text and, when an
         embedding is given, vector similarity, merged by reciprocal rank fusion (k = 60). Any staff role. Without an embedding the
         search is full-text only. Full-text matches ANY of the words (staff ask in sentences), and the ranking puts passages with more of them first."""
         self._require_any_role(session, KNOWLEDGE_SEARCH_ROLES)
-        if not isinstance(search_text, str) or not KNOWLEDGE_SEARCH_TEXT_MIN <= len(search_text.strip()) <= KNOWLEDGE_SEARCH_TEXT_MAX:
+        if (
+            not isinstance(search_text, str)
+            or not KNOWLEDGE_SEARCH_TEXT_MIN <= len(search_text.strip()) <= KNOWLEDGE_SEARCH_TEXT_MAX
+        ):
             raise KnowledgeRefusedError("search_text_refused", "The search text must be between 2 and 500 characters.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= KNOWLEDGE_SEARCH_LIMIT_MAX:
             raise KnowledgeRefusedError("limit_refused", "The limit must be between 1 and 10.")
@@ -19210,7 +19899,9 @@ class DataAccess:
                             named = uuid.UUID(samples[0].strip())
                         except (ValueError, AttributeError):
                             return "vcf_sample_mismatch"
-                        return "sample_column_ok" if named == uuid.UUID(str(platform_sample_id)) else "vcf_sample_mismatch"
+                        return (
+                            "sample_column_ok" if named == uuid.UUID(str(platform_sample_id)) else "vcf_sample_mismatch"
+                        )
 
             return "vcf_sample_column_missing"
 
@@ -20699,9 +21390,13 @@ class DataAccess:
                 return True  # not ours to judge: left for the renderer, which refuses a malformed key loudly
             chrom, pos, ref_alt = parts
             ref, _, alt = ref_alt.partition(">")
-        return _panel_scope.variant_key_in_document(document if isinstance(document, dict) else {}, chrom, pos, ref, alt)
+        return _panel_scope.variant_key_in_document(
+            document if isinstance(document, dict) else {}, chrom, pos, ref, alt
+        )
 
-    def _require_disagreement_target_in_document(self, session: Session, interpretation_id: Any, variant_key: str) -> None:
+    def _require_disagreement_target_in_document(
+        self, session: Session, interpretation_id: Any, variant_key: str
+    ) -> None:
         """
         QA round 1: a 'disagree' claim must name, in the renderer's own `chrom:pos:ref>alt` grammar, a variant this
         interpretation's document contains and that has a clinical report to override. Before this check a typo'd or
@@ -21464,7 +22159,11 @@ class DataAccess:
             (session.org_id, report_id),
         )
         self._raise_staff_alerts(
-            session, "report_ready", report_id, occurrence=1 + int(returns[0] if returns else 0), exclude_user_ids=(session.user_id,)
+            session,
+            "report_ready",
+            report_id,
+            occurrence=1 + int(returns[0] if returns else 0),
+            exclude_user_ids=(session.user_id,),
         )
 
     def _compute_report_content_hash(self, session: Session, report_id: uuid.UUID, cutoff: Any = None) -> str:
@@ -21608,7 +22307,9 @@ class DataAccess:
         for analysis_type, document in rows:
             if isinstance(document, (str, bytes)):
                 document = json.loads(document)
-            entries.append({"analysis_type": analysis_type, "digest_sha256": _genomic_results.document_digest(document)})
+            entries.append(
+                {"analysis_type": analysis_type, "digest_sha256": _genomic_results.document_digest(document)}
+            )
         return sorted(entries, key=lambda e: e["analysis_type"])
 
     def _load_report_genomic_layers(self, session: Session, report_id: uuid.UUID, cutoff: Any) -> list[dict[str, str]]:
@@ -21617,7 +22318,9 @@ class DataAccess:
         # The legacy `clinical_app` role holds nothing on this table (migration 0027): it cannot see layer documents, and a
         # permission error would abort the approval transaction. The bound roles that store and display layers (clinical_web,
         # clinical_worker) can read it; a deployment that approves as the legacy role never has layer documents stored.
-        readable = self._query_one("SELECT has_table_privilege(current_user, 'public.genomic_result_documents', 'SELECT')", ())
+        readable = self._query_one(
+            "SELECT has_table_privilege(current_user, 'public.genomic_result_documents', 'SELECT')", ()
+        )
         if not readable or not readable[0]:
             return []
         rows = self._query(self.REPORT_GENOMIC_LAYERS_SQL, (session.org_id, report_id, cutoff, cutoff))
@@ -21724,7 +22427,11 @@ class DataAccess:
         return "no_match", None
 
     def _legacy_zone_reproducing(
-        self, run_document: Any, claim_rows: list, stored_hash: str, genomic_layers: Optional[Sequence[Mapping[str, str]]] = None
+        self,
+        run_document: Any,
+        claim_rows: list,
+        stored_hash: str,
+        genomic_layers: Optional[Sequence[Mapping[str, str]]] = None,
     ) -> Optional[str]:
         """The first IANA zone (alphabetical, so deterministic) in which the PREVIOUS algorithm reproduces `stored_hash`,
         or None. Zones that render every claim timestamp identically are tried once."""
@@ -21746,7 +22453,10 @@ class DataAccess:
             tried.add(rendering)
             if (
                 self._report_hash_digest(
-                    run_document, claim_rows, lambda ts, zone=zone: ts.astimezone(zone).isoformat(), genomic_layers=genomic_layers
+                    run_document,
+                    claim_rows,
+                    lambda ts, zone=zone: ts.astimezone(zone).isoformat(),
+                    genomic_layers=genomic_layers,
                 )
                 == stored_hash
             ):
@@ -21867,7 +22577,9 @@ class DataAccess:
             from clinical.report_binding import claims_digest as _claims_digest
 
             current = _claims_digest(self._report_claims_for_review(session, report_id))
-            if not isinstance(expected_claims_digest, str) or not hmac.compare_digest(expected_claims_digest.lower(), current):
+            if not isinstance(expected_claims_digest, str) or not hmac.compare_digest(
+                expected_claims_digest.lower(), current
+            ):
                 raise ReviewChangedError(
                     "The review of this report has changed since it was read (a claim was added or superseded). Nothing was "
                     "approved; read the report again before signing."
@@ -22715,7 +23427,7 @@ class DataAccess:
         )
         source_report_id = source[0] if source else original_report_id
         upheld = self._query(
-            'SELECT c.id, c.variant_key, c.classification, c.reason, c.actor_id FROM reviewer_claims c '
+            "SELECT c.id, c.variant_key, c.classification, c.reason, c.actor_id FROM reviewer_claims c "
             "JOIN claim_resolutions r ON r.org_id = c.org_id AND r.claim_id = c.id AND r.action = 'resolved' "
             "  AND r.outcome = 'claim_upheld' AND r.tombstoned_at IS NULL "
             "WHERE c.org_id = %s AND c.report_id = %s AND c.claim_type = 'disagree' AND c.tombstoned_at IS NULL "
@@ -22854,7 +23566,10 @@ class DataAccess:
         if isinstance(qc, dict) and qc.get("overall") == "fail":
             reasons.append("qc_failed")
         neg = document.get("negative_result")
-        if isinstance(neg, dict) and neg.get("outcome") not in ("no_variants_in_validated_scope", "no_reportable_variants"):
+        if isinstance(neg, dict) and neg.get("outcome") not in (
+            "no_variants_in_validated_scope",
+            "no_reportable_variants",
+        ):
             reasons.append(f"negative_result_not_established:{neg.get('outcome')}")
         findings = document.get("findings_classification")
         if isinstance(findings, dict) and findings.get("category") in ("qc_failed", "analysis_incomplete"):
@@ -22864,7 +23579,8 @@ class DataAccess:
     def _require_analysis_complete(self, session: Session, interpretation_id: uuid.UUID) -> None:
         """D6. Read-only; raises `AnalysisIncompleteError` listing the reason codes (see `_analysis_incompleteness_reasons`)."""
         row = self._query_one(
-            "SELECT run_document FROM interpretations WHERE id = %s AND org_id = %s", (interpretation_id, session.org_id)
+            "SELECT run_document FROM interpretations WHERE id = %s AND org_id = %s",
+            (interpretation_id, session.org_id),
         )
         reasons = self._analysis_incompleteness_reasons(row[0]) if row is not None else ["interpretation_missing"]
         if reasons:
@@ -23131,7 +23847,9 @@ class DataAccess:
         action="retraction_notifications_listed",
         resource_type="retraction_notification",
         requires_session=True,
-        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
+        resource_id_from_result=lambda result: (
+            None
+        ),  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     def list_retraction_notifications(
         self, session: Session, *, state: str = "open", limit: Any = None, offset: Any = None
@@ -23216,7 +23934,9 @@ class DataAccess:
         # VERIFICATION FINDING (V1, DATA-11 cutover): `SELECT ... FOR UPDATE` needs UPDATE privilege, which the request role does not hold on this
         # append-only table, so under the bound roles this route answered 500 (permission denied). The serialisation is taken as a transaction
         # advisory lock keyed on the notification instead (no table privilege), then the row is read.
-        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"retraction-notification:{notification_id}",))
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"retraction-notification:{notification_id}",)
+        )
         if not self._query_one(
             "SELECT 1 FROM retraction_notifications WHERE org_id = %s AND id = %s AND tombstoned_at IS NULL",
             (session.org_id, notification_id),
@@ -23239,7 +23959,9 @@ class DataAccess:
             # RPT-13 (c): a notification cannot be closed on a bare click. 'delivered' says HOW and TO WHOM the retraction was told
             # (the platform has no outbound channel: a person did it); 'acknowledged' says who confirmed receipt. Both need words.
             # (After the ordering checks, so an out-of-order attempt still gets the ordering message.)
-            raise ValueError(f"A '{event}' record must say how and to whom the retraction was communicated (a note is required).")
+            raise ValueError(
+                f"A '{event}' record must say how and to whom the retraction was communicated (a note is required)."
+            )
         event_id = uuid.uuid4()
         self._execute(
             "INSERT INTO retraction_notification_events (org_id, id, notification_id, event, note, actor_id, recorded_at) "
@@ -23259,7 +23981,9 @@ class DataAccess:
         # VERIFICATION FINDING (V1, DATA-11 cutover): `FOR UPDATE` needs UPDATE privilege, which the request role does not hold on the
         # append-only `report_retractions`: under the bound roles both review routes answered 500. The same serialisation is taken as a
         # transaction advisory lock keyed on the retraction (no table privilege), then the row is read.
-        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"retraction-review:{retraction_id}",))
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"retraction-review:{retraction_id}",)
+        )
         row = self._query_one(
             "SELECT retracted_by FROM report_retractions WHERE org_id = %s AND id = %s AND tombstoned_at IS NULL",
             (session.org_id, retraction_id),
@@ -23390,7 +24114,9 @@ class DataAccess:
         action="retraction_reviews_listed",
         resource_type="retraction",
         requires_session=True,
-        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
+        resource_id_from_result=lambda result: (
+            None
+        ),  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     @transactional
     def list_retraction_reviews(
@@ -23502,7 +24228,9 @@ class DataAccess:
             store = settings.store
             days = days if days is not None else settings.staging_retention_days
         if days is None or days <= 0:
-            raise astore.ArtifactStoreNotConfigured("the staging retention period for final artefacts is not configured")
+            raise astore.ArtifactStoreNotConfigured(
+                "the staging retention period for final artefacts is not configured"
+            )
         return store, days
 
     @auditable(
@@ -23562,9 +24290,7 @@ class DataAccess:
 
     def _final_refs(self, session: Session, report_id: uuid.UUID) -> Optional[dict[str, dict[str, Any]]]:
         """kind -> {key, version_id, size, sha256} for the report's stored final artefacts, or None when there is no row."""
-        columns = ", ".join(
-            f"{p}_key, {p}_version_id, {p}_size, {p}_sha256" for p in self._FINAL_KINDS.values()
-        )
+        columns = ", ".join(f"{p}_key, {p}_version_id, {p}_size, {p}_sha256" for p in self._FINAL_KINDS.values())
         row = self._query_one(
             f"SELECT {columns}, store_id, content_hash "  # noqa: S608 -- names from a constant mapping
             "FROM report_final_artifacts WHERE org_id = %s AND report_id = %s AND tombstoned_at IS NULL",
@@ -23697,7 +24423,9 @@ class DataAccess:
         # An upheld disagreement on a variant outside the panel (recorded before the panel was applied) is not reported either:
         # its variant is not in the reportable document, so it is not sent as an override.
         # (A key naming no variant of the stored document at all is still sent, so the renderer refuses it as it always has.)
-        upheld = [u for u in upheld if self._variant_key_in(document, u[0]) or not self._variant_key_in(stored_document, u[0])]
+        upheld = [
+            u for u in upheld if self._variant_key_in(document, u[0]) or not self._variant_key_in(stored_document, u[0])
+        ]
         payload = {
             "document": document,
             "overrides": [
@@ -23883,7 +24611,10 @@ class DataAccess:
 
         retraction = self._read_retraction_row(session, report_id)
         if retraction is None:
-            if self._query_one("SELECT 1 FROM reports WHERE id = %s AND org_id = %s", (report_id, session.org_id)) is None:
+            if (
+                self._query_one("SELECT 1 FROM reports WHERE id = %s AND org_id = %s", (report_id, session.org_id))
+                is None
+            ):
                 raise NotFoundError(f"Report {report_id} not found")
             raise ValueError("This report is not retracted: the audit-only path serves retracted reports only.")
         refs = self._final_refs(session, report_id)
@@ -23911,7 +24642,9 @@ class DataAccess:
 
     # ── D-07: FAIL CLOSED. No delivery of a report without a verified final signed artefact ──
 
-    def _require_final_artifact_verified(self, session: Session, report_id: uuid.UUID, content_hash: Optional[str]) -> None:
+    def _require_final_artifact_verified(
+        self, session: Session, report_id: uuid.UUID, content_hash: Optional[str]
+    ) -> None:
         """A report may not be delivered to a patient, the portal, a LIMS or any external recipient unless (1) a final signed artefact
         row exists, (2) it belongs to the content that was approved (the same seal), (3) all three stored objects are READ BACK from
         the immutable store at their recorded version and match their recorded SHA-256 and size. Any failure, including a store that
@@ -23935,13 +24668,17 @@ class DataAccess:
         try:
             store, _days = self._artifact_settings()
         except astore.ArtifactStoreNotConfigured as exc:
-            raise FinalArtifactNotReadyError(f"The artefact store is not configured, so the report cannot be verified: {exc}") from exc
+            raise FinalArtifactNotReadyError(
+                f"The artefact store is not configured, so the report cannot be verified: {exc}"
+            ) from exc
         for kind in self._FINAL_KINDS:
             ref = refs[kind]
             try:
                 astore.verified_read(store, ref["key"], ref["version_id"], ref["sha256"], ref["size"])
             except astore.ArtifactObjectMissing as exc:
-                raise FinalArtifactNotReadyError(f"The stored {kind} of report {report_id} is missing; it is not released.") from exc
+                raise FinalArtifactNotReadyError(
+                    f"The stored {kind} of report {report_id} is missing; it is not released."
+                ) from exc
             except astore.ArtifactObjectCorrupt as exc:
                 raise FinalArtifactNotReadyError(
                     f"The stored {kind} of report {report_id} does not match its recorded hash; it is not released."
@@ -24017,9 +24754,12 @@ class DataAccess:
         if not events:
             return "unknown"
         last = events[-1][0]
-        return {"placed": "in_force", "release_declined": "in_force", "release_requested": "release_requested", "released": "lifted"}[
-            last
-        ]
+        return {
+            "placed": "in_force",
+            "release_declined": "in_force",
+            "release_requested": "release_requested",
+            "released": "lifted",
+        }[last]
 
     def _mirror_legal_hold_to_store(self, session: Session, report_id: uuid.UUID, on: bool) -> None:
         """Set or clear the store's legal hold on the report's final artefact versions (when it has any). A store failure raises, and the
@@ -24038,7 +24778,10 @@ class DataAccess:
         requires_session=True,
         auditable=True,
         reason="D-07: a legal hold suspends deletion of a report's final signed artefacts; who placed it, why and on what scope is the record",
-        details_builder=lambda params, result: {"report_id": str(params.get("report_id")), "hold_id": str(result) if result else None},
+        details_builder=lambda params, result: {
+            "report_id": str(params.get("report_id")),
+            "hold_id": str(result) if result else None,
+        },
     )
     @transactional
     def place_legal_hold(
@@ -24054,14 +24797,17 @@ class DataAccess:
         # The report's row lock: the same lock the retention purge takes on a candidate before it re-checks for a hold in force and
         # tombstones it (QA round 3), so a hold and a purge of one report take turns instead of racing.
         found = self._query_one(
-            "SELECT tombstoned_at FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (session.org_id, report_id)
+            "SELECT tombstoned_at FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE",
+            (session.org_id, report_id),
         )
         if found is None:
             raise NotFoundError(f"Report {report_id} not found")
         if found[0] is not None:
             # QA round 3: retention has already tombstoned it (and its final artefacts and release events with it); a hold placed
             # now would suspend nothing and record a hold "in force" on a report that no longer exists.
-            raise LegalHoldError(f"Report {report_id} has been purged by retention; a legal hold can no longer be placed on it.")
+            raise LegalHoldError(
+                f"Report {report_id} has been purged by retention; a legal hold can no longer be placed on it."
+            )
         hold_id = uuid.uuid4()
         self._insert_hold_event(session, hold_id, report_id, "placed", reason, scope=scope, reference=reference)
         self._mirror_legal_hold_to_store(session, report_id, True)
@@ -24085,7 +24831,9 @@ class DataAccess:
         if not events:
             raise NotFoundError(f"Legal hold {hold_id} not found")
         if self._hold_status(events) != "in_force":
-            raise LegalHoldError(f"A release can only be requested for a hold that is in force with no request pending ({self._hold_status(events)}).")
+            raise LegalHoldError(
+                f"A release can only be requested for a hold that is in force with no request pending ({self._hold_status(events)})."
+            )
         self._insert_hold_event(session, hold_id, events[0][6], "release_requested", reason)
 
     @auditable(
@@ -24095,7 +24843,10 @@ class DataAccess:
         requires_session=True,
         auditable=True,
         reason="D-07: the authorised review of a hold-release request; who authorised or declined it, and why, is the record",
-        details_builder=lambda params, result: {"hold_id": str(params.get("hold_id")), "authorised": bool(params.get("authorise"))},
+        details_builder=lambda params, result: {
+            "hold_id": str(params.get("hold_id")),
+            "authorised": bool(params.get("authorise")),
+        },
     )
     @transactional
     def review_legal_hold_release(self, session: Session, hold_id: uuid.UUID, authorise: bool, reason: str) -> None:
@@ -24109,13 +24860,17 @@ class DataAccess:
         if not events:
             raise NotFoundError(f"Legal hold {hold_id} not found")
         report_id = events[0][6]
-        self._query_one("SELECT 1 FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (session.org_id, report_id))
+        self._query_one(
+            "SELECT 1 FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (session.org_id, report_id)
+        )
         events = self._hold_events(session, hold_id)
         if self._hold_status(events) != "release_requested":
             raise LegalHoldError(f"There is no pending release request to review ({self._hold_status(events)}).")
         requester = [e for e in events if e[0] == "release_requested"][-1][1]
         if requester == session.user_id:
-            raise LegalHoldError("A release must be reviewed by a different authorised person than the one who requested it.")
+            raise LegalHoldError(
+                "A release must be reviewed by a different authorised person than the one who requested it."
+            )
         self._insert_hold_event(session, hold_id, report_id, "released" if authorise else "release_declined", reason)
         if authorise:
             # QA round 3: the store's hold is cleared only AFTER this release (its event AND its audit row) has committed. Clearing
@@ -24154,7 +24909,9 @@ class DataAccess:
             "SELECT 1 FROM reports WHERE org_id = %s AND id = %s FOR NO KEY UPDATE", (session.org_id, report_id)
         )
         if found is None:
-            return False  # nothing of this organisation's to mirror (the public entry point refuses an unknown id first)
+            return (
+                False  # nothing of this organisation's to mirror (the public entry point refuses an unknown id first)
+            )
         held = self._report_has_active_legal_hold(session, report_id)
         self._mirror_legal_hold_to_store(session, report_id, held)
         return held and self._final_refs(session, report_id) is not None
@@ -24171,7 +24928,9 @@ class DataAccess:
     ) -> None:
         """One append-only event. The database's own guard trigger (migration 0020) re-checks the role, the order of events and that a
         review is by a different person than the requester; a refusal from it becomes LegalHoldError."""
-        self._set_actor_context(session.user_id)  # the guard compares it with the actor recorded (defence in depth, not a boundary)
+        self._set_actor_context(
+            session.user_id
+        )  # the guard compares it with the actor recorded (defence in depth, not a boundary)
         try:
             self._execute(
                 "INSERT INTO report_legal_hold_events (org_id, id, hold_id, report_id, event, actor_id, recorded_at, reason, scope, "
@@ -24196,9 +24955,13 @@ class DataAccess:
         action="legal_hold_read",
         resource_type="legal_hold",
         requires_session=True,
-        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
+        resource_id_from_result=lambda result: (
+            None
+        ),  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
-    def list_legal_holds(self, session: Session, report_id: Optional[uuid.UUID] = None, in_force_only: bool = False) -> list[dict[str, Any]]:
+    def list_legal_holds(
+        self, session: Session, report_id: Optional[uuid.UUID] = None, in_force_only: bool = False
+    ) -> list[dict[str, Any]]:
         """Every hold (optionally one report's, optionally only those still in force) with its derived status and full event history."""
         self._require_any_role(session, (self.LEGAL_HOLD_ROLE, "Administrator", "Auditor"))
         holds = self._query(
@@ -24217,7 +24980,14 @@ class DataAccess:
                     "report_id": events[0][6],
                     "status": status,
                     "events": [
-                        {"event": e[0], "actor_id": e[1], "recorded_at": e[2], "reason": e[3], "scope": e[4], "reference": e[5]}
+                        {
+                            "event": e[0],
+                            "actor_id": e[1],
+                            "recorded_at": e[2],
+                            "reason": e[3],
+                            "scope": e[4],
+                            "reference": e[5],
+                        }
                         for e in events
                     ],
                 }
@@ -24279,12 +25049,25 @@ class DataAccess:
         )
         if row is None:
             raise NotFoundError(f"Report {report_id} not found")
-        (rid, state, approved_at, report_tombstoned, released_to_portal, withdrawn_if_released, consent_holds,
-         superseded_by, order_id, patient_id, lineage_tombstoned) = row
+        (
+            rid,
+            state,
+            approved_at,
+            report_tombstoned,
+            released_to_portal,
+            withdrawn_if_released,
+            consent_holds,
+            superseded_by,
+            order_id,
+            patient_id,
+            lineage_tombstoned,
+        ) = row
         # Retraction is composed through the one-row reader every delivery-state gate uses (see `_read_retraction_row`), not read here.
         retracted = self._read_retraction_row(session, report_id) is not None
         released = state == "released"
-        withdrawn = bool(withdrawn_if_released) if released else bool(retracted or report_tombstoned or lineage_tombstoned)
+        withdrawn = (
+            bool(withdrawn_if_released) if released else bool(retracted or report_tombstoned or lineage_tombstoned)
+        )
         reasons: list[str] = []
         if not released:
             reasons.append(f"The report is not released (state: {state}).")
@@ -24320,6 +25103,7 @@ class DataAccess:
             "draft_marking_required": clinician_view == "draft",
             "reasons": reasons,
         }
+
     # ── INDIA-READINESS / DPDP: Data Principal requests, staff side (migration 0027) ──
 
     DPR_HANDLER_ROLE = "Legal and Privacy"
@@ -24366,7 +25150,9 @@ class DataAccess:
         details_builder=lambda params, result: {"kind": params.get("kind"), "due_days": params.get("due_days")},
     )
     @transactional
-    def set_data_principal_request_period(self, session: Session, kind: str, due_days: int, basis_note: str) -> dict[str, Any]:
+    def set_data_principal_request_period(
+        self, session: Session, kind: str, due_days: int, basis_note: str
+    ) -> dict[str, Any]:
         """Legal and Privacy or Administrator. Sets the period the organisation promises for one kind of request, as a NEW version (nothing is
         overwritten, and requests already recorded keep the due date they were given). A grievance period cannot exceed the Rule 14(3) ceiling
         of 90 days; other kinds are bounded by a 365-day sanity limit only. The note records who decided and on what basis."""
@@ -24395,7 +25181,9 @@ class DataAccess:
         details_builder=_portal_read_details("timelines"),
     )
     @transactional
-    def get_my_request_timelines(self, patient_session: "PatientSession", correlation_id: Optional[str] = None) -> list[dict[str, Any]]:
+    def get_my_request_timelines(
+        self, patient_session: "PatientSession", correlation_id: Optional[str] = None
+    ) -> list[dict[str, Any]]:
         """What the patient is told about HOW LONG each kind of request takes at their hospital (DPDP Rule 14: the period is published).
         Takes no patient identifier. Never shows the legal basis note (an internal record), only the period and, for a grievance, that the law
         allows at most 90 days."""
@@ -24432,8 +25220,18 @@ class DataAccess:
         if row is None:
             raise NotFoundError(BREACH_INCIDENT_NOT_FOUND)
         keys = (
-            "incident_id", "title", "summary", "incident_type", "occurred_at", "aware_at", "declared_by", "declared_at",
-            "incident_category", "affected_systems", "detected_at", "reporter_user_id",
+            "incident_id",
+            "title",
+            "summary",
+            "incident_type",
+            "occurred_at",
+            "aware_at",
+            "declared_by",
+            "declared_at",
+            "incident_category",
+            "affected_systems",
+            "detected_at",
+            "reporter_user_id",
         )
         out = dict(zip(keys, row))
         out["affected_systems"] = list(out["affected_systems"]) if out["affected_systems"] is not None else None
@@ -24447,7 +25245,18 @@ class DataAccess:
         )
         if row is None:
             raise NotFoundError(BREACH_REPORT_NOT_FOUND)
-        keys = ("report_id", "incident_id", "regime", "content", "content_sha256", "due_at", "due_basis", "in_force", "prepared_by", "prepared_at")
+        keys = (
+            "report_id",
+            "incident_id",
+            "regime",
+            "content",
+            "content_sha256",
+            "due_at",
+            "due_basis",
+            "in_force",
+            "prepared_by",
+            "prepared_at",
+        )
         out = dict(zip(keys, row))
         if isinstance(out["content"], str):
             out["content"] = json.loads(out["content"])
@@ -24459,7 +25268,17 @@ class DataAccess:
             "ORDER BY recorded_at, event_id",
             (org_id, report_id),
         )
-        return {r[0]: {"event": r[0], "actor_id": r[1], "recorded_at": r[2], "happened_at": r[3], "reference": r[4], "note": r[5]} for r in rows}
+        return {
+            r[0]: {
+                "event": r[0],
+                "actor_id": r[1],
+                "recorded_at": r[2],
+                "happened_at": r[3],
+                "reference": r[4],
+                "note": r[5],
+            }
+            for r in rows
+        }
 
     @staticmethod
     def _breach_due(regime: str, aware_at: Any) -> tuple[Optional[Any], str, bool]:
@@ -24479,12 +25298,26 @@ class DataAccess:
                 rule7,
             )
         label = "Rule 7(2)(a)" if regime == "dpdp_board_initial" else "Rule 7(1)"
-        return (None, f"DPDP Rules 2025, {label}: without delay" + ("" if rule7 else " (Rule 7 is not in force until 13 May 2027)"), rule7)
+        return (
+            None,
+            f"DPDP Rules 2025, {label}: without delay"
+            + ("" if rule7 else " (Rule 7 is not in force until 13 May 2027)"),
+            rule7,
+        )
 
-    def _breach_report_state(self, report: dict[str, Any], events: dict[str, dict[str, Any]], now: Any) -> dict[str, Any]:
+    def _breach_report_state(
+        self, report: dict[str, Any], events: dict[str, dict[str, Any]], now: Any
+    ) -> dict[str, Any]:
         state = (
-            "acknowledged" if "acknowledged" in events else "submitted" if "submitted" in events else "rejected" if "rejected" in events
-            else "approved" if "approved" in events else "prepared"
+            "acknowledged"
+            if "acknowledged" in events
+            else "submitted"
+            if "submitted" in events
+            else "rejected"
+            if "rejected" in events
+            else "approved"
+            if "approved" in events
+            else "prepared"
         )
         due = report["due_at"]
         submitted = events.get("submitted")
@@ -24501,7 +25334,9 @@ class DataAccess:
             "submitted_late": late,
             "seconds_until_due": None if due is None or submitted is not None else (due - now).total_seconds(),
             # INDIA PRIVACY: the same, in hours (e.g. what is left of the Board's 72 hours, Rule 7(2)(b)); None once submitted
-            "hours_left": None if due is None or submitted is not None else round((due - now).total_seconds() / 3600.0, 1),
+            "hours_left": None
+            if due is None or submitted is not None
+            else round((due - now).total_seconds() / 3600.0, 1),
             "content_sha256": report["content_sha256"],
             "prepared_by": report["prepared_by"],
             "prepared_at": report["prepared_at"],
@@ -24534,23 +25369,36 @@ class DataAccess:
         future): that moment starts the reporting clocks. This records a declaration; it does not decide that the event is a reportable incident
         or a personal-data breach. Returns the incident and what is due, and when."""
         self._require_any_role(session, self.BREACH_ROLES)
-        for label, value, limit in (("title", title, 200), ("summary", summary, 4000), ("incident_type", incident_type, 200)):
+        for label, value, limit in (
+            ("title", title, 200),
+            ("summary", summary, 4000),
+            ("incident_type", incident_type, 200),
+        ):
             _bound_text(value, label, limit)
             if not isinstance(value, str) or not value.strip():
                 raise BreachWorkflowError(f"{label} is required")
         now = self._clock.now()
         if incident_category is not None and incident_category not in BREACH_INCIDENT_CATEGORIES_UNCONFIRMED:
-            raise BreachWorkflowError("incident_category is not one of the listed categories (the list is a placeholder pending counsel)")
+            raise BreachWorkflowError(
+                "incident_category is not one of the listed categories (the list is a placeholder pending counsel)"
+            )
         if affected_systems is not None:
             if not isinstance(affected_systems, list) or len(affected_systems) > BREACH_AFFECTED_SYSTEMS_MAX:
-                raise BreachWorkflowError(f"affected_systems is a list of at most {BREACH_AFFECTED_SYSTEMS_MAX} system names")
+                raise BreachWorkflowError(
+                    f"affected_systems is a list of at most {BREACH_AFFECTED_SYSTEMS_MAX} system names"
+                )
             for name in affected_systems:
                 _bound_text(name, "affected_systems entry", 200)
                 if not isinstance(name, str) or not name.strip():
                     raise BreachWorkflowError("each affected system needs a name")
             affected_systems = [s.strip() for s in affected_systems]
         if reporter_user_id is not None:
-            if self._query_one("SELECT 1 FROM users WHERE org_id = %s AND user_id = %s", (session.org_id, reporter_user_id)) is None:
+            if (
+                self._query_one(
+                    "SELECT 1 FROM users WHERE org_id = %s AND user_id = %s", (session.org_id, reporter_user_id)
+                )
+                is None
+            ):
                 raise BreachWorkflowError("reporter_user_id is not a user of this organisation")
         for label, value in (("aware_at", aware_at), ("occurred_at", occurred_at), ("detected_at", detected_at)):
             if value is None and label != "aware_at":
@@ -24564,8 +25412,19 @@ class DataAccess:
             "INSERT INTO breach_incidents (org_id, incident_id, title, summary, incident_type, occurred_at, aware_at, declared_by, declared_at, "
             "incident_category, affected_systems, detected_at, reporter_user_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (
-                session.org_id, incident_id, title.strip(), summary.strip(), incident_type.strip(), occurred_at, aware_at, session.user_id, now,
-                incident_category, affected_systems, detected_at, reporter_user_id,
+                session.org_id,
+                incident_id,
+                title.strip(),
+                summary.strip(),
+                incident_type.strip(),
+                occurred_at,
+                aware_at,
+                session.user_id,
+                now,
+                incident_category,
+                affected_systems,
+                detected_at,
+                reporter_user_id,
             ),
         )
         deadlines = []
@@ -24583,7 +25442,9 @@ class DataAccess:
         denied_on=(NotFoundError,),
     )
     @transactional
-    def add_breach_evidence(self, session: Session, incident_id: uuid.UUID, description: str, sha256: str, location_ref: str) -> dict[str, Any]:
+    def add_breach_evidence(
+        self, session: Session, incident_id: uuid.UUID, description: str, sha256: str, location_ref: str
+    ) -> dict[str, Any]:
         """Attach a piece of evidence BY HASH: the SHA-256 of a file the organisation holds, where it is kept, and what it is. The file itself is
         never stored here, so this table cannot become a second copy of the incident's data."""
         self._require_any_role(session, self.BREACH_ROLES)
@@ -24598,7 +25459,16 @@ class DataAccess:
         self._execute(
             "INSERT INTO breach_evidence (org_id, evidence_id, incident_id, description, sha256, location_ref, recorded_by, recorded_at) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-            (session.org_id, evidence_id, incident_id, description.strip(), sha256, location_ref.strip(), session.user_id, now),
+            (
+                session.org_id,
+                evidence_id,
+                incident_id,
+                description.strip(),
+                sha256,
+                location_ref.strip(),
+                session.user_id,
+                now,
+            ),
         )
         return {"evidence_id": evidence_id, "incident_id": incident_id, "recorded_at": now}
 
@@ -24612,7 +25482,9 @@ class DataAccess:
         details_builder=lambda params, result: {"count": result.get("added") if isinstance(result, dict) else None},
     )
     @transactional
-    def record_breach_affected(self, session: Session, incident_id: uuid.UUID, patients: list[dict[str, Any]]) -> dict[str, Any]:
+    def record_breach_affected(
+        self, session: Session, incident_id: uuid.UUID, patients: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         """Record which patients are affected, each as `confirmed` or `possible` (the two groups `scripts.compliance.breach_impact` produces). A
         patient of another organisation is refused as a whole (nothing is recorded). Re-recording a patient changes nothing."""
         self._require_any_role(session, self.BREACH_ROLES)
@@ -24630,13 +25502,19 @@ class DataAccess:
             if entries.get(pid) != "confirmed":
                 entries[pid] = p["basis"]
         ids = list(entries)
-        found = {r[0] for r in self._query("SELECT patient_id FROM patients WHERE org_id = %s AND patient_id = ANY(%s)", (session.org_id, ids))}
+        found = {
+            r[0]
+            for r in self._query(
+                "SELECT patient_id FROM patients WHERE org_id = %s AND patient_id = ANY(%s)", (session.org_id, ids)
+            )
+        }
         if found != set(ids):
             raise NotFoundError("One or more patients were not found in this organisation")
         now, added = self._clock.now(), 0
         for pid, basis in entries.items():
             before = self._query_one(
-                "SELECT 1 FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s AND patient_id = %s", (session.org_id, incident_id, pid)
+                "SELECT 1 FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s AND patient_id = %s",
+                (session.org_id, incident_id, pid),
             )
             if before is None:
                 self._execute(
@@ -24652,10 +25530,15 @@ class DataAccess:
         requires_session=True,
         auditable=True,
         resource_id_from_result=lambda result: str(result["report_id"]) if isinstance(result, dict) else None,
-        details_builder=lambda params, result: {"incident_id": str(params.get("incident_id")), "regime": params.get("regime")},
+        details_builder=lambda params, result: {
+            "incident_id": str(params.get("incident_id")),
+            "regime": params.get("regime"),
+        },
     )
     @transactional
-    def prepare_breach_report(self, session: Session, incident_id: uuid.UUID, regime: str, content: dict[str, str]) -> dict[str, Any]:
+    def prepare_breach_report(
+        self, session: Session, incident_id: uuid.UUID, regime: str, content: dict[str, str]
+    ) -> dict[str, Any]:
         """Prepare a report of one regime for approval. Every field the Rule names is required (the DPDP regimes take exactly those fields); the
         CERT-In report needs the minimal set below and may carry further text fields, because the official form, not this table, governs it. The
         content is frozen with its SHA-256. Do not put patient identifiers in a report: the affected people are recorded separately."""
@@ -24684,10 +25567,30 @@ class DataAccess:
         self._execute(
             "INSERT INTO breach_reports (org_id, report_id, incident_id, regime, content, content_sha256, due_at, due_basis, in_force, "
             "  prepared_by, prepared_at) VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s)",
-            (session.org_id, report_id, incident_id, regime, canonical, digest, due, basis, in_force, session.user_id, now),
+            (
+                session.org_id,
+                report_id,
+                incident_id,
+                regime,
+                canonical,
+                digest,
+                due,
+                basis,
+                in_force,
+                session.user_id,
+                now,
+            ),
         )
-        return {"report_id": report_id, "incident_id": incident_id, "regime": regime, "state": "prepared", "content_sha256": digest,
-                "due_at": due, "due_basis": basis, "in_force": in_force}
+        return {
+            "report_id": report_id,
+            "incident_id": incident_id,
+            "regime": regime,
+            "state": "prepared",
+            "content_sha256": digest,
+            "due_at": due,
+            "due_basis": basis,
+            "in_force": in_force,
+        }
 
     @auditable(
         action="breach_report_decided",
@@ -24714,7 +25617,13 @@ class DataAccess:
         return self._record_breach_event(session, report_id, decision, None, None, note)
 
     def _record_breach_event(
-        self, session: Session, report_id: uuid.UUID, event: str, happened_at: Optional[Any], reference: Optional[str], note: str
+        self,
+        session: Session,
+        report_id: uuid.UUID,
+        event: str,
+        happened_at: Optional[Any],
+        reference: Optional[str],
+        note: str,
     ) -> dict[str, Any]:
         _bound_text(note, "note", 2000)
         _bound_text(reference, "reference", 200)
@@ -24733,14 +25642,30 @@ class DataAccess:
             self._execute(
                 "INSERT INTO breach_report_events (org_id, event_id, report_id, event, actor_id, recorded_at, happened_at, reference, note) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (session.org_id, event_id, report_id, event, session.user_id, now, happened, reference.strip() if reference else None, note.strip()),
+                (
+                    session.org_id,
+                    event_id,
+                    report_id,
+                    event,
+                    session.user_id,
+                    now,
+                    happened,
+                    reference.strip() if reference else None,
+                    note.strip(),
+                ),
             )
         except Exception as exc:
             if getattr(exc, "sqlstate", None) != "23505":
                 raise
             # lost a race with another request that recorded the same once-only event first (the partial UNIQUE index let exactly one through)
             raise BreachWorkflowError("this event has already been recorded for this report") from exc
-        return {"report_id": report_id, "event": event, "recorded_at": now, "happened_at": happened, "reference": reference}
+        return {
+            "report_id": report_id,
+            "event": event,
+            "recorded_at": now,
+            "happened_at": happened,
+            "reference": reference,
+        }
 
     @auditable(
         action="breach_report_submission_recorded",
@@ -24749,7 +25674,9 @@ class DataAccess:
         auditable=True,
         resource_id_param="report_id",
         denied_on=(NotFoundError,),
-        details_builder=lambda params, result: {"submitted_late": result.get("submitted_late") if isinstance(result, dict) else None},
+        details_builder=lambda params, result: {
+            "submitted_late": result.get("submitted_late") if isinstance(result, dict) else None
+        },
     )
     @transactional
     def record_breach_report_submission(
@@ -24805,7 +25732,13 @@ class DataAccess:
     )
     @transactional
     def record_breach_notice_delivery(
-        self, session: Session, incident_id: uuid.UUID, patient_id: uuid.UUID, outcome: str, channel: str, note: Optional[str] = None
+        self,
+        session: Session,
+        incident_id: uuid.UUID,
+        patient_id: uuid.UUID,
+        outcome: str,
+        channel: str,
+        note: Optional[str] = None,
     ) -> dict[str, Any]:
         """Record that the APPROVED notice reached (or could not reach) one affected patient, through `channel`. Needs an approved
         principal-notice report for the incident and the patient to be recorded as affected. The system delivers nothing."""
@@ -24825,9 +25758,13 @@ class DataAccess:
         )
         if notice is None:
             raise BreachWorkflowError("the notice to affected people must be prepared and approved first")
-        if self._query_one(
-            "SELECT 1 FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s AND patient_id = %s", (session.org_id, incident_id, patient_id)
-        ) is None:
+        if (
+            self._query_one(
+                "SELECT 1 FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s AND patient_id = %s",
+                (session.org_id, incident_id, patient_id),
+            )
+            is None
+        ):
             raise NotFoundError("That patient is not recorded as affected by this incident")
         if outcome == "delivered" and self._query_one(
             "SELECT 1 FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND patient_id = %s AND outcome = 'delivered'",
@@ -24839,7 +25776,18 @@ class DataAccess:
             self._execute(
                 "INSERT INTO breach_notice_deliveries (org_id, delivery_id, incident_id, patient_id, report_id, outcome, channel, recorded_by, recorded_at, note) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (session.org_id, delivery_id, incident_id, patient_id, notice[0], outcome, channel.strip(), session.user_id, now, note),
+                (
+                    session.org_id,
+                    delivery_id,
+                    incident_id,
+                    patient_id,
+                    notice[0],
+                    outcome,
+                    channel.strip(),
+                    session.user_id,
+                    now,
+                    note,
+                ),
             )
         except Exception as exc:
             if getattr(exc, "sqlstate", None) != "23505":
@@ -24863,7 +25811,8 @@ class DataAccess:
         reports = []
         by_regime: dict[str, dict[str, Any]] = {}
         for r in self._query(
-            "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id", (session.org_id, incident_id)
+            "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id",
+            (session.org_id, incident_id),
         ):
             rep = self._breach_report(session.org_id, r[0])
             st = self._breach_report_state(rep, self._breach_report_events(session.org_id, r[0]), now)
@@ -24893,11 +25842,13 @@ class DataAccess:
         counts = {
             b: n
             for b, n in self._query(
-                "SELECT basis, count(*) FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s GROUP BY basis", (session.org_id, incident_id)
+                "SELECT basis, count(*) FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s GROUP BY basis",
+                (session.org_id, incident_id),
             )
         }
         delivered = self._query_one(
-            "SELECT count(*) FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'", (session.org_id, incident_id)
+            "SELECT count(*) FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'",
+            (session.org_id, incident_id),
         )[0]
         evidence = self._query(
             "SELECT evidence_id, description, sha256, location_ref, recorded_by, recorded_at FROM breach_evidence WHERE org_id = %s AND incident_id = %s "
@@ -24909,9 +25860,21 @@ class DataAccess:
             "obligations": obligations,
             "reports": reports,
             "evidence": [
-                {"evidence_id": e[0], "description": e[1], "sha256": e[2], "location_ref": e[3], "recorded_by": e[4], "recorded_at": e[5]} for e in evidence
+                {
+                    "evidence_id": e[0],
+                    "description": e[1],
+                    "sha256": e[2],
+                    "location_ref": e[3],
+                    "recorded_by": e[4],
+                    "recorded_at": e[5],
+                }
+                for e in evidence
             ],
-            "affected": {"confirmed": int(counts.get("confirmed", 0)), "possible": int(counts.get("possible", 0)), "notified": int(delivered)},
+            "affected": {
+                "confirmed": int(counts.get("confirmed", 0)),
+                "possible": int(counts.get("possible", 0)),
+                "notified": int(delivered),
+            },
         }
 
     @auditable(
@@ -24927,7 +25890,17 @@ class DataAccess:
             "SELECT incident_id, title, incident_type, aware_at, declared_at, incident_category FROM breach_incidents WHERE org_id = %s ORDER BY aware_at DESC, incident_id",
             (session.org_id,),
         )
-        return [{"incident_id": r[0], "title": r[1], "incident_type": r[2], "aware_at": r[3], "declared_at": r[4], "incident_category": r[5]} for r in rows]
+        return [
+            {
+                "incident_id": r[0],
+                "title": r[1],
+                "incident_type": r[2],
+                "aware_at": r[3],
+                "declared_at": r[4],
+                "incident_category": r[5],
+            }
+            for r in rows
+        ]
 
     @staticmethod
     def _idempotency_seconds(env: str, default: int) -> int:
@@ -24998,7 +25971,15 @@ class DataAccess:
         self._execute(
             "UPDATE idempotency_keys SET state = 'done', status_code = %s, response = %s::jsonb, completed_at = %s "
             "WHERE org_id = %s AND user_id = %s AND route = %s AND key_hash = %s AND state = 'in_progress'",
-            (status_code, json.dumps(response, default=str), self._clock.now(), session.org_id, session.user_id, route, key_hash),
+            (
+                status_code,
+                json.dumps(response, default=str),
+                self._clock.now(),
+                session.org_id,
+                session.user_id,
+                route,
+                key_hash,
+            ),
         )
 
     @auditable(
@@ -25024,7 +26005,11 @@ class DataAccess:
                 within_hours = float(raw) if raw else float(BREACH_WARN_HOURS_DEFAULT)
             except ValueError:
                 raise BreachWorkflowError(f"{BREACH_WARN_HOURS_ENV} is not a number") from None
-        if isinstance(within_hours, bool) or not isinstance(within_hours, (int, float)) or not 0 < within_hours <= BREACH_WARN_HOURS_MAX:
+        if (
+            isinstance(within_hours, bool)
+            or not isinstance(within_hours, (int, float))
+            or not 0 < within_hours <= BREACH_WARN_HOURS_MAX
+        ):
             raise BreachWorkflowError(f"within_hours is more than 0 and at most {BREACH_WARN_HOURS_MAX}")
         return float(within_hours)
 
@@ -25045,15 +26030,19 @@ class DataAccess:
         limit = now + _datetime.timedelta(hours=window)
         items: list[dict[str, Any]] = []
         for (incident_id,) in self._query(
-            "SELECT incident_id FROM breach_incidents WHERE org_id = %s ORDER BY aware_at DESC, incident_id LIMIT 500", (session.org_id,)
+            "SELECT incident_id FROM breach_incidents WHERE org_id = %s ORDER BY aware_at DESC, incident_id LIMIT 500",
+            (session.org_id,),
         ):
             incident = self._breach_incident(session.org_id, incident_id)
             by_regime: dict[str, dict[str, Any]] = {}
             for r in self._query(
-                "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id", (session.org_id, incident_id)
+                "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id",
+                (session.org_id, incident_id),
             ):
                 rep = self._breach_report(session.org_id, r[0])
-                by_regime[rep["regime"]] = self._breach_report_state(rep, self._breach_report_events(session.org_id, r[0]), now)
+                by_regime[rep["regime"]] = self._breach_report_state(
+                    rep, self._breach_report_events(session.org_id, r[0]), now
+                )
             for regime in BREACH_REGIMES:
                 due, basis, in_force = self._breach_due(regime, incident["aware_at"])
                 if due is None or not in_force:
@@ -25082,7 +26071,9 @@ class DataAccess:
         resource_id_param="incident_id",
         denied_on=(NotFoundError,),
     )
-    def export_breach_evidence_bundle(self, session: Session, incident_id: uuid.UUID, *, signer: Any = None) -> dict[str, Any]:
+    def export_breach_evidence_bundle(
+        self, session: Session, incident_id: uuid.UUID, *, signer: Any = None
+    ) -> dict[str, Any]:
         """BE-011. Everything recorded about one incident, in one document a person can hand to counsel or a regulator: the incident and its
         structured fields, each obligation and where it stands, each report with its content and its events, the evidence (hashes and locations),
         and the COUNTS of affected and notified people (never a name). `sha256` is the SHA-256 of the canonical JSON of `bundle`, so a copy can be
@@ -25092,18 +26083,28 @@ class DataAccess:
         now = self._clock.now()
         reports = []
         for r in self._query(
-            "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id", (session.org_id, incident_id)
+            "SELECT report_id FROM breach_reports WHERE org_id = %s AND incident_id = %s ORDER BY prepared_at, report_id",
+            (session.org_id, incident_id),
         ):
             rep = self._breach_report(session.org_id, r[0])
             events = self._breach_report_events(session.org_id, r[0])
-            reports.append({**rep, "state": self._breach_report_state(rep, events, now), "events": sorted(events.values(), key=lambda e: e["recorded_at"])})
+            reports.append(
+                {
+                    **rep,
+                    "state": self._breach_report_state(rep, events, now),
+                    "events": sorted(events.values(), key=lambda e: e["recorded_at"]),
+                }
+            )
         obligations = []
         for regime in BREACH_REGIMES:
             due, basis, in_force = self._breach_due(regime, incident["aware_at"])
             mine = [r for r in reports if r["regime"] == regime]
             obligations.append(
                 {
-                    "regime": regime, "in_force": in_force, "due_at": due, "due_basis": basis,
+                    "regime": regime,
+                    "in_force": in_force,
+                    "due_at": due,
+                    "due_basis": basis,
                     "state": mine[-1]["state"]["state"] if mine else "not_prepared",
                 }
             )
@@ -25112,11 +26113,16 @@ class DataAccess:
             "ORDER BY recorded_at, evidence_id",
             (session.org_id, incident_id),
         )
-        counts = {b: n for b, n in self._query(
-            "SELECT basis, count(*) FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s GROUP BY basis", (session.org_id, incident_id)
-        )}
+        counts = {
+            b: n
+            for b, n in self._query(
+                "SELECT basis, count(*) FROM breach_affected_persons WHERE org_id = %s AND incident_id = %s GROUP BY basis",
+                (session.org_id, incident_id),
+            )
+        }
         delivered = self._query_one(
-            "SELECT count(*) FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'", (session.org_id, incident_id)
+            "SELECT count(*) FROM breach_notice_deliveries WHERE org_id = %s AND incident_id = %s AND outcome = 'delivered'",
+            (session.org_id, incident_id),
         )[0]
         bundle = {
             "bundle_version": BREACH_BUNDLE_VERSION,
@@ -25127,12 +26133,26 @@ class DataAccess:
             "obligations": obligations,
             "reports": reports,
             "evidence": [
-                {"evidence_id": e[0], "description": e[1], "sha256": e[2], "location_ref": e[3], "recorded_by": e[4], "recorded_at": e[5]} for e in evidence
+                {
+                    "evidence_id": e[0],
+                    "description": e[1],
+                    "sha256": e[2],
+                    "location_ref": e[3],
+                    "recorded_by": e[4],
+                    "recorded_at": e[5],
+                }
+                for e in evidence
             ],
-            "affected": {"confirmed": int(counts.get("confirmed", 0)), "possible": int(counts.get("possible", 0)), "notified": int(delivered)},
+            "affected": {
+                "confirmed": int(counts.get("confirmed", 0)),
+                "possible": int(counts.get("possible", 0)),
+                "notified": int(delivered),
+            },
         }
         canonical = json.dumps(bundle, sort_keys=True, separators=(",", ":"), default=str, ensure_ascii=False)
-        from clinical import bundle_signing  # the interface only: no signer is ever constructed here, so the route's bundle stays unsigned
+        from clinical import (
+            bundle_signing,
+        )  # the interface only: no signer is ever constructed here, so the route's bundle stays unsigned
 
         return bundle_signing.apply(
             {
@@ -25183,8 +26203,16 @@ class DataAccess:
             "submitted_by_user, due_by, order_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (org_id, request_id, patient_id, kind, channel, details, now, user_id, due_by, order_id),
         )
-        return {"request_id": request_id, "patient_id": patient_id, "kind": kind, "channel": channel, "submitted_at": now,
-                "due_by": due_by, "status": "submitted", "order_id": order_id}
+        return {
+            "request_id": request_id,
+            "patient_id": patient_id,
+            "kind": kind,
+            "channel": channel,
+            "submitted_at": now,
+            "due_by": due_by,
+            "status": "submitted",
+            "order_id": order_id,
+        }
 
     def _dpr_rows(
         self, org_id: uuid.UUID, patient_id: Optional[uuid.UUID], request_id: Optional[uuid.UUID]
@@ -25313,7 +26341,9 @@ class DataAccess:
                 return row[0]
         return None
 
-    def _guardian_gate(self, org_id: uuid.UUID, patient_id: uuid.UUID, scope: Optional[str], now: Any) -> Optional[uuid.UUID]:
+    def _guardian_gate(
+        self, org_id: uuid.UUID, patient_id: uuid.UUID, scope: Optional[str], now: Any
+    ) -> Optional[uuid.UUID]:
         """The authorisation backing a minor's act, or None for an adult / a policy that does not require one. Raises
         `GuardianConsentRequired` in `enforce` mode when a minor has no valid authorisation for `scope` (None = any scope)."""
         policy = self._guardian_policy(org_id)
@@ -25332,7 +26362,9 @@ class DataAccess:
         resource_type="guardian_policy",
         requires_session=True,
         auditable=True,
-        resource_id_from_result=lambda result: str(result["policy_id"]) if isinstance(result, dict) and result.get("policy_id") else None,
+        resource_id_from_result=lambda result: (
+            str(result["policy_id"]) if isinstance(result, dict) and result.get("policy_id") else None
+        ),
     )
     def get_guardian_consent_policy(self, session: Session) -> dict[str, Any]:
         """The organisation's CURRENT guardian-consent policy (the defaults, flagged `is_default`, until one is set)."""
@@ -25381,16 +26413,22 @@ class DataAccess:
             raise GuardianConsentError(f"accepted_methods must be at most {GUARDIAN_MAX_METHODS} distinct codes")
         for code in methods:
             if not isinstance(code, str) or not GUARDIAN_METHOD_PATTERN.match(code):
-                raise GuardianConsentError("each accepted method is a short lower-case code (letters, digits, underscore)")
+                raise GuardianConsentError(
+                    "each accepted method is a short lower-case code (letters, digits, underscore)"
+                )
         if authorisation_valid_days is not None and (
-            isinstance(authorisation_valid_days, bool) or not isinstance(authorisation_valid_days, int) or not 1 <= authorisation_valid_days <= 3650
+            isinstance(authorisation_valid_days, bool)
+            or not isinstance(authorisation_valid_days, int)
+            or not 1 <= authorisation_valid_days <= 3650
         ):
             raise GuardianConsentError("authorisation_valid_days must be empty or a whole number from 1 to 3650")
         note = legal_basis_note if isinstance(legal_basis_note, str) else ""
         _bound_text(note, "legal_basis_note", 2000)
         relaxed = mode != "enforce" or not verification_required or not require_separate_verifier
         if relaxed and not note.strip():
-            raise GuardianConsentError("Relaxing the default policy needs a legal_basis_note recording whose advice it follows.")
+            raise GuardianConsentError(
+                "Relaxing the default policy needs a legal_basis_note recording whose advice it follows."
+            )
         policy_id = uuid.uuid4()
         self._execute(
             "INSERT INTO guardian_consent_policy_versions (org_id, policy_id, mode, age_of_majority, verification_required, accepted_methods, "
@@ -25406,7 +26444,10 @@ class DataAccess:
         requires_session=True,
         auditable=True,
         resource_id_from_result=lambda result: str(result["guardian_id"]) if isinstance(result, dict) else None,
-        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "relationship": params.get("relationship")},
+        details_builder=lambda params, result: {
+            "patient_id": str(params.get("patient_id")),
+            "relationship": params.get("relationship"),
+        },
     )
     @transactional
     def record_guardian(
@@ -25429,13 +26470,28 @@ class DataAccess:
         for label, value in (("contact", contact), ("identity_evidence_ref", identity_evidence_ref)):
             if value is not None:
                 _bound_text(value, label, 200)
-        if self._query_one("SELECT 1 FROM patients WHERE patient_id = %s AND org_id = %s", (patient_id, session.org_id)) is None:
+        if (
+            self._query_one(
+                "SELECT 1 FROM patients WHERE patient_id = %s AND org_id = %s", (patient_id, session.org_id)
+            )
+            is None
+        ):
             raise NotFoundError(f"Patient {patient_id} not found")
         guardian_id, now = uuid.uuid4(), self._clock.now()
         self._execute(
             "INSERT INTO guardians (org_id, guardian_id, patient_id, full_name, relationship, contact, identity_evidence_ref, recorded_by, "
             "  recorded_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            (session.org_id, guardian_id, patient_id, full_name.strip(), relationship, contact, identity_evidence_ref, session.user_id, now),
+            (
+                session.org_id,
+                guardian_id,
+                patient_id,
+                full_name.strip(),
+                relationship,
+                contact,
+                identity_evidence_ref,
+                session.user_id,
+                now,
+            ),
         )
         return {"guardian_id": guardian_id, "patient_id": patient_id, "relationship": relationship, "recorded_at": now}
 
@@ -25445,7 +26501,11 @@ class DataAccess:
         requires_session=True,
         auditable=True,
         resource_id_from_result=lambda result: str(result["authorisation_id"]) if isinstance(result, dict) else None,
-        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "scope": params.get("scope"), "method": params.get("method")},
+        details_builder=lambda params, result: {
+            "patient_id": str(params.get("patient_id")),
+            "scope": params.get("scope"),
+            "method": params.get("method"),
+        },
     )
     @transactional
     def record_guardian_authorisation(
@@ -25467,7 +26527,8 @@ class DataAccess:
         if not isinstance(method, str) or not GUARDIAN_METHOD_PATTERN.match(method):
             raise GuardianConsentError("method is a short lower-case code (letters, digits, underscore)")
         guardian = self._query_one(
-            "SELECT 1 FROM guardians WHERE guardian_id = %s AND patient_id = %s AND org_id = %s", (guardian_id, patient_id, session.org_id)
+            "SELECT 1 FROM guardians WHERE guardian_id = %s AND patient_id = %s AND org_id = %s",
+            (guardian_id, patient_id, session.org_id),
         )
         if guardian is None:
             raise NotFoundError("Guardian not found for this patient")
@@ -25485,9 +26546,24 @@ class DataAccess:
         self._execute(
             "INSERT INTO guardian_authorisations (org_id, authorisation_id, patient_id, guardian_id, scope, method, valid_until, recorded_by, "
             "  recorded_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            (session.org_id, authorisation_id, patient_id, guardian_id, scope, method, valid_until, session.user_id, now),
+            (
+                session.org_id,
+                authorisation_id,
+                patient_id,
+                guardian_id,
+                scope,
+                method,
+                valid_until,
+                session.user_id,
+                now,
+            ),
         )
-        return {"authorisation_id": authorisation_id, "patient_id": patient_id, "status": "pending", "valid_until": valid_until}
+        return {
+            "authorisation_id": authorisation_id,
+            "patient_id": patient_id,
+            "status": "pending",
+            "valid_until": valid_until,
+        }
 
     def _authorisation_for_update(self, org_id: uuid.UUID, authorisation_id: uuid.UUID) -> tuple:
         # No row lock: the request role holds no UPDATE on these append-only tables (a locking read would be refused), and the partial UNIQUE
@@ -25538,9 +26614,13 @@ class DataAccess:
         if row[5] is not None or row[6]:
             raise GuardianConsentError("This authorisation has already been judged or withdrawn.")
         if policy["require_separate_verifier"] and row[4] == session.user_id:
-            raise GuardianConsentError("An authorisation must be verified by a different person than the one who recorded it.")
+            raise GuardianConsentError(
+                "An authorisation must be verified by a different person than the one who recorded it."
+            )
         if outcome == "verified" and policy["verification_required"] and row[2] not in policy["accepted_methods"]:
-            raise GuardianConsentError("The method this authorisation was put forward under is not accepted by the organisation's policy.")
+            raise GuardianConsentError(
+                "The method this authorisation was put forward under is not accepted by the organisation's policy."
+            )
         try:
             self._execute(
                 "INSERT INTO guardian_authorisation_events (org_id, authorisation_id, event, actor_id, recorded_at, verification_ref, note) "
@@ -25565,7 +26645,9 @@ class DataAccess:
         },
     )
     @transactional
-    def withdraw_guardian_authorisation(self, session: Session, authorisation_id: uuid.UUID, reason: str) -> dict[str, Any]:
+    def withdraw_guardian_authorisation(
+        self, session: Session, authorisation_id: uuid.UUID, reason: str
+    ) -> dict[str, Any]:
         """Orderer, Administrator or Legal and Privacy. The guardian withdraws, or the organisation ends, an authorisation. Every ACTIVE
         consent that rests on it is withdrawn in the same transaction (the consents stay as history); work already done is not undone (what
         withdrawal means for orders in flight is the open product ruling `withdraw_consent` documents)."""
@@ -25611,7 +26693,14 @@ class DataAccess:
         now = self._clock.now()
         minor = self._patient_is_minor(session.org_id, patient_id, now, policy["age_of_majority"])
         guardians = [
-            {"guardian_id": r[0], "full_name": r[1], "relationship": r[2], "contact": r[3], "identity_evidence_ref": r[4], "recorded_at": r[5]}
+            {
+                "guardian_id": r[0],
+                "full_name": r[1],
+                "relationship": r[2],
+                "contact": r[3],
+                "identity_evidence_ref": r[4],
+                "recorded_at": r[5],
+            }
             for r in self._query(
                 "SELECT guardian_id, full_name, relationship, contact, identity_evidence_ref, recorded_at FROM guardians "
                 "WHERE org_id = %s AND patient_id = %s ORDER BY recorded_at, guardian_id",
@@ -25665,10 +26754,15 @@ class DataAccess:
         auditable=True,
         resource_id_from_result=lambda result: str(result["patient_login_id"]) if isinstance(result, dict) else None,
         # DATA-14: the address is a personal identifier and is not written to the append-only log
-        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "guardian_id": str(params.get("guardian_id"))},
+        details_builder=lambda params, result: {
+            "patient_id": str(params.get("patient_id")),
+            "guardian_id": str(params.get("guardian_id")),
+        },
     )
     @transactional
-    def create_guardian_portal_login(self, session: Session, patient_id: uuid.UUID, guardian_id: uuid.UUID, email: str) -> dict[str, Any]:
+    def create_guardian_portal_login(
+        self, session: Session, patient_id: uuid.UUID, guardian_id: uuid.UUID, email: str
+    ) -> dict[str, Any]:
         """INDIA PRIVACY (migration 0060; DPDP Rules 2025, Rule 10). Administrator. A portal login a parent or lawful guardian uses FOR A
         CHILD: only for a guardian of THIS patient who holds a VERIFIED, unwithdrawn and unexpired authorisation, and only while the patient
         is under 18. The login has no usable password: the guardian signs in with Google or Microsoft (the verified address), or an
@@ -25681,18 +26775,25 @@ class DataAccess:
         if not re.fullmatch(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]+", address) or len(address) > 320:
             raise GuardianConsentError("Enter the guardian's e-mail address.")
         guardian = self._query_one(
-            "SELECT 1 FROM guardians WHERE guardian_id = %s AND patient_id = %s AND org_id = %s", (guardian_id, patient_id, session.org_id)
+            "SELECT 1 FROM guardians WHERE guardian_id = %s AND patient_id = %s AND org_id = %s",
+            (guardian_id, patient_id, session.org_id),
         )
         if guardian is None:
             raise NotFoundError("Guardian not found for this patient")
-        if self._query_one(
-            "SELECT 1 FROM patient_logins WHERE org_id = %s AND guardian_id = %s", (session.org_id, guardian_id)
-        ) is not None:
+        if (
+            self._query_one(
+                "SELECT 1 FROM patient_logins WHERE org_id = %s AND guardian_id = %s", (session.org_id, guardian_id)
+            )
+            is not None
+        ):
             raise GuardianConsentError("This guardian already has a portal login for this patient.")
-        if self._query_one(
-            "SELECT 1 FROM patient_logins WHERE org_id = %s AND patient_id = %s AND lower(btrim(email)) = lower(%s)",
-            (session.org_id, patient_id, address),
-        ) is not None:
+        if (
+            self._query_one(
+                "SELECT 1 FROM patient_logins WHERE org_id = %s AND patient_id = %s AND lower(btrim(email)) = lower(%s)",
+                (session.org_id, patient_id, address),
+            )
+            is not None
+        ):
             raise GuardianConsentError("That e-mail address is already used to sign in for this patient.")
         patient_login_id, now = uuid.uuid4(), self._clock.now()
         self._execute(
@@ -25743,7 +26844,10 @@ class DataAccess:
         auditable=True,
         reason="DPDP: a request a Data Principal made through staff (phone, desk, letter) is recorded with who recorded it",
         resource_id_from_result=lambda result: str(result["request_id"]) if isinstance(result, dict) else None,
-        details_builder=lambda params, result: {"patient_id": str(params.get("patient_id")), "kind": params.get("kind")},
+        details_builder=lambda params, result: {
+            "patient_id": str(params.get("patient_id")),
+            "kind": params.get("kind"),
+        },
     )
     @transactional
     def record_data_principal_request(
@@ -25759,10 +26863,16 @@ class DataAccess:
         action="data_principal_requests_read",
         resource_type="data_principal_request",
         requires_session=True,
-        resource_id_from_result=lambda result: None,  # a list or trail: no single resource (INDIA-READINESS audit coverage)
+        resource_id_from_result=lambda result: (
+            None
+        ),  # a list or trail: no single resource (INDIA-READINESS audit coverage)
     )
     def list_data_principal_requests(
-        self, session: Session, open_only: bool = False, overdue_only: bool = False, patient_id: Optional[uuid.UUID] = None
+        self,
+        session: Session,
+        open_only: bool = False,
+        overdue_only: bool = False,
+        patient_id: Optional[uuid.UUID] = None,
     ) -> list[dict[str, Any]]:
         """Every request in the organisation (optionally one patient's), with its derived status, overdue flag and history."""
         self._require_any_role(session, (self.DPR_HANDLER_ROLE, "Administrator", "Auditor"))
@@ -25783,7 +26893,9 @@ class DataAccess:
         requires_session=True,
         resource_id_from_result=lambda result: None,  # a list: no single resource
     )
-    def get_data_principal_request_inbox(self, session: Session, kind: str = DATA_PRINCIPAL_ORDER_KIND) -> dict[str, Any]:
+    def get_data_principal_request_inbox(
+        self, session: Session, kind: str = DATA_PRINCIPAL_ORDER_KIND
+    ) -> dict[str, Any]:
         """The staff worklist that tells the people who handle requests that something is waiting: the open requests of one `kind`
         (default: patient cancel requests), oldest-due first, each with the reasons it needs attention (`unacknowledged`, `overdue`,
         `due_soon`, `order_already_cancelled`) and the counts. PULL-based: it sends nothing to anyone, and acts on nothing (the order is
@@ -25792,12 +26904,17 @@ class DataAccess:
         if kind not in DATA_PRINCIPAL_REQUEST_KINDS:
             raise ValueError(f"kind must be one of {', '.join(DATA_PRINCIPAL_REQUEST_KINDS)}")
         now = self._clock.now()
-        open_rows = [r for r in self._dpr_rows(session.org_id, None, None) if r["kind"] == kind and r["status"] in ("submitted", "acknowledged")]
+        open_rows = [
+            r
+            for r in self._dpr_rows(session.org_id, None, None)
+            if r["kind"] == kind and r["status"] in ("submitted", "acknowledged")
+        ]
         order_ids = [r["order_id"] for r in open_rows if r["order_id"] is not None]
         order_cancelled: dict[Any, bool] = {}
         if order_ids:
             for oid, state, cancelled_at in self._query(
-                "SELECT order_id, state, cancelled_at FROM orders WHERE org_id = %s AND order_id = ANY(%s)", (session.org_id, order_ids)
+                "SELECT order_id, state, cancelled_at FROM orders WHERE org_id = %s AND order_id = ANY(%s)",
+                (session.org_id, order_ids),
             ):
                 order_cancelled[oid] = state == "cancelled" or cancelled_at is not None
         soon = _datetime.timedelta(days=self.DPR_INBOX_DUE_SOON_DAYS)
@@ -25846,10 +26963,15 @@ class DataAccess:
         requires_session=True,
         auditable=True,
         reason="DPDP: who acknowledged, resolved or rejected a Data Principal's request, when and why is the record",
-        details_builder=lambda params, result: {"request_id": str(params.get("request_id")), "event": params.get("event")},
+        details_builder=lambda params, result: {
+            "request_id": str(params.get("request_id")),
+            "event": params.get("event"),
+        },
     )
     @transactional
-    def record_data_principal_request_event(self, session: Session, request_id: uuid.UUID, event: str, note: str) -> dict[str, Any]:
+    def record_data_principal_request_event(
+        self, session: Session, request_id: uuid.UUID, event: str, note: str
+    ) -> dict[str, Any]:
         """Acknowledge, resolve or reject a request. Legal and Privacy only. A request is acknowledged at most once and closed (resolved
         or rejected) exactly once; the note is shown to the patient, so write it for them. Resolving a request does NOT perform the
         act asked for (erasure, correction, withdrawal): do that through its own path first, then record the outcome here."""
@@ -25861,7 +26983,9 @@ class DataAccess:
         if len(note.strip()) > DATA_PRINCIPAL_REQUEST_TEXT_MAX:
             raise ValueError(f"The note is longer than {DATA_PRINCIPAL_REQUEST_TEXT_MAX} characters.")
         # serialise acts on one request without UPDATE privilege on the immutable row
-        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"dpr:{session.org_id}:{request_id}",))
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"dpr:{session.org_id}:{request_id}",)
+        )
         current = self._dpr_rows(session.org_id, None, request_id)
         if not current:
             raise NotFoundError(f"Data principal request {request_id} not found")
@@ -25874,7 +26998,8 @@ class DataAccess:
             # Resolving says the patient's ask was carried out. For an order cancellation that is true only once the order IS cancelled
             # (through the staff route); otherwise the patient would be told it was done while the order was still going ahead.
             cancelled = self._query_one(
-                "SELECT cancelled_at FROM orders WHERE org_id = %s AND order_id = %s", (session.org_id, current[0]["order_id"])
+                "SELECT cancelled_at FROM orders WHERE org_id = %s AND order_id = %s",
+                (session.org_id, current[0]["order_id"]),
             )
             if cancelled is None or cancelled[0] is None:
                 raise DataPrincipalRequestError(
@@ -25901,7 +27026,14 @@ class DataAccess:
         )
         if row is None:
             return None
-        return {"name": row[0], "title": row[1], "email": row[2], "phone": row[3], "address": row[4], "updated_at": row[5]}
+        return {
+            "name": row[0],
+            "title": row[1],
+            "email": row[2],
+            "phone": row[3],
+            "address": row[4],
+            "updated_at": row[5],
+        }
 
     @auditable(
         action="data_contact_read",
@@ -25930,11 +27062,20 @@ class DataAccess:
         requires_session=True,
         resource_id_from_result=lambda result: None,
         # the contact is a member of staff's business contact (published on purpose); the audit row records only that it changed
-        details_builder=lambda params, result: {"phone_given": params.get("phone") is not None, "address_given": params.get("address") is not None},
+        details_builder=lambda params, result: {
+            "phone_given": params.get("phone") is not None,
+            "address_given": params.get("address") is not None,
+        },
     )
     @transactional
     def set_data_contact(
-        self, session: Session, name: str, title: str, email: str, phone: Optional[str] = None, address: Optional[str] = None
+        self,
+        session: Session,
+        name: str,
+        title: str,
+        email: str,
+        phone: Optional[str] = None,
+        address: Optional[str] = None,
     ) -> dict[str, Any]:
         """Administrator. Publish a new version of the data contact (Rule 9: the business contact information of a person able to answer
         questions about the processing of personal data). Nothing is overwritten: the earlier versions stay readable."""
@@ -25981,14 +27122,16 @@ class DataAccess:
         """The erasure just written or changed in this transaction (it exists: the caller wrote it), as the staff view. Raises nothing of
         its own, so no refusal can follow the write (a refusal after a write would be committed by `transactional`)."""
         rows = self._query(
-            "SELECT " + self._ERASURE_COLUMNS + " FROM patient_erasures WHERE org_id = %s AND erasure_id = %s", (org_id, erasure_id)
+            "SELECT " + self._ERASURE_COLUMNS + " FROM patient_erasures WHERE org_id = %s AND erasure_id = %s",
+            (org_id, erasure_id),
         )
         return self._erasure_row_view(rows[0]) if rows else {"erasure_id": erasure_id}
 
     def _patient_restriction(self, org_id: uuid.UUID, patient_id: uuid.UUID) -> Optional[str]:
         """'erasure_scheduled' or 'erased' while an erasure is in force for the patient (migration 0060), else None."""
         row = self._query_one(
-            "SELECT completed_at FROM patient_erasures WHERE org_id = %s AND patient_id = %s AND cancelled_at IS NULL", (org_id, patient_id)
+            "SELECT completed_at FROM patient_erasures WHERE org_id = %s AND patient_id = %s AND cancelled_at IS NULL",
+            (org_id, patient_id),
         )
         if row is None:
             return None
@@ -26027,7 +27170,9 @@ class DataAccess:
         _bound_text(note, "note", 2000)
         if not isinstance(note, str) or not note.strip():
             raise DataPrincipalRequestError("A note is required.")
-        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"dpr:{session.org_id}:{request_id}",))
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"dpr:{session.org_id}:{request_id}",)
+        )
         current = self._dpr_rows(session.org_id, None, request_id)
         if not current:
             raise NotFoundError(f"Data principal request {request_id} not found")
@@ -26044,7 +27189,8 @@ class DataAccess:
         on_file = [
             patient_privacy_notices.plain_address(r[0])
             for r in self._query(
-                "SELECT email FROM patient_logins WHERE org_id = %s AND patient_id = %s AND NOT disabled", (session.org_id, patient_id)
+                "SELECT email FROM patient_logins WHERE org_id = %s AND patient_id = %s AND NOT disabled",
+                (session.org_id, patient_id),
             )
         ]
         addresses = sorted({a for a in on_file if a is not None})
@@ -26053,7 +27199,17 @@ class DataAccess:
         self._execute(
             "INSERT INTO patient_erasures (org_id, erasure_id, patient_id, request_id, approved_by, approved_at, approval_note, "
             "  delete_after, warning_emailed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (session.org_id, erasure_id, patient_id, request_id, session.user_id, now, note.strip(), delete_after, emailed),
+            (
+                session.org_id,
+                erasure_id,
+                patient_id,
+                request_id,
+                session.user_id,
+                now,
+                note.strip(),
+                delete_after,
+                emailed,
+            ),
         )
         if dpr["status"] == "submitted":
             self._execute(
@@ -26069,7 +27225,9 @@ class DataAccess:
                 self._data_contact_current(session.org_id),
             )  # fmt: skip
             messages = [(a, subject, body) for a in addresses]
-            _defer_until_committed(self, lambda: patient_privacy_notices.send(patient_privacy_notices.ERASURE_WARNING, messages))
+            _defer_until_committed(
+                self, lambda: patient_privacy_notices.send(patient_privacy_notices.ERASURE_WARNING, messages)
+            )
         return self._erasure_after_write(session.org_id, erasure_id)
 
     @auditable(
@@ -26089,7 +27247,9 @@ class DataAccess:
         if not isinstance(reason, str) or not reason.strip():
             raise DataPrincipalRequestError("A reason is required.")
         row = self._query_one(
-            "SELECT " + self._ERASURE_COLUMNS + " FROM patient_erasures WHERE org_id = %s AND erasure_id = %s FOR UPDATE",
+            "SELECT "
+            + self._ERASURE_COLUMNS
+            + " FROM patient_erasures WHERE org_id = %s AND erasure_id = %s FOR UPDATE",
             (session.org_id, erasure_id),
         )
         if row is None:
@@ -26121,7 +27281,9 @@ class DataAccess:
         return [
             self._erasure_row_view(r)
             for r in self._query(
-                "SELECT " + self._ERASURE_COLUMNS + " FROM patient_erasures WHERE org_id = %s ORDER BY approved_at DESC, erasure_id",
+                "SELECT "
+                + self._ERASURE_COLUMNS
+                + " FROM patient_erasures WHERE org_id = %s ORDER BY approved_at DESC, erasure_id",
                 (session.org_id,),
             )
         ]
@@ -26131,7 +27293,9 @@ class DataAccess:
         resource_type="patient_erasure",
         requires_session=True,
         resource_id_from_result=lambda result: None,
-        details_builder=lambda params, result: {"completed": result.get("completed") if isinstance(result, dict) else None},
+        details_builder=lambda params, result: {
+            "completed": result.get("completed") if isinstance(result, dict) else None
+        },
     )
     @transactional
     def run_due_erasures(self, session: Session) -> dict[str, Any]:
@@ -26180,17 +27344,19 @@ class DataAccess:
         )
         contact = self._data_contact_current(session.org_id)
         contact_text = (
-            f"{contact['name']}, {contact['title']}. Email: {contact['email']}" + (f". Phone: {contact['phone']}" if contact["phone"] else "")
+            f"{contact['name']}, {contact['title']}. Email: {contact['email']}"
+            + (f". Phone: {contact['phone']}" if contact["phone"] else "")
             if contact
             else ""
         )
         occurred = incident["occurred_at"].isoformat() if incident["occurred_at"] else "not yet known"
         timing = f"Occurred: {occurred}. The organisation became aware: {incident['aware_at'].isoformat()}."
-        extent = (
-            f"{counts.get('confirmed', 0)} people confirmed and {counts.get('possible', 0)} possibly affected."
-            + (f" Systems: {', '.join(incident['affected_systems'])}." if incident.get("affected_systems") else "")
+        extent = f"{counts.get('confirmed', 0)} people confirmed and {counts.get('possible', 0)} possibly affected." + (
+            f" Systems: {', '.join(incident['affected_systems'])}." if incident.get("affected_systems") else ""
         )
-        nature = incident["incident_type"] + (f" ({incident['incident_category']})" if incident.get("incident_category") else "")
+        nature = incident["incident_type"] + (
+            f" ({incident['incident_category']})" if incident.get("incident_category") else ""
+        )
         prefill = {
             "description": incident["summary"],
             "updated_description": incident["summary"],
@@ -26228,7 +27394,9 @@ class DataAccess:
         resource_id_param="report_id",
         denied_on=(NotFoundError,),
         details_builder=lambda params, result: (
-            {k: result.get(k) for k in ("delivered", "could_not_deliver", "already_delivered", "emails_queued")} if isinstance(result, dict) else {}
+            {k: result.get(k) for k in ("delivered", "could_not_deliver", "already_delivered", "emails_queued")}
+            if isinstance(result, dict)
+            else {}
         ),
     )
     @transactional
@@ -26249,7 +27417,9 @@ class DataAccess:
         if "approved" not in events:
             raise BreachWorkflowError("the notice must be approved before it is sent")
         incident_id = report["incident_id"]
-        self._query_one("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"breach-send:{session.org_id}:{incident_id}",))
+        self._query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"breach-send:{session.org_id}:{incident_id}",)
+        )
         affected = [
             r[0]
             for r in self._query(
@@ -26282,7 +27452,10 @@ class DataAccess:
             if address is not None and address not in addresses[pid]:
                 addresses[pid].append(address)
         mail_on = patient_privacy_notices.enabled()
-        now, out = self._clock.now(), {"delivered": 0, "could_not_deliver": 0, "already_delivered": 0, "emails_queued": 0}
+        now, out = (
+            self._clock.now(),
+            {"delivered": 0, "could_not_deliver": 0, "already_delivered": 0, "emails_queued": 0},
+        )
         to_mail: list[str] = []
         for pid in affected:
             if pid in delivered_before:
@@ -26306,10 +27479,14 @@ class DataAccess:
             out[outcome] += 1
         if to_mail:
             org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
-            subject, body = patient_privacy_notices.compose_breach_notice(org[0] if org else "Your hospital", report["content"])
+            subject, body = patient_privacy_notices.compose_breach_notice(
+                org[0] if org else "Your hospital", report["content"]
+            )
             messages = [(a, subject, body) for a in sorted(set(to_mail))]
             out["emails_queued"] = len(messages)
-            _defer_until_committed(self, lambda: patient_privacy_notices.send(patient_privacy_notices.BREACH_NOTICE, messages))
+            _defer_until_committed(
+                self, lambda: patient_privacy_notices.send(patient_privacy_notices.BREACH_NOTICE, messages)
+            )
         return {"report_id": report_id, "incident_id": incident_id, **out}
 
     # ── D-07: reconciliation: detect missing or corrupted objects, orphans, and a store that disagrees with the record ──
@@ -26320,9 +27497,11 @@ class DataAccess:
         requires_session=True,
         auditable=True,
         reason="D-07: a full read-back of the organisation's final artefacts is an integrity examination and is on the record",
-        details_builder=lambda params, result: {k: (len(v) if isinstance(v, list) else v) for k, v in (result or {}).items()}
-        if isinstance(result, dict)
-        else {},
+        details_builder=lambda params, result: (
+            {k: (len(v) if isinstance(v, list) else v) for k, v in (result or {}).items()}
+            if isinstance(result, dict)
+            else {}
+        ),
     )
     def reconcile_final_artifacts(self, session: Session) -> dict[str, Any]:
         """Compare what PostgreSQL records with what the store holds, for this organisation: every recorded object is read back and
@@ -26340,7 +27519,15 @@ class DataAccess:
             "SELECT report_id FROM report_final_artifacts WHERE org_id = %s AND tombstoned_at IS NULL ORDER BY rendered_at, id",
             (session.org_id,),
         )
-        findings: dict[str, Any] = {"checked": 0, "missing": [], "corrupt": [], "unavailable": [], "orphans": [], "hold_mismatch": [], "retention_short": []}
+        findings: dict[str, Any] = {
+            "checked": 0,
+            "missing": [],
+            "corrupt": [],
+            "unavailable": [],
+            "orphans": [],
+            "hold_mismatch": [],
+            "retention_short": [],
+        }
         referenced: set[tuple[str, str]] = set()
         for (report_id,) in rows:
             refs = self._final_refs(session, report_id)
@@ -26375,11 +27562,18 @@ class DataAccess:
                     continue
                 if head.legal_hold != held:
                     findings["hold_mismatch"].append({**label, "database_hold": held, "store_hold": head.legal_hold})
-                if first_release and first_release[0] is not None and first_release[1] is not None and head.retain_until is not None:
+                if (
+                    first_release
+                    and first_release[0] is not None
+                    and first_release[1] is not None
+                    and head.retain_until is not None
+                ):
                     # whole seconds: S3 keeps a retain-until date to the second (W6/B7), so a sub-second difference is not a shortfall
                     needed = (first_release[0] + timedelta(days=int(first_release[1]))).replace(microsecond=0)
                     if head.retain_until < needed:
-                        findings["retention_short"].append({**label, "retain_until": head.retain_until.isoformat(), "needed": needed.isoformat()})
+                        findings["retention_short"].append(
+                            {**label, "retain_until": head.retain_until.isoformat(), "needed": needed.isoformat()}
+                        )
         for key, version_id, _size in store.list_versions(self._final_artifact_object_prefix(session.org_id)):
             if (key, version_id) not in referenced:
                 findings["orphans"].append({"key": key, "version_id": version_id})
@@ -26433,7 +27627,9 @@ class DataAccess:
             raise PanelNotRecordedError(_panel_scope.PANEL_NOT_RECORDED)
         return {"test_id": row[0], "name": row[1], "genes": list(row[2])}
 
-    def _reportable_document(self, session: Any, interpretation_id: Any, document: Any) -> tuple[Any, dict[str, Any], bool]:
+    def _reportable_document(
+        self, session: Any, interpretation_id: Any, document: Any
+    ) -> tuple[Any, dict[str, Any], bool]:
         """(the document limited to the ordered panel, the panel, whether anything was left out). The input is not mutated; when
         every variant is in the panel it is returned as it is."""
         panel = self._ordered_panel(session, interpretation_id)
@@ -26765,7 +27961,8 @@ class DataAccess:
         if patient_id is None:
             return {"addresses": [], "organisation_name": None}
         rows = self._query(
-            "SELECT email FROM patient_logins WHERE org_id = %s AND patient_id = %s AND NOT disabled", (session.org_id, patient_id)
+            "SELECT email FROM patient_logins WHERE org_id = %s AND patient_id = %s AND NOT disabled",
+            (session.org_id, patient_id),
         )
         org = self._query_one("SELECT name FROM organisations WHERE org_id = %s", (session.org_id,))
         return {"addresses": [r[0] for r in rows], "organisation_name": org[0] if org else None}

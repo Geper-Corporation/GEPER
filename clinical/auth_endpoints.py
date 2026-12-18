@@ -992,7 +992,22 @@ def _challenge_if_code_needed(
     )
     if phone is None and not sign_in_code.mail_enabled():
         return None  # only texts are set up, and this patient has no confirmed number: no code can be sent, so none is asked for
-    return sign_in_code.hold(str(session.token or session.session_id), account, email or "", phone)
+    # 0061 FOLLOW-UP, THE MIRROR OF THE GUARD ABOVE. `email` is what the REQUEST carried, and since 0061 a patient may
+    # sign in by NUMBER, in which case it carries no mailbox at all. Without the read below, such a patient fell through
+    # to `hold(..., "", None)` on any deployment with mail and no SMS gateway -- and `hold` refuses an empty address
+    # with CodeNotSent, which the route answers as a 503. The patient could not sign in AT ALL. No gateway is configured
+    # in any deployment today, so that was every mobile-only patient, not an edge case.
+    address = (email or "").strip()
+    if phone is None and not address and dao is not None:
+        # Their own address, from their own login row -- never a value from the request, which must not steer the code
+        # to a different mailbox (the rule `hold` states for itself).
+        address = (dao.patient_login_email(session.patient_login_id, session.org_id) or "").strip()
+    if phone is None and not address:
+        # NOTHING can carry a code to this patient: no usable number and no address. A code is not asked for, exactly as
+        # in the mirror case above. A blanket return here would be wrong -- a patient who HAS a mailbox is still
+        # challenged, so the second factor never depends on which of their own contacts they happened to type.
+        return None
+    return sign_in_code.hold(str(session.token or session.session_id), account, address, phone)
 
 
 class SignInCodeRequest(BaseModel):

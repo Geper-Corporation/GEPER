@@ -22,6 +22,7 @@ AUTH_METHODS = frozenset(
         "patient_login",
         "patient_login_resolving",
         "patient_login_verified_email",
+        "patient_login_email",
         "patient_login_phone",
         "set_own_patient_phone",
         "begin_second_factor_enrolment",

@@ -12981,6 +12981,29 @@ class DataAccess:
         )
 
     @auditable(
+        action="patient_login_email_read",
+        resource_type="patient_login",
+        requires_session=False,
+        auditable=False,
+        reason="the sign-in step reads the patient's own address on the authenticator connection, before any session exists, only to "
+        "decide whether a code can be sent at all; the sign-in itself is audited by patient_login_resolving",
+    )
+    def patient_login_email(self, patient_login_id: uuid.UUID, org_id: uuid.UUID) -> Optional[str]:
+        """
+        The e-mail address of this patient login, or None. Authenticator connection only.
+
+        THE TWIN OF `patient_login_phone`, and it exists for the same reason: since 0061 a login may hold EITHER
+        contact, so the sign-in step cannot assume the address it was given names a mailbox. A patient who signs in by
+        NUMBER names none, and without this read a code could not be sent to the mailbox they do have.
+        """
+        self._require_authenticator("patient_login_email")
+        row = self._query_one(
+            "SELECT email FROM patient_logins WHERE patient_login_id = %s AND org_id = %s AND NOT disabled",
+            (patient_login_id, org_id),
+        )
+        return row[0] if row else None
+
+    @auditable(
         action="patient_login_phone_read",
         resource_type="patient_login",
         requires_session=False,

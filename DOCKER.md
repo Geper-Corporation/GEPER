@@ -765,6 +765,52 @@ GEPER_NCBI_API_KEY=your_key_here
 
 ---
 
+## The CUDA (GPU) image
+
+The same `Dockerfile` builds it -- there is no second Dockerfile to drift out
+of step -- with the lock and the torch index swapped by build arg:
+
+```bash
+docker build -t geper:cuda \
+  --build-arg MODEL_STACK_LOCK=geper/requirements-model-stack-cu126.lock \
+  --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu126 .
+docker run --rm --gpus all geper:cuda python -c "import torch; print(torch.cuda.is_available())"
+```
+
+**`cu126`, not `cu128`.** The cu128 index publishes no torch 2.14.1 at all
+(for cp312/x86_64 it stops at 2.9.1), so the `cu128` line this repo carried
+until 2026-12-18 could only ever have failed with *"No matching distribution
+found"*. It was correct for the OLD 2.7.1 pin and was not moved when the pin
+rose. 2.14.1 is published for cp312/x86_64 on **cu126** and **cu130** only,
+and cu130 is CUDA 13, needing a CUDA 13 driver.
+
+**Built and run, 2026-12-18:** 306s, **15.4GB**. On an RTX 4070 Laptop GPU
+(sm_89) with `--gpus all`, `torch.cuda.is_available()` was True, a GPU matmul
+ran, and GEPER's HyenaDNA loaded **on `cuda` in 3.8s** (against 64.7s on CPU)
+with `inference_seconds` 0.71. The host driver was 555.97, which supports
+CUDA **12.5** -- one minor version BELOW the wheels' 12.6 -- and the wheels
+ran anyway, via CUDA minor-version compatibility. The base image is the same
+`python:3.12-slim-bookworm`: the cu126 wheels carry their own CUDA runtime,
+and only the driver comes from the host.
+
+**A consequence worth knowing: DNABERT-2 is worse off on the GPU image, not
+better.** Its vendored MosaicBERT code falls back to pure-PyTorch attention
+only when `from .flash_attn_triton import ...` raises `ImportError`. The CPU
+image installs no triton, so the fallback engages and the model runs. The
+CUDA image installs triton `3.8.0` (torch's CUDA build declares
+`triton~=3.8.0`), the import succeeds, the kernel path is taken -- and it
+fails: without a C compiler in the runtime stage, *"Failed to find C
+compiler"*; with `gcc` installed, `dot() got an unexpected keyword argument
+'trans_b'`, reproduced here under triton **3.8.0**. (`geper/` does not use
+DNABERT-2 at all -- it was removed for licensing, see `LICENSE_AUDIT.md`;
+`kim_pipeline` still does.)
+
+**Not verified for the CUDA image:** nothing in CI builds it, so only
+`geper/tests/test_ops_n04_cuda_lock.py` keeps its pins honest -- and that
+file's drift test is what fails if the CPU lock moves without it. Evo 2 and
+flash-attn remain unbuilt and unrun: Arc Institute's install docs pair
+flash-attn with torch 2.7.1 + cu128, not this pin.
+
 ## Verified vs. not yet verified
 
 **The image builds.** On 2026-12-17, `docker build -f Dockerfile .` at
@@ -781,11 +827,33 @@ of RAM and 16 CPUs. Checked by running the image, not by reading the lock:
   (the latter with the documented `PYTHONPATH=/app:/app/geper`), so the ACMG
   interpretation path still imports after the transformers 4 → 5 jump.
 
-**Still not verified by that build:** no model weights were loaded, so **no
-inference has been run from this image**, and the GPU/CUDA variant is a
-separate pin set that remains unbuilt. Earlier passes of this file could do
-neither: they ran on a machine with 8GB of RAM and no running Docker daemon,
-so only the static checks below were possible.
+**Inference has now been run from the image** (2026-12-18), which the
+paragraph above used to deny. GEPER's own `HyenaDNAModel.predict()` ran
+inside the CPU image: the image fetched the `hyenadna-medium-450k-seqlen`
+checkpoint itself into an EMPTY mounted cache (not a cache borrowed from the
+host -- see the integrity note below), loaded it on CPU in 64.7s under torch
+`2.14.1+cpu`, and returned a real embedding. DNABERT-2 ran in the image too,
+on pinned local weights. So the upgraded stack does not merely import here.
+
+Two findings from doing it, both worth knowing before trusting a cache:
+
+- **GEPER's integrity check refuses a cache created on Windows.** Loading
+  ESM-2 from the host's own Hugging Face cache failed with *"contains files
+  that are not pinned: ['config.json.hf-link-target', ...]"*. Those
+  `.hf-link-target` files are how the Hub stores a snapshot where it cannot
+  symlink; the check permits only the pinned files, so it rejects the
+  snapshot. That is the guard working, not a bug -- but it means the image
+  must download its own snapshot, and a host cache is not a shortcut.
+- **A read-only cache mount is not a faster test, it is a different one.**
+  With `model_cache` mounted `:ro` the annotation providers could not write
+  their temp files, logged the failure, continued, and began re-fetching the
+  Ensembl GTF over the network. GEPER degrades gracefully, which is the good
+  news; the run just stops being representative.
+
+**The CUDA image now builds too** (2026-12-18) -- see
+["The CUDA (GPU) image"](#the-cuda-gpu-image) below. Earlier passes of this
+file could verify none of this: they ran on a machine with 8GB of RAM and no
+running Docker daemon, so only the static checks below were possible.
 
 **Verified locally, and how:**
 - Dockerfile structure/instruction syntax — careful manual authoring and

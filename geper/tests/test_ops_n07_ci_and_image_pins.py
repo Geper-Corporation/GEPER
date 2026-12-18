@@ -220,13 +220,18 @@ def test_pip_is_pinned_and_the_model_stack_is_installed_from_the_hashed_lock():
     # stricter: `--require-hashes --no-deps` refuses any unlisted file or package.
     lines = _instructions(DOCKERFILE)
     assert 'RUN pip install --no-cache-dir "pip==' in " ".join(lines) and "--upgrade pip" not in " ".join(lines)
-    assert "COPY geper/requirements-model-stack.lock /tmp/geper-model-stack.lock" in lines
+    # The lock path and the torch index are build args so that ONE Dockerfile builds both the CPU and the CUDA image
+    # (2026-12-18). The DEFAULTS are what this test guards -- an ordinary `docker build` must still be the CPU image,
+    # installed from the CPU index and the CPU lock -- so assert the defaults AND that the COPY/RUN actually use them.
+    assert "ARG MODEL_STACK_LOCK=geper/requirements-model-stack.lock" in lines
+    assert "ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu" in lines
+    assert "COPY ${MODEL_STACK_LOCK} /tmp/geper-model-stack.lock" in lines
     run = next(line for line in lines if "-r /tmp/geper-model-stack.lock" in line)
     assert run.startswith("RUN pip install ")
     for flag in (
         "--require-hashes",
         "--no-deps",
-        "--index-url https://download.pytorch.org/whl/cpu",
+        "--index-url ${TORCH_INDEX_URL}",
         "--extra-index-url https://pypi.org/simple",
     ):
         assert flag in run, flag

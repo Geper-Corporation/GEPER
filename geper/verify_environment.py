@@ -181,7 +181,8 @@ def check_torch() -> CheckResult:
             "torch is not installed.",
             fix=f"pip install torch=={EXPECTED['torch']} "
             f"(CUDA build: pip install torch=={EXPECTED['torch']} "
-            f"--index-url https://download.pytorch.org/whl/cu128)",
+            # cu126, not cu128: that index has no 2.14.1 (see geper/requirements.txt's note on the pin).
+            f"--index-url https://download.pytorch.org/whl/cu126)",
         )
     import torch  # noqa: WPS433 - intentional lazy import, only after existence check
 

@@ -255,10 +255,18 @@ RUN pip install --no-cache-dir "pip==26.3"
 # index has a different hash and is refused). Install tested in a temporary venv on 2026-11-29 (installed set == lock, `pip check`: only the
 # two documented conflicts). The image was then built from this lock on 2026-12-17 -- see the build-status note at the top of this file.
 # A hash proves "these are the bytes GEPER locked", not publisher authentication.
-COPY geper/requirements-model-stack.lock /tmp/geper-model-stack.lock
+# GPU variant: the SAME Dockerfile builds the CUDA image, with the lock and the torch index swapped by build arg --
+# there is no second Dockerfile to drift out of step with this one. The defaults below are the CPU image, unchanged:
+#   docker build -t geper:cuda --build-arg MODEL_STACK_LOCK=geper/requirements-model-stack-cu126.lock \
+#                              --build-arg TORCH_INDEX_URL=https://download.pytorch.org/whl/cu126 .
+# cu126, NOT cu128: the cu128 index publishes no 2.14.1 (see geper/requirements.txt's note on the pin). The CUDA image
+# needs `--gpus all` at RUN time and a 12.x driver; the wheels carry their own CUDA runtime, so the base image is the same.
+ARG MODEL_STACK_LOCK=geper/requirements-model-stack.lock
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+COPY ${MODEL_STACK_LOCK} /tmp/geper-model-stack.lock
 
 RUN pip install --no-cache-dir --retries 10 --timeout 3600 --resume-retries 50 --require-hashes --no-deps \
-    --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple \
+    --index-url ${TORCH_INDEX_URL} --extra-index-url https://pypi.org/simple \
     -r /tmp/geper-model-stack.lock
 
 # Test-only packages are NOT shipped. geper/requirements.txt and kim_pipeline/requirements.txt list the test runner and its plugins, and

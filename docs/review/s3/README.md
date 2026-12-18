@@ -30,6 +30,7 @@ resources and the `s3:prefix` condition), `REPLACE_REGION`, `REPLACE_ACCOUNT_ID`
 | `s3:GetObjectVersion` | same | `read` and `head` always pin a version id |
 | `s3:GetObjectRetention`, `s3:GetObjectLegalHold` | same | `head` returns the lock mode, retain-until and hold (used by `extend_retention`, `reconcile_final_artifacts`, the hold mirror) |
 | `s3:ListBucketVersions` | the bucket, `s3:prefix` = `PREFIX/final/*` | `list_versions` (`list_object_versions`, the orphan scan) |
+| `s3:GetBucketVersioning`, `s3:GetBucketObjectLockConfiguration` | the bucket, no prefix condition (neither request carries one) | `verify_bucket`, before the FIRST write: the store refuses to put a signed report in a bucket whose versioning or Object Lock it cannot confirm. Added 2026-12-18: without them the host role failed every release with `AccessDenied`, reported as "does not have Object Lock enabled" |
 | `kms:GenerateDataKey`, `kms:Decrypt` | the one key, only `kms:ViaService` = S3 | SSE-KMS default encryption: writes need `GenerateDataKey`, reads need `Decrypt` |
 
 Not granted, and denied explicitly even if someone later attaches a broader managed policy: `s3:DeleteObject`, `s3:DeleteObjectVersion`,

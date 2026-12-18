@@ -24,6 +24,15 @@
       }
     },
     {
+      "Sid": "ArtifactVerifyTheBucketIsImmutableBeforeTheFirstWrite",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetBucketVersioning",
+        "s3:GetBucketObjectLockConfiguration"
+      ],
+      "Resource": "arn:aws:s3:::REPLACE_BUCKET"
+    },
+    {
       "Sid": "KmsOnlyThroughS3ForThisKey",
       "Effect": "Allow",
       "Action": [

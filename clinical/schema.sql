@@ -11511,6 +11511,25 @@ GRANT EXECUTE ON FUNCTION public.erasure_due_organisations() TO clinical_retenti
 --
 -- Read `clinical/migrations/0001_schema_migrations.sql` for why the columns
 -- are what they are.
+-- ── 0061: a portal login may be reached by a mobile number instead of an e-mail address ───────────────────────────────────────
+--
+-- `email` becomes optional, so a patient who has only a mobile number can hold a login. 0060's e-mail uniqueness was
+-- UNIQUE NULLS NOT DISTINCT (org_id, email, guardian_id), under which two NULLs are EQUAL -- it would have allowed exactly ONE
+-- phone-only login per hospital -- so it becomes a PARTIAL unique index that does not see a row without an address, and the same
+-- shape is added for the number. `guardian_id` stays in both keys with NULLS NOT DISTINCT, preserving 0060's guardian rule.
+-- `patient_logins_phone_verified_together` and `patient_logins_one_per_patient` are deliberately untouched.
+
+ALTER TABLE patient_logins ALTER COLUMN email DROP NOT NULL;
+ALTER TABLE patient_logins DROP CONSTRAINT patient_logins_org_email_unique;
+CREATE UNIQUE INDEX patient_logins_org_email_unique_idx
+    ON patient_logins (org_id, email, guardian_id) NULLS NOT DISTINCT
+    WHERE email IS NOT NULL;
+CREATE UNIQUE INDEX patient_logins_org_phone_unique_idx
+    ON patient_logins (org_id, phone, guardian_id) NULLS NOT DISTINCT
+    WHERE phone IS NOT NULL;
+ALTER TABLE patient_logins ADD CONSTRAINT patient_logins_has_a_contact
+    CHECK (email IS NOT NULL OR phone IS NOT NULL);
+
 CREATE TABLE schema_migrations (
     version     INTEGER     PRIMARY KEY,
     name        TEXT        NOT NULL,
@@ -11611,4 +11630,5 @@ INSERT INTO schema_migrations (version, name, checksum) VALUES
     (57, 'pipeline_runs', '59b1f7d432c6bae90ab8bd39efc383e736145f80fb0b99e04bee172183316b0e'),
     (58, 'staff_computers', 'c1ce9fabe1485418f08af0503e00369a353573abfc327be4f827c170bdd85c70'),
     (59, 'support_desk', 'e2a2bcad381cadb218cdb46f2914a2f50d47be6d6067f0ad3e309a47e43c9d37'),
-    (60, 'india_privacy', 'b101f4be962d50c173b436023ca3b629a3ee842908cbca168f2f401dd19bad93');
+    (60, 'india_privacy', 'b101f4be962d50c173b436023ca3b629a3ee842908cbca168f2f401dd19bad93'),
+    (61, 'patient_login_mobile_first', '200b1fbb85f389e95b447ad181a0f75f6ed6ef01f5e88de70a5e3b19a7ea1850');

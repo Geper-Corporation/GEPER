@@ -974,6 +974,14 @@ def _challenge_if_code_needed(
     account = str(session.patient_login_id)
     if not sign_in_code.enabled():
         return None
+    # 0061 CORRECTION. This check was briefly moved BELOW the number lookup on the belief that `made_up_address(None)`
+    # was true, so that a patient with a phone and no address was being handed a session with no second factor. It is
+    # not: the function reads `(email or "")`, so a missing address is False and no such patient was ever skipped here.
+    # Moving it did one real thing, and it was the wrong thing -- a DEVELOPMENT patient with a `.test` address and a
+    # confirmed number would have been texted a code at a made-up number and locked out, which is precisely what this
+    # escape hatch exists to prevent. It is back above the lookup, where it was.
+    if sign_in_code.made_up_address(email or ""):
+        return None
     if sign_in_code.trusts(request.cookies.get(_DEVICE_COOKIE, ""), account):
         return None
     # A confirmed mobile number gets the code as a text message; anyone without one gets it by e-mail, as before.
@@ -982,15 +990,9 @@ def _challenge_if_code_needed(
         if dao is not None and sign_in_code.sms_enabled()
         else None
     )
-    # 0061: THE ADDRESS CHECK MOVED BELOW THE NUMBER LOOKUP, and that order is the point. A patient enrolled with a phone
-    # and no e-mail address has `email` None here, which `made_up_address` treats as an address no code could reach -- so
-    # while this check ran first, such a patient was handed a session with NO second factor at all. A missing or unusable
-    # address now excuses the code only when there is also no confirmed number to text.
-    if phone is None and sign_in_code.made_up_address(email):
-        return None
     if phone is None and not sign_in_code.mail_enabled():
         return None  # only texts are set up, and this patient has no confirmed number: no code can be sent, so none is asked for
-    return sign_in_code.hold(str(session.token or session.session_id), account, email, phone)
+    return sign_in_code.hold(str(session.token or session.session_id), account, email or "", phone)
 
 
 class SignInCodeRequest(BaseModel):

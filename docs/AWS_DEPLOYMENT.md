@@ -135,7 +135,7 @@ aws s3api put-bucket-versioning --bucket $BACKUPS --versioning-configuration Sta
 aws s3api put-bucket-encryption --bucket $BACKUPS --server-side-encryption-configuration \
     '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
 aws s3api put-bucket-lifecycle-configuration --bucket $BACKUPS --lifecycle-configuration \
-    '{"Rules":[{"ID":"expire-old","Status":"Enabled","Filter":{"Prefix":"db/"},"Expiration":{"Days":30},"NoncurrentVersionExpiration":{"NoncurrentDays":30}}]}'
+    '{"Rules":[{"ID":"expire-old","Status":"Enabled","Filter":{"Prefix":"db/"},"Expiration":{"Days":30},"NoncurrentVersionExpiration":{"NoncurrentDays":30},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":7}}]}'
 
 # 2e. The host role: exactly the report store's calls, read-only secrets, put-only backups. Then attach it to the instance.
 aws iam put-role-policy --role-name geper-ec2-host --policy-name geper-host --policy-document file://geper-policies/host_role_policy.json

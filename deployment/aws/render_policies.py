@@ -96,7 +96,11 @@ def host_role_policy(app_policy: dict, args: argparse.Namespace) -> dict:
             {
                 "Sid": "BackupsArePutOnlyFromTheHost",
                 "Effect": "Allow",
-                "Action": "s3:PutObject",
+                # AbortMultipartUpload: backup.sh streams the dump (`aws s3 cp -`), so the CLI uploads it in parts. Without this
+                # a failed stream cannot clean up after itself and leaves billable orphaned parts; the backups bucket's
+                # AbortIncompleteMultipartUpload rule is the backstop, this is the immediate tidy-up. It removes only the
+                # host's own unfinished upload, never a stored backup -- those stay denied below.
+                "Action": ["s3:PutObject", "s3:AbortMultipartUpload"],
                 "Resource": f"arn:aws:s3:::{args.backup_bucket}/db/*",
             }
         )
@@ -104,7 +108,13 @@ def host_role_policy(app_policy: dict, args: argparse.Namespace) -> dict:
             {
                 "Sid": "TheHostCanNeverReadOrDeleteABackup",
                 "Effect": "Deny",
-                "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:BypassGovernanceRetention"],
+                "Action": [
+                    "s3:GetObject",
+                    "s3:GetObjectVersion",
+                    "s3:DeleteObject",
+                    "s3:DeleteObjectVersion",
+                    "s3:BypassGovernanceRetention",
+                ],
                 "Resource": f"arn:aws:s3:::{args.backup_bucket}/*",
             }
         )
@@ -172,7 +182,9 @@ def render(args: argparse.Namespace) -> Dict[str, str]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    p = argparse.ArgumentParser(prog="render_policies.py", description="Fill in GEPER's reviewed AWS policies (writes files only).")
+    p = argparse.ArgumentParser(
+        prog="render_policies.py", description="Fill in GEPER's reviewed AWS policies (writes files only)."
+    )
     p.add_argument("--out", required=True)
     p.add_argument("--account-id", required=True)
     p.add_argument("--region", default="ap-south-1")

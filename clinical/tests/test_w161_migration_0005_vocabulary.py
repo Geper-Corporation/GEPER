@@ -373,7 +373,15 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
         # re-stating the two uniqueness rules of `patient_logins` with the guardian (the mechanism 0030 used): exactly two DROPs, of
         # `patient_logins_org_email_unique` and `patient_logins_one_per_patient`, each re-added under THE SAME NAME in the same migration
         # (checked below), never a table, column, index or function.
-        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39, 50, 54, 60}, dropping
+        # MOBILE-FIRST LOGIN (0061) lets a login be reached by a mobile number instead of an e-mail address, which CAN ONLY be done by
+        # making `patient_logins.email` nullable and re-stating its uniqueness rule: exactly two DROPs, the NOT NULL on
+        # `patient_logins.email` (replaced by the `patient_logins_has_a_contact` CHECK, so a login still cannot have neither contact) and
+        # the `patient_logins_org_email_unique` constraint. UNLIKE every exception above, that constraint is NOT re-added under the same
+        # name: it comes back as the partial unique INDEX `patient_logins_org_email_unique_idx`, because a table constraint cannot carry
+        # `WHERE email IS NOT NULL` and a login with no address must not collide with every other login with no address. The DROP is still
+        # of exactly that constraint -- never a table, column, index or function -- and the rule it carried is still enforced, by an index
+        # instead (checked below).
+        assert dropping == {VOCABULARY_VERSION, 20, 23, 30, 39, 50, 54, 60, 61}, dropping
         body_0060 = "\n".join(
             line
             for line in next(m for m in migrate.discover() if m.version == 60).sql.splitlines()
@@ -381,7 +389,23 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
         ).upper()
         assert body_0060.count("DROP ") == 2, body_0060
         for constraint in ("PATIENT_LOGINS_ORG_EMAIL_UNIQUE", "PATIENT_LOGINS_ONE_PER_PATIENT"):
-            assert f"DROP CONSTRAINT {constraint};" in body_0060 and f"ADD CONSTRAINT {constraint} UNIQUE NULLS NOT DISTINCT" in body_0060
+            assert (
+                f"DROP CONSTRAINT {constraint};" in body_0060
+                and f"ADD CONSTRAINT {constraint} UNIQUE NULLS NOT DISTINCT" in body_0060
+            )
+        body_0061 = "\n".join(
+            line
+            for line in next(m for m in migrate.discover() if m.version == 61).sql.splitlines()
+            if not line.strip().startswith("--")
+        ).upper()
+        assert body_0061.count("DROP ") == 2, body_0061
+        assert (
+            "ALTER COLUMN EMAIL DROP NOT NULL" in body_0061
+            and "ADD CONSTRAINT PATIENT_LOGINS_HAS_A_CONTACT" in body_0061
+        )
+        assert "DROP CONSTRAINT PATIENT_LOGINS_ORG_EMAIL_UNIQUE;" in body_0061
+        # The rule the dropped constraint carried, re-stated as a partial index under a new name (see the admission above).
+        assert "CREATE UNIQUE INDEX PATIENT_LOGINS_ORG_EMAIL_UNIQUE_IDX" in body_0061
         body_0054 = "\n".join(
             line
             for line in next(m for m in migrate.discover() if m.version == 54).sql.splitlines()
@@ -395,14 +419,22 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
             if not line.strip().startswith("--")
         ).upper()
         assert body_0050.count("DROP ") == 2, body_0050
-        assert "ALTER COLUMN CREATED_BY DROP NOT NULL" in body_0050 and "ADD CONSTRAINT SUPPORT_TICKETS_RAISER_KNOWN" in body_0050
-        assert "DROP CONSTRAINT SUPPORT_TICKET_MESSAGES_AUTHOR_WHOLE" in body_0050 and "ADD CONSTRAINT SUPPORT_TICKET_MESSAGES_AUTHOR_WHOLE" in body_0050
+        assert (
+            "ALTER COLUMN CREATED_BY DROP NOT NULL" in body_0050
+            and "ADD CONSTRAINT SUPPORT_TICKETS_RAISER_KNOWN" in body_0050
+        )
+        assert (
+            "DROP CONSTRAINT SUPPORT_TICKET_MESSAGES_AUTHOR_WHOLE" in body_0050
+            and "ADD CONSTRAINT SUPPORT_TICKET_MESSAGES_AUTHOR_WHOLE" in body_0050
+        )
         body_0030 = "\n".join(
             line
             for line in next(m for m in migrate.discover() if m.version == 30).sql.splitlines()
             if not line.strip().startswith("--")
         ).upper()
-        assert body_0030.count("DROP ") == 1 and "DROP CONSTRAINT DATA_PRINCIPAL_REQUESTS_DUE_WITHIN_90_DAYS" in body_0030, body_0030
+        assert (
+            body_0030.count("DROP ") == 1 and "DROP CONSTRAINT DATA_PRINCIPAL_REQUESTS_DUE_WITHIN_90_DAYS" in body_0030
+        ), body_0030
         assert "ADD CONSTRAINT DATA_PRINCIPAL_REQUESTS_DUE_WINDOW" in body_0030
         body_0020 = "\n".join(
             line
@@ -416,7 +448,15 @@ class TestTheMigrationIsOnDiskAndNothingFrozenMoved:
             if not line.strip().startswith("--")
         ).upper()
         assert body_0023.count("DROP ") == body_0023.count("DROP POLICY IF EXISTS") == 7, body_0023.count("DROP ")
-        for policy in ("LEGACY_APP", "LEGACY_RETENTION", "ORG_ISOLATION", "ORG_ISOLATION_READ", "ORG_ISOLATION_INSERT", "RETENTION_READ", "RETENTION_INSERT"):
+        for policy in (
+            "LEGACY_APP",
+            "LEGACY_RETENTION",
+            "ORG_ISOLATION",
+            "ORG_ISOLATION_READ",
+            "ORG_ISOLATION_INSERT",
+            "RETENTION_READ",
+            "RETENTION_INSERT",
+        ):
             assert f"DROP POLICY IF EXISTS {policy} ON" in body_0023, policy
 
     def test_0005_drops_exactly_one_constraint_and_adds_exactly_one_back(self):

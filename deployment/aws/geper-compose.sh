@@ -17,6 +17,15 @@ files=(-f "$REPO/docker-compose.clinical.yml" -f "$REPO/docker-compose.processin
        -f "$REPO/docker-compose.clinical.staff-portal.yml" -f "$REPO/docker-compose.aws.yml")
 if [ "$with_soma" = "1" ]; then
   files+=(-f "$REPO/docker-compose.aws.soma.yml")
+  # That overlay joins a network Soma's own compose project owns. Compose only reports a missing one at `up`, as
+  # "network <name> declared as external, but could not be found", which reads like a fault in this repository.
+  edge="$(sed -n 's/^SOMA_EDGE_NETWORK=//p' "$ENV_FILE" | tail -1 | tr -d '[:space:]')"
+  edge="${edge:-geper-edge}"
+  if ! docker network inspect "$edge" >/dev/null 2>&1; then
+    echo "geper-compose: GEPER_WITH_SOMA=1, but the '$edge' network does not exist. Create it and start Soma first (the" >&2
+    echo "  'Soma' section of docs/AWS_DEPLOYMENT.md), or set GEPER_WITH_SOMA=0 in $ENV_FILE to run without Soma." >&2
+    exit 2
+  fi
 fi
 cd "$REPO"
 exec docker compose --project-name "${GEPER_PROJECT_NAME:-geper}" --env-file "$ENV_FILE" "${files[@]}" \

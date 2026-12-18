@@ -66,29 +66,58 @@ def raw(name: str) -> str:
 
 
 def derived_store_calls() -> List[Tuple[str, Set[str], Set[str]]]:
-    """[(operation, keyword names, response keys read in the same method)] for every `self._call(...)` in S3ObjectStore."""
+    """[(operation, keyword names, response keys read in the same method)] for every `self._call(...)` in the store classes.
+
+    BOTH classes, not just the base one: `verify_bucket()` lives on the subclass and calls S3 before the first write, so a
+    derivation that stopped at `S3ObjectStore` left its bucket-level reads out of `needed` and the policy silently lacked them
+    (the host role then failed with AccessDenied on the first report release, 2026-12-18).
+    """
     tree = ast.parse(STORE_SRC.read_text(encoding="utf-8"))
-    cls = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "S3ObjectStore")
     found = []
-    for method in [n for n in cls.body if isinstance(n, ast.FunctionDef)]:
+    for method in [n for cls in _store_classes(tree) for n in cls.body if isinstance(n, ast.FunctionDef)]:
         constants = {n.value for n in ast.walk(method) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
         for node in ast.walk(method):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "_call" and node.args:
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "_call"
+                and node.args
+            ):
                 first = node.args[0]
                 if isinstance(first, ast.Constant) and isinstance(first.value, str):
                     found.append((first.value, {k.arg for k in node.keywords if k.arg}, constants))
                 else:
-                    raise AssertionError("an S3 operation chosen at run time cannot be checked against the policy: " + ast.dump(first))
+                    raise AssertionError(
+                        "an S3 operation chosen at run time cannot be checked against the policy: " + ast.dump(first)
+                    )
+    return found
+
+
+STORE_CLASSES = ("S3ObjectStore", "S3CompatibleObjectStore")
+
+# Calls that deliberately bypass `_call`, with the IAM actions they need. `verify_bucket()` reads the raw botocore error code to
+# tell "Object Lock is off" from a real failure, which `_call` would have mapped away -- so it calls the client directly.
+DIRECT_CALL_ACTIONS = {"get_object_lock_configuration": {"s3:GetBucketObjectLockConfiguration"}}
+
+BUCKET_LEVEL_ACTIONS = {"s3:ListBucketVersions", "s3:GetBucketVersioning", "s3:GetBucketObjectLockConfiguration"}
+
+
+def _store_classes(tree: ast.AST) -> List[ast.ClassDef]:
+    found = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name in STORE_CLASSES]
+    assert {c.name for c in found} == set(STORE_CLASSES), sorted(c.name for c in found)
     return found
 
 
 def derived_direct_client_calls() -> Set[str]:
-    """Any `<something>.<s3 operation>(...)` on a boto3 client inside the store class other than through `_call`."""
+    """Any `<something>.<s3 operation>(...)` on a boto3 client inside the store classes other than through `_call`."""
     tree = ast.parse(STORE_SRC.read_text(encoding="utf-8"))
-    cls = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "S3ObjectStore")
     names = set()
-    for node in ast.walk(cls):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Call):
+    for node in [n for cls in _store_classes(tree) for n in ast.walk(cls)]:
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Call)
+        ):
             inner = node.func.value
             if isinstance(inner.func, ast.Attribute) and inner.func.attr == "_s3":
                 names.add(node.func.attr)
@@ -106,10 +135,16 @@ def required_actions(calls: List[Tuple[str, Set[str], Set[str]]]) -> Dict[str, S
                 acts.add("s3:PutObjectRetention")
             if "ObjectLockLegalHoldStatus" in kwargs:
                 acts.add("s3:PutObjectLegalHold")
-            acts.add("kms:GenerateDataKey")  # the bucket default encryption is SSE-KMS (bucket_configuration_expected.json)
+            acts.add(
+                "kms:GenerateDataKey"
+            )  # the bucket default encryption is SSE-KMS (bucket_configuration_expected.json)
         elif op == "get_object":
             acts.add("s3:GetObjectVersion" if "VersionId" in kwargs else "s3:GetObject")
             acts.add("kms:Decrypt")
+        elif op == "get_bucket_versioning":
+            acts.add(
+                "s3:GetBucketVersioning"
+            )  # verify_bucket(): refuses to store a signed report in a non-versioned bucket
         elif op == "head_object":
             acts.add("s3:GetObjectVersion" if "VersionId" in kwargs else "s3:GetObject")
             if "ObjectLockMode" in constants or "ObjectLockRetainUntilDate" in constants:
@@ -123,16 +158,28 @@ def required_actions(calls: List[Tuple[str, Set[str], Set[str]]]) -> Dict[str, S
         elif op == "list_object_versions":
             acts.add("s3:ListBucketVersions")
         else:
-            raise AssertionError(f"S3 operation {op!r} is called by the code but has no IAM decision in this test or in the policy")
+            raise AssertionError(
+                f"S3 operation {op!r} is called by the code but has no IAM decision in this test or in the policy"
+            )
         need.setdefault(op, set()).update(acts)
     return need
 
 
 class TestTheCallListIsDerivedFromTheCode:
     def test_every_call_goes_through_the_one_wrapper_and_none_is_a_delete(self):
-        assert derived_direct_client_calls() == set()
+        assert derived_direct_client_calls() == set(DIRECT_CALL_ACTIONS), (
+            "a new direct client call needs an IAM decision"
+        )
         ops = {op for op, _k, _c in derived_store_calls()}
-        assert ops == {"put_object", "get_object", "head_object", "put_object_retention", "put_object_legal_hold", "list_object_versions"}
+        assert ops == {
+            "put_object",
+            "get_object",
+            "head_object",
+            "put_object_retention",
+            "put_object_legal_hold",
+            "list_object_versions",
+            "get_bucket_versioning",
+        }
         assert not [o for o in ops if "delete" in o or "bypass" in o.lower() or "policy" in o or "acl" in o]
 
     def test_no_other_module_of_the_application_uses_boto3_or_an_s3_client(self):
@@ -175,8 +222,17 @@ class TestTheCallListIsDerivedFromTheCode:
 # ─────────────────────────────────────────────────────────────────────────────
 
 KNOWN_OPERATORS = {
-    "StringEquals", "StringNotEquals", "StringLike", "StringNotLike", "Bool", "Null", "ArnEquals", "ArnNotEquals", "ArnLike",
-    "NumericLessThan", "NumericGreaterThanEquals",
+    "StringEquals",
+    "StringNotEquals",
+    "StringLike",
+    "StringNotLike",
+    "Bool",
+    "Null",
+    "ArnEquals",
+    "ArnNotEquals",
+    "ArnLike",
+    "NumericLessThan",
+    "NumericGreaterThanEquals",
 }
 
 
@@ -225,7 +281,9 @@ def _condition_holds(cond: Dict[str, Dict[str, Any]], ctx: Dict[str, Any]) -> bo
     return True
 
 
-def _statement_applies(st: Dict[str, Any], action: str, resource: str, principal: Optional[str], ctx: Dict[str, Any]) -> bool:
+def _statement_applies(
+    st: Dict[str, Any], action: str, resource: str, principal: Optional[str], ctx: Dict[str, Any]
+) -> bool:
     actions = _list(st.get("Action"))
     if not any(_match(a, action) for a in actions):
         return False
@@ -274,7 +332,7 @@ def request_context(action: str, **extra: Any) -> Dict[str, Any]:
 def resource_for(action: str) -> str:
     if action.startswith("kms:"):
         return KEY
-    return BKT if action == "s3:ListBucketVersions" else OBJ
+    return BKT if action in BUCKET_LEVEL_ACTIONS else OBJ
 
 
 def app_policies() -> List[Dict[str, Any]]:
@@ -283,15 +341,20 @@ def app_policies() -> List[Dict[str, Any]]:
 
 class TestTheApplicationPolicyCoversExactlyTheDerivedCalls:
     def test_every_derived_action_is_allowed_with_the_exact_request_the_code_sends(self):
-        needed = required_actions(derived_store_calls())
+        needed = dict(required_actions(derived_store_calls()), **DIRECT_CALL_ACTIONS)
         for op, actions in needed.items():
             for action in actions:
                 got = evaluate(app_policies(), action, resource_for(action), APP_ROLE, request_context(action))
                 assert got == "allow", (op, action, got)
 
     def test_the_allow_list_has_no_action_the_code_does_not_need(self):
-        needed = set().union(*required_actions(derived_store_calls()).values())
-        allowed = {a for st in load("application_principal_policy.json")["Statement"] if st["Effect"] == "Allow" for a in _list(st["Action"])}
+        needed = set().union(*required_actions(derived_store_calls()).values(), *DIRECT_CALL_ACTIONS.values())
+        allowed = {
+            a
+            for st in load("application_principal_policy.json")["Statement"]
+            if st["Effect"] == "Allow"
+            for a in _list(st["Action"])
+        }
         assert allowed == needed, {"unneeded": sorted(allowed - needed), "uncovered": sorted(needed - allowed)}
 
     def test_no_wildcard_action_or_resource_in_any_allow(self):
@@ -299,37 +362,93 @@ class TestTheApplicationPolicyCoversExactlyTheDerivedCalls:
             if st["Effect"] == "Allow":
                 assert not any("*" in a for a in _list(st["Action"])), st["Sid"]
                 for r in _list(st["Resource"]):
-                    assert r != "*" and (r.endswith("/final/*") or r.endswith(":s3:::" + BUCKET) or r.startswith("arn:aws:kms:")), (st["Sid"], r)
+                    assert r != "*" and (
+                        r.endswith("/final/*") or r.endswith(":s3:::" + BUCKET) or r.startswith("arn:aws:kms:")
+                    ), (st["Sid"], r)
 
     @pytest.mark.parametrize(
         "action",
         [
-            "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:BypassGovernanceRetention", "s3:PutBucketPolicy", "s3:PutBucketObjectLockConfiguration",
-            "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration", "s3:PutEncryptionConfiguration", "s3:PutBucketPublicAccessBlock",
-            "s3:PutObjectAcl", "s3:DeleteBucket", "s3:PutReplicationConfiguration", "s3:PutBucketLogging",
+            "s3:DeleteObject",
+            "s3:DeleteObjectVersion",
+            "s3:BypassGovernanceRetention",
+            "s3:PutBucketPolicy",
+            "s3:PutBucketObjectLockConfiguration",
+            "s3:PutBucketVersioning",
+            "s3:PutLifecycleConfiguration",
+            "s3:PutEncryptionConfiguration",
+            "s3:PutBucketPublicAccessBlock",
+            "s3:PutObjectAcl",
+            "s3:DeleteBucket",
+            "s3:PutReplicationConfiguration",
+            "s3:PutBucketLogging",
         ],
     )
     def test_the_application_is_explicitly_denied_delete_bypass_and_bucket_administration(self, action):
         identity_only = [load("application_principal_policy.json")]
         for resource in (OBJ, BKT):
-            assert evaluate(identity_only, action, resource, APP_ROLE, request_context(action)) == "deny", (action, resource)
+            assert evaluate(identity_only, action, resource, APP_ROLE, request_context(action)) == "deny", (
+                action,
+                resource,
+            )
 
-    @pytest.mark.parametrize("action", ["kms:ScheduleKeyDeletion", "kms:DisableKey", "kms:PutKeyPolicy", "kms:CreateGrant"])
+    @pytest.mark.parametrize(
+        "action", ["kms:ScheduleKeyDeletion", "kms:DisableKey", "kms:PutKeyPolicy", "kms:CreateGrant"]
+    )
     def test_the_application_cannot_touch_the_key(self, action):
-        assert evaluate([load("application_principal_policy.json")], action, KEY, APP_ROLE, request_context(action)) == "deny"
+        assert (
+            evaluate([load("application_principal_policy.json")], action, KEY, APP_ROLE, request_context(action))
+            == "deny"
+        )
 
     def test_a_plain_read_without_a_version_id_and_an_object_outside_the_final_prefix_are_not_allowed(self):
         pol = [load("application_principal_policy.json")]
         assert evaluate(pol, "s3:GetObject", OBJ, APP_ROLE, request_context("s3:GetObject")) == "implicit-deny"
         outside = f"arn:aws:s3:::{BUCKET}/prod/other/x"
         assert evaluate(pol, "s3:PutObject", outside, APP_ROLE, request_context("s3:PutObject")) == "implicit-deny"
-        assert evaluate(pol, "s3:GetObjectVersion", "arn:aws:s3:::other-bucket/prod/final/x", APP_ROLE, request_context("s3:GetObjectVersion")) == "implicit-deny"
+        assert (
+            evaluate(
+                pol,
+                "s3:GetObjectVersion",
+                "arn:aws:s3:::other-bucket/prod/final/x",
+                APP_ROLE,
+                request_context("s3:GetObjectVersion"),
+            )
+            == "implicit-deny"
+        )
 
     def test_listing_is_limited_to_the_final_prefix(self):
         pol = [load("application_principal_policy.json")]
-        assert evaluate(pol, "s3:ListBucketVersions", BKT, APP_ROLE, request_context("s3:ListBucketVersions", **{"s3:prefix": "prod/final/ORG/"})) == "allow"
-        assert evaluate(pol, "s3:ListBucketVersions", BKT, APP_ROLE, request_context("s3:ListBucketVersions", **{"s3:prefix": "prod/other/"})) == "implicit-deny"
-        assert evaluate(pol, "s3:ListBucketVersions", BKT, APP_ROLE, {k: v for k, v in request_context("s3:ListBucketVersions").items() if k != "s3:prefix"}) == "implicit-deny"
+        assert (
+            evaluate(
+                pol,
+                "s3:ListBucketVersions",
+                BKT,
+                APP_ROLE,
+                request_context("s3:ListBucketVersions", **{"s3:prefix": "prod/final/ORG/"}),
+            )
+            == "allow"
+        )
+        assert (
+            evaluate(
+                pol,
+                "s3:ListBucketVersions",
+                BKT,
+                APP_ROLE,
+                request_context("s3:ListBucketVersions", **{"s3:prefix": "prod/other/"}),
+            )
+            == "implicit-deny"
+        )
+        assert (
+            evaluate(
+                pol,
+                "s3:ListBucketVersions",
+                BKT,
+                APP_ROLE,
+                {k: v for k, v in request_context("s3:ListBucketVersions").items() if k != "s3:prefix"},
+            )
+            == "implicit-deny"
+        )
 
     def test_the_policy_prefix_is_the_prefix_the_code_writes_under(self):
         source = (ROOT / "clinical" / "data_access.py").read_text(encoding="utf-8")
@@ -345,7 +464,9 @@ class TestTheBucketPolicyDeniesWhatItSaysAndNothingTheApplicationDoes:
         return evaluate([load("bucket_policy.json")], action, resource, principal, ctx) == "deny"
 
     def test_plain_http_and_old_tls_are_denied(self):
-        assert self.deny("s3:GetObjectVersion", request_context("s3:GetObjectVersion", **{"aws:SecureTransport": "false"}))
+        assert self.deny(
+            "s3:GetObjectVersion", request_context("s3:GetObjectVersion", **{"aws:SecureTransport": "false"})
+        )
         assert self.deny("s3:GetObjectVersion", request_context("s3:GetObjectVersion", **{"s3:TlsVersion": "1.1"}))
         assert not self.deny("s3:GetObjectVersion", request_context("s3:GetObjectVersion"))
 
@@ -356,7 +477,12 @@ class TestTheBucketPolicyDeniesWhatItSaysAndNothingTheApplicationDoes:
             assert not self.deny(action, request_context(action, **{"aws:PrincipalArn": BREAKGLASS}), BREAKGLASS)
 
     def test_bucket_administration_is_denied_for_everyone_but_the_infrastructure_admin(self):
-        for action in ("s3:PutBucketPolicy", "s3:PutBucketObjectLockConfiguration", "s3:PutLifecycleConfiguration", "s3:PutBucketVersioning"):
+        for action in (
+            "s3:PutBucketPolicy",
+            "s3:PutBucketObjectLockConfiguration",
+            "s3:PutLifecycleConfiguration",
+            "s3:PutBucketVersioning",
+        ):
             assert self.deny(action, request_context(action), APP_ROLE, BKT)
             assert not self.deny(action, request_context(action, **{"aws:PrincipalArn": INFRA_ADMIN}), INFRA_ADMIN, BKT)
 
@@ -367,11 +493,26 @@ class TestTheBucketPolicyDeniesWhatItSaysAndNothingTheApplicationDoes:
         assert not self.deny("s3:PutObject", self.put_ctx())
 
     def test_only_kms_encryption_is_accepted_but_an_absent_header_is_not_a_violation(self):
-        assert not self.deny("s3:PutObject", self.put_ctx())  # the application sends no SSE header: bucket default encryption applies
+        assert not self.deny(
+            "s3:PutObject", self.put_ctx()
+        )  # the application sends no SSE header: bucket default encryption applies
         assert self.deny("s3:PutObject", self.put_ctx(**{"s3:x-amz-server-side-encryption": "AES256"}))
         assert not self.deny("s3:PutObject", self.put_ctx(**{"s3:x-amz-server-side-encryption": "aws:kms"}))
-        assert self.deny("s3:PutObject", self.put_ctx(**{"s3:x-amz-server-side-encryption": "aws:kms", "s3:x-amz-server-side-encryption-aws-kms-key-id": "arn:aws:kms:eu-west-2:1:key/other"}))
-        assert not self.deny("s3:PutObject", self.put_ctx(**{"s3:x-amz-server-side-encryption": "aws:kms", "s3:x-amz-server-side-encryption-aws-kms-key-id": KEY}))
+        assert self.deny(
+            "s3:PutObject",
+            self.put_ctx(
+                **{
+                    "s3:x-amz-server-side-encryption": "aws:kms",
+                    "s3:x-amz-server-side-encryption-aws-kms-key-id": "arn:aws:kms:eu-west-2:1:key/other",
+                }
+            ),
+        )
+        assert not self.deny(
+            "s3:PutObject",
+            self.put_ctx(
+                **{"s3:x-amz-server-side-encryption": "aws:kms", "s3:x-amz-server-side-encryption-aws-kms-key-id": KEY}
+            ),
+        )
 
     def test_the_bucket_policy_allows_nobody_outside_the_account_and_names_no_wildcard_allow(self):
         assert all(st["Effect"] == "Deny" for st in load("bucket_policy.json")["Statement"])
@@ -384,12 +525,20 @@ class TestTheBucketPolicyDeniesWhatItSaysAndNothingTheApplicationDoes:
 class TestTheDoctorsOwnCallsAreCoveredByTheAuditorPolicyAndWriteNothing:
     READ_PREFIXES = ("get_", "head_", "list_", "describe_", "simulate_")
     ACTIONS = {
-        "head_bucket": "s3:ListBucket", "get_bucket_location": "s3:GetBucketLocation", "get_bucket_versioning": "s3:GetBucketVersioning",
-        "get_object_lock_configuration": "s3:GetBucketObjectLockConfiguration", "get_public_access_block": "s3:GetBucketPublicAccessBlock",
-        "get_bucket_ownership_controls": "s3:GetBucketOwnershipControls", "get_bucket_encryption": "s3:GetEncryptionConfiguration",
-        "get_bucket_policy": "s3:GetBucketPolicy", "get_bucket_lifecycle_configuration": "s3:GetLifecycleConfiguration",
-        "get_bucket_logging": "s3:GetBucketLogging", "get_bucket_replication": "s3:GetReplicationConfiguration",
-        "describe_key": "kms:DescribeKey", "simulate_principal_policy": "iam:SimulatePrincipalPolicy", "get_caller_identity": None,
+        "head_bucket": "s3:ListBucket",
+        "get_bucket_location": "s3:GetBucketLocation",
+        "get_bucket_versioning": "s3:GetBucketVersioning",
+        "get_object_lock_configuration": "s3:GetBucketObjectLockConfiguration",
+        "get_public_access_block": "s3:GetBucketPublicAccessBlock",
+        "get_bucket_ownership_controls": "s3:GetBucketOwnershipControls",
+        "get_bucket_encryption": "s3:GetEncryptionConfiguration",
+        "get_bucket_policy": "s3:GetBucketPolicy",
+        "get_bucket_lifecycle_configuration": "s3:GetLifecycleConfiguration",
+        "get_bucket_logging": "s3:GetBucketLogging",
+        "get_bucket_replication": "s3:GetReplicationConfiguration",
+        "describe_key": "kms:DescribeKey",
+        "simulate_principal_policy": "iam:SimulatePrincipalPolicy",
+        "get_caller_identity": None,
     }
 
     def doctor_calls(self) -> Set[str]:
@@ -397,7 +546,12 @@ class TestTheDoctorsOwnCallsAreCoveredByTheAuditorPolicyAndWriteNothing:
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "run_doctor")
         names = set()
         for node in ast.walk(fn):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id in ("s3", "sts", "iam", "kms"):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id in ("s3", "sts", "iam", "kms")
+            ):
                 names.add(node.func.attr)
         return names
 
@@ -410,19 +564,38 @@ class TestTheDoctorsOwnCallsAreCoveredByTheAuditorPolicyAndWriteNothing:
         calls = self.doctor_calls()
         assert calls <= set(self.ACTIONS), sorted(calls - set(self.ACTIONS))
         needed = {self.ACTIONS[c] for c in calls if self.ACTIONS[c]}
-        allowed = {a for st in load("auditor_doctor_policy.json")["Statement"] if st["Effect"] == "Allow" for a in _list(st["Action"])}
+        allowed = {
+            a
+            for st in load("auditor_doctor_policy.json")["Statement"]
+            if st["Effect"] == "Allow"
+            for a in _list(st["Action"])
+        }
         assert allowed == needed, {"unneeded": sorted(allowed - needed), "uncovered": sorted(needed - allowed)}
 
     def test_the_auditor_can_neither_write_nor_delete(self):
         pol = [load("auditor_doctor_policy.json")]
-        for action in ("s3:PutObject", "s3:PutObjectRetention", "s3:DeleteObjectVersion", "s3:BypassGovernanceRetention", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"):
+        for action in (
+            "s3:PutObject",
+            "s3:PutObjectRetention",
+            "s3:DeleteObjectVersion",
+            "s3:BypassGovernanceRetention",
+            "s3:PutBucketPolicy",
+            "s3:PutLifecycleConfiguration",
+        ):
             assert evaluate(pol, action, OBJ, "auditor", {}) == "deny", action
 
 
 class TestTheFilesAreWellFormed:
-    FILES = ("application_principal_policy.json", "auditor_doctor_policy.json", "bucket_policy.json", "kms_key_policy.json")
+    FILES = (
+        "application_principal_policy.json",
+        "auditor_doctor_policy.json",
+        "bucket_policy.json",
+        "kms_key_policy.json",
+    )
     ACTION_RE = re.compile(r"^[a-z0-9-]+:[A-Za-z0-9*]+$")
-    ARN_RE = re.compile(r"^(\*|arn:aws:(s3|kms|iam)::?[0-9]{0,12}:?[\w\-/*:.]*|arn:aws:s3:::[\w\-./*]+|arn:aws:kms:[\w-]+:[0-9]{12}:key/[\w-]+|arn:aws:iam::[0-9]{12}:\w+/?[\w\-]*)$")
+    ARN_RE = re.compile(
+        r"^(\*|arn:aws:(s3|kms|iam)::?[0-9]{0,12}:?[\w\-/*:.]*|arn:aws:s3:::[\w\-./*]+|arn:aws:kms:[\w-]+:[0-9]{12}:key/[\w-]+|arn:aws:iam::[0-9]{12}:\w+/?[\w\-]*)$"
+    )
 
     @pytest.mark.parametrize("name", FILES)
     def test_syntax_and_structure(self, name):
@@ -449,5 +622,14 @@ class TestTheFilesAreWellFormed:
 
     def test_the_expected_configuration_file_parses_and_names_every_doctor_item(self):
         expected = json.loads(raw("bucket_configuration_expected.json"))
-        for key in ("versioning", "object_lock", "public_access_block", "encryption", "bucket_policy", "lifecycle", "logging", "ownership_controls"):
+        for key in (
+            "versioning",
+            "object_lock",
+            "public_access_block",
+            "encryption",
+            "bucket_policy",
+            "lifecycle",
+            "logging",
+            "ownership_controls",
+        ):
             assert key in expected, key

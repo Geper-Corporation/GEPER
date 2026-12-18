@@ -65,6 +65,8 @@ from clinical import panel_scope as _panel_scope
 from clinical import patient_summary as _patient_summary
 from clinical import password_policy as _password_policy
 from clinical import request_context
+from clinical import phone_verify
+from clinical import sms_gateway
 from clinical import update_status as _update_status
 from clinical.password_policy import MAX_PASSWORD_BYTES, InvalidPasswordError
 from clinical.panel_scope import PanelNotRecordedError
@@ -1174,6 +1176,14 @@ class ReportIntegrityError(ValueError):
     RPT-07: an approved report's content no longer reproduces the hash sealed at approval, so it is not released. A ValueError
     subclass so the existing routes answer it as a refusal (400) without a new mapping; the message says "does not verify",
     never "tampered" (see `_classify_report_integrity`: a legacy form we do not recognise looks the same).
+    """
+
+
+class PatientLoginPhoneInUseError(Exception):
+    """
+    0061, and AUTH-10's counterpart for the number: another patient in this organisation already holds a portal credential under
+    this mobile number. A refusal to the STAFF principal enrolling (409), not a 500, for the same reason the address has one --
+    and like that one, the message deliberately does not repeat the number.
     """
 
 
@@ -13522,6 +13532,34 @@ class DataAccess:
     # lockout constants, the same GENERIC_AUTH_ERROR, the same absolute and
     # idle session windows. No second security policy was invented here.
 
+    def start_patient_login_phone_verification(self, session: Session, patient_id: uuid.UUID, phone: str) -> str:
+        """
+        0061. Send a confirmation code to a number an Administrator is about to enrol, and return the hint
+        (`sms_gateway.hint`, e.g. `+91•••••••210`) naming where it went.
+
+        ADMINISTRATOR ONLY, OWN ORGANISATION ONLY, AND THE GATE RUNS FIRST, exactly as `enrol_patient_login`'s does: the
+        patient read binds `org_id` from the session, so a real patient in another tenant reads like an invented one.
+
+        The code is held by `clinical/phone_verify.py` under an account key built from the organisation and the patient, so
+        two Administrators enrolling two patients at once do not overwrite each other's code, and a code asked for in one
+        hospital can never confirm a number in another. The number is NOT written here: nothing is stored until
+        `enrol_patient_login` is called with the code, so an abandoned enrolment leaves no row and no unverified number.
+        """
+        self._require_role(session, "Administrator")
+        _bound_text(phone, "phone", 32)
+
+        if not self._query_one(
+            "SELECT patient_id FROM patients WHERE patient_id = %s AND org_id = %s",
+            (patient_id, session.org_id),
+        ):
+            raise NotFoundError(PATIENT_NOT_FOUND)
+
+        number = sms_gateway.normalise_phone(phone)
+        if number is None:
+            raise ValueError("The phone number must be international, like +919876543210.")
+
+        return phone_verify.start(phone_verify.enrol_account(session.org_id, patient_id), number)
+
     @auditable(
         action="patient_login_enrolled",
         resource_type="patient_login",
@@ -13538,8 +13576,11 @@ class DataAccess:
         self,
         session: Session,
         patient_id: uuid.UUID,
-        email: str,
-        password: str,
+        email: Optional[str] = None,
+        password: Optional[str] = None,
+        *,
+        phone: Optional[str] = None,
+        phone_confirmed: bool = False,
     ) -> uuid.UUID:
         """
         Issue a portal credential for one patient. STAFF ENROLMENT: a staff
@@ -13578,8 +13619,30 @@ class DataAccess:
         """
         self._require_role(session, "Administrator")
         # AUTH-09 follow-up (after the role gate): bounded, NUL-free free text.
-        _bound_text(email, "email", 320)
+        if email is not None:
+            _bound_text(email, "email", 320)
         _bound_text(password, "password", 1024)
+
+        # 0061: a login must carry at least one way to reach its owner. The column's NOT NULL used to say this; since 0061 it is
+        # `patient_logins_has_a_contact`, and this refusal is the same rule in words a staff member can act on.
+        if email is None and phone is None:
+            raise ValueError("A portal login needs an e-mail address or a mobile number.")
+
+        # `password` keeps its position for every existing caller but now has a default, so a caller that forgets it is
+        # refused here rather than reaching the hasher with None.
+        if password is None:
+            raise ValueError("A portal login needs a password.")
+
+        # 0061: the NUMBER. Confirmation is the endpoint's job, exactly as it is for `set_own_patient_phone` -- the data layer is
+        # TOLD the number was confirmed and refuses one that is not, so a caller cannot store an unproved number by omission.
+        if phone is not None:
+            if not phone_confirmed:
+                raise ValueError("A mobile number must be confirmed with a code before it is stored.")
+            stored_phone = sms_gateway.normalise_phone(phone)
+            if stored_phone is None:
+                raise ValueError("The phone number must be international, like +919876543210.")
+        else:
+            stored_phone = None
 
         # The org predicate is bound from the session and never from an
         # argument. A real patient in another organisation reads exactly like
@@ -13605,7 +13668,15 @@ class DataAccess:
                 "patient is a proxy-access decision, not a re-enrolment."
             )
 
-        if self._query_one(
+        if stored_phone is not None and self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND phone = %s AND guardian_id IS NULL",
+            (session.org_id, stored_phone),
+        ):
+            # 0061: inside the same transaction as the insert, for the reason AUTH-10 gives below -- a clean refusal, and the
+            # number never reaches an exception text. A simultaneous enrolment of the same number still loses to the index.
+            raise PatientLoginPhoneInUseError("That mobile number is already used by another patient's portal login.")
+
+        if email is not None and self._query_one(
             "SELECT 1 FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(btrim(%s)) AND guardian_id IS NULL",
             (session.org_id, email),
         ):
@@ -13621,14 +13692,17 @@ class DataAccess:
         self._execute(
             # AUTH-14: a password an Administrator chose is a hand-over password; the patient must replace it
             # before anything else, exactly as create_staff_user and reset_patient_password already require.
-            "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, password_hash, "
+            "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, phone, phone_verified_at, password_hash, "
             "                            password_changed_at, password_reset_required, enrolled_by, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s)",
             (
                 patient_login_id,
                 patient_id,
                 session.org_id,
                 email,
+                stored_phone,
+                # 0061: patient_logins_phone_verified_together -- the two are written together or not at all.
+                (now if stored_phone is not None else None),
                 # The same hasher that hashes staff passwords. Not a second
                 # credential format, and not a second cost parameter.
                 self._hash_new_password(password, org_id=session.org_id, email=email),  # AUTH-14

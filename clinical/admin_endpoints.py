@@ -351,6 +351,7 @@ from clinical.data_access import (
     NotFoundError,
     PatientAlreadyEnrolledError,
     PatientLoginEmailInUseError,
+    PatientLoginPhoneInUseError,
     RetentionPolicyBoundsError,
     Session,
     StepUpVerificationError,
@@ -358,6 +359,7 @@ from clinical.data_access import (
     role_grant_step_up_purpose,
     scrub_audit_details,
 )
+from clinical import phone_verify
 from clinical.endpoints import _get_data_access, _get_session, _request_scoped_data_access
 from clinical.route_classes import BoundedBodyRoute, NoEchoRoute, UnprocessableResponse
 
@@ -581,12 +583,37 @@ class PatientLoginEnrolmentRequest(BaseModel):
     mean this handler invented a credential policy the domain layer does
     not have. It is never echoed back: `PatientLoginEnrolled` carries the
     identifier and nothing else.
+
+    0061: `email` IS NOW OPTIONAL and `phone`/`phone_code` join it, because in India a mobile number is what a patient
+    has and an e-mail address often is not. At least one contact is required, and that requirement is stated by
+    `enrol_patient_login` and by `patient_logins_has_a_contact` -- NOT by a pydantic validator, for the reason the
+    paragraphs above give: a 422 chosen by the body's content would answer a caller whose authorisation has not been
+    evaluated. All three are therefore plain optional strings with no constraints. `phone_code` is the code sent by
+    `POST /admin/patients/{patient_id}/logins/phone-code`; the handler enrols the number `phone_verify.confirm` RETURNS,
+    not the one repeated in this body.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    email: str
+    email: Optional[str] = None
     password: str
+    phone: Optional[str] = None
+    phone_code: Optional[str] = None
+
+
+class PatientLoginPhoneCodeRequest(BaseModel):
+    """0061. The body of `POST /admin/patients/{patient_id}/logins/phone-code`. Not validated here, for the reason
+    `PatientLoginEnrolmentRequest` states: the role gate is in the domain method and runs first."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    phone: str
+
+
+class PatientLoginPhoneCodeSent(BaseModel):
+    """Where the code went, masked (`sms_gateway.hint`): never the whole number."""
+
+    code_sent_to: str
 
 
 class PatientLoginEnrolled(BaseModel):
@@ -1047,6 +1074,57 @@ def find_patient_by_mrn_for_login(
 
 
 @router.post(
+    "/patients/{patient_id}/logins/phone-code",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PatientLoginPhoneCodeSent,
+    summary="Send a confirmation code to a mobile number about to be enrolled, in the CALLER'S OWN organisation",
+    responses={
+        202: {"description": "A code was sent to the number"},
+        400: {"model": ErrorResponse, "description": "The number is not international"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found"},
+        409: {"model": ErrorResponse, "description": "There is no way to send a code"},
+    },
+)
+def start_patient_login_phone_verification(
+    patient_id: str,
+    body: PatientLoginPhoneCodeRequest,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PatientLoginPhoneCodeSent:
+    """
+    `DataAccess.start_patient_login_phone_verification`, and nothing else. 0061.
+
+    THE FIRST OF TWO CALLS. The patient reads the code off their phone at the desk and the Administrator quotes it back to
+    `POST /patients/{patient_id}/logins`. Nothing is stored here, so an enrolment abandoned after this call leaves no row
+    and no unverified number -- which is what `patient_logins_phone_verified_together` exists to guarantee.
+
+    THE GATE IS THE DOMAIN METHOD'S AND RUNS FIRST, as it does for enrolment: `_require_role(session, "Administrator")` is
+    that method's first statement, before the patient read, so the 403 is a function of the caller's roles alone and a
+    patient in another tenant reads exactly like an invented one.
+
+    WHAT COMES BACK IS MASKED. `sms_gateway.hint` gives `+91•••••••210`, enough for the Administrator to see the code went
+    to the number they typed and not enough to be a disclosure.
+    """
+    target = _target(patient_id)
+    try:
+        hint = dao.start_patient_login_phone_verification(session, target, body.phone)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except phone_verify.NowhereToSend:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="no_way_to_send_code")
+    except phone_verify.PhoneNotSent:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="code_not_sent")
+    except ValueError as exc:
+        # A number that is not E.164. Fixed text; it never echoes the number.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return PatientLoginPhoneCodeSent(code_sent_to=hint)
+
+
+@router.post(
     "/patients/{patient_id}/logins",
     status_code=status.HTTP_201_CREATED,
     response_model=PatientLoginEnrolled,
@@ -1115,8 +1193,32 @@ def enrol_patient_login(
     revocation route takes.
     """
     target = _target(patient_id)
+
+    # 0061: the number is confirmed HERE, before the domain call, exactly as `credential_endpoints.py` confirms the
+    # patient's own number -- and what is enrolled is the number `confirm` RETURNS, never `body.phone`. A body that
+    # repeated a different number than the one the code was sent to would otherwise store the unproved one.
+    confirmed_phone: Optional[str] = None
+    if body.phone is not None:
+        if body.phone_code is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="phone_code_required")
+        try:
+            confirmed_phone = phone_verify.confirm(phone_verify.enrol_account(session.org_id, target), body.phone_code)
+        except phone_verify.PhoneCodeWrong:
+            # 400, NOT the 401 the patient's own path answers: this Administrator IS authenticated, and a 401 would tell
+            # their client to sign them in again over a mistyped six digits.
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="wrong_code")
+        except phone_verify.PhoneCodeSpent:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="code_expired")
+
     try:
-        patient_login_id = dao.enrol_patient_login(session, target, body.email, body.password)
+        patient_login_id = dao.enrol_patient_login(
+            session,
+            target,
+            body.email,
+            body.password,
+            phone=confirmed_phone,
+            phone_confirmed=confirmed_phone is not None,
+        )
     except AuthorizationError:
         raise _forbidden()
     except NotFoundError:
@@ -1124,6 +1226,9 @@ def enrol_patient_login(
     except PatientAlreadyEnrolledError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except PatientLoginEmailInUseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except PatientLoginPhoneInUseError as exc:
+        # 0061, and 409 for AUTH-10's reason: the number belongs to another patient's login. The message never repeats it.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except InvalidPasswordError as exc:
         # IDN-03: a password the service cannot store is the caller's error, not a server fault. The message is fixed

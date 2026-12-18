@@ -131,6 +131,13 @@ def _hash(challenge: str, code: str) -> bytes:
     return hashlib.sha256(f"{challenge}:{code}".encode()).digest()
 
 
+_TEXT_FOR = {
+    "sign_in": "is your MY GE FILE sign-in code.",
+    "password_reset": "is your MY GE FILE code to choose a new password.",
+    "phone_change": "is your MY GE FILE code to change the number your codes are sent to.",
+}
+
+
 def hold(session_value: str, account: str, email: str, phone: Optional[str] = None, purpose: str = "sign_in") -> str:
     """
     Sends a code and keeps the session until it comes back. Returns the challenge that names this wait.
@@ -142,7 +149,9 @@ def hold(session_value: str, account: str, email: str, phone: Optional[str] = No
     address = (phone if by_text else (email or "")).strip().lower()
     # ASCII only: the database matches addresses case-insensitively, and a look-alike letter that folds to a plain one
     # must not steer the code to a different mailbox.
-    if not by_text and (not address.isascii() or address.count("@") != 1 or any(c.isspace() or c in ",;<>" for c in address)):
+    if not by_text and (
+        not address.isascii() or address.count("@") != 1 or any(c.isspace() or c in ",;<>" for c in address)
+    ):
         raise CodeNotSent("address")
     now = time.time()
     with _lock:
@@ -157,7 +166,13 @@ def hold(session_value: str, account: str, email: str, phone: Optional[str] = No
     try:
         if by_text:
             try:
-                sms_gateway.send(address, f"{code} is your MY GE FILE sign-in code. It works for 10 minutes.")
+                # The MAIL wording has followed `purpose` since phone_change; the TEXT said "sign-in code" whatever it
+                # was for. Nothing reached it while no reset went by text, and a patient choosing a new password must
+                # not be told they are being sent a sign-in code -- that is the sentence someone talking a code out of
+                # them would want them to read.
+                sms_gateway.send(
+                    address, f"{code} {_TEXT_FOR.get(purpose, _TEXT_FOR['sign_in'])} It works for 10 minutes."
+                )
             except sms_gateway.SmsNotSent:
                 if not (mail_enabled() and email and email.isascii() and email.count("@") == 1):
                     raise
@@ -221,7 +236,9 @@ def _b64(data: bytes) -> str:
 def _smtp_password_or_empty() -> str:
     try:
         return smtp_settings.password() or ""
-    except Exception:  # a broken password file: no key from it (the trust note then needs CLINICAL_DEVICE_TRUST_KEY or the SMS one)
+    except (
+        Exception
+    ):  # a broken password file: no key from it (the trust note then needs CLINICAL_DEVICE_TRUST_KEY or the SMS one)
         return ""
 
 

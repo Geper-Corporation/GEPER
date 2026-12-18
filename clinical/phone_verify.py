@@ -90,6 +90,29 @@ def _hash(account: str, phone: str, code: str) -> bytes:
     return hashlib.sha256(f"{account}:{phone}:{code}".encode()).digest()
 
 
+def enrol_account(org_id, patient_id) -> str:
+    """
+    0061. The account key for a patient-login enrolment in progress.
+
+    BOTH IDS ARE IN IT. Two Administrators enrolling two patients at once must not overwrite each other's code, and a code
+    asked for in one hospital must never confirm a number in another.
+
+    IT LIVES HERE AND NOT ON `DataAccess` because the enrolment endpoint confirms the code itself -- as
+    `credential_endpoints.py` does for a patient's own number -- and `test_w152_admin_surface.py` requires each admin
+    handler to call exactly ONE domain method. A key builder hanging off the DAO would have made that two.
+    """
+    return f"enrol-patient-login:{org_id}:{patient_id}"
+
+
+def correction_account(org_id, patient_login_id) -> str:
+    """
+    0061. The account key for CORRECTING the number on a credential that already exists, keyed on the credential rather
+    than on the patient. Distinct from `enrol_account` on purpose: a code sent to begin an enrolment must not confirm a
+    correction on an existing credential, or the reverse.
+    """
+    return f"correct-patient-login:{org_id}:{patient_login_id}"
+
+
 def start(account: str, number: str) -> str:
     """Texts a code to `number`. Returns the number in its stored form (+919876543210)."""
     phone = sms_gateway.normalise_phone(number)
@@ -168,7 +191,9 @@ def channels(current_phone: Optional[str], email: Optional[str]) -> list[str]:
     return found
 
 
-def authorise_start(account: str, session_key: str, current_phone: Optional[str], email: Optional[str], via: Optional[str] = None) -> str:
+def authorise_start(
+    account: str, session_key: str, current_phone: Optional[str], email: Optional[str], via: Optional[str] = None
+) -> str:
     """
     Sends a code to the account's CURRENT confirmed number, or to its e-mail address (`via` may ask for one of the two).
     A text that cannot be sent falls back to the mailbox, as at sign-in. Returns where it went, mostly hidden.
@@ -191,7 +216,10 @@ def authorise_start(account: str, session_key: str, current_phone: Optional[str]
         if channel == "phone":
             address = str(current_phone)
             try:
-                sms_gateway.send(address, f"{code} is your MY GE FILE code to change the phone number used to sign in. It works for 10 minutes.")
+                sms_gateway.send(
+                    address,
+                    f"{code} is your MY GE FILE code to change the phone number used to sign in. It works for 10 minutes.",
+                )
             except sms_gateway.SmsNotSent:
                 if via == "phone" or "email" not in open_channels:
                     raise
@@ -202,7 +230,9 @@ def authorise_start(account: str, session_key: str, current_phone: Optional[str]
     except Exception as failure:  # noqa: BLE001 -- the reason may name the mail account or the gateway; it is not passed on
         raise PhoneNotSent("send") from failure
     with _lock:
-        _authorising[account] = _Waiting(address, _authorise_hash(account, session_key, address, code), now + CODE_SECONDS)
+        _authorising[account] = _Waiting(
+            address, _authorise_hash(account, session_key, address, code), now + CODE_SECONDS
+        )
     return hint_for(address)
 
 
@@ -226,7 +256,9 @@ def authorise_confirm(account: str, session_key: str, code: str) -> None:
         waiting = _authorising.get(account)
         if waiting is None or waiting.expires < now:
             raise PhoneCodeSpent()
-        if not hmac.compare_digest(waiting.code_hash, _authorise_hash(account, session_key, waiting.phone, (code or "").strip())):
+        if not hmac.compare_digest(
+            waiting.code_hash, _authorise_hash(account, session_key, waiting.phone, (code or "").strip())
+        ):
             waiting.tries += 1
             if waiting.tries >= MAX_TRIES:
                 del _authorising[account]

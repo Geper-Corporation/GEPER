@@ -631,7 +631,17 @@ class TestTheGateRunsFirst:
                     for stmt in node.body
                     if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
                 }
-        assert found == {"email": ("str", None), "password": ("str", None)}, found
+        # 0061 widened this model: `email` became optional and `phone`/`phone_code` joined it, because a patient with a
+        # mobile number and no e-mail address must be enrollable. WHAT THIS GUARD STILL PINS IS THE ABSENCE OF
+        # CONSTRAINTS -- a Field(min_length=...), an EmailStr or any other validator would change an annotation or a
+        # default here and fail this line. Optional[str] = None is not a constraint; it is the absence of a requirement
+        # that the domain method and `patient_logins_has_a_contact` state instead, after the role gate.
+        assert found == {
+            "email": ("Optional[str]", "None"),
+            "password": ("str", None),
+            "phone": ("Optional[str]", "None"),
+            "phone_code": ("Optional[str]", "None"),
+        }, found
 
     def test_the_refusal_does_not_vary_with_the_body_for_a_caller_without_the_role(self, client, seeded):
         """
@@ -1099,7 +1109,12 @@ class TestThePatientIdentifierIsNeverAnAuthorityClaim:
         found = self._identity_parameters(ADMIN_MODULE.read_text(encoding="utf-8"))
         assert found == {
             "enrol_patient_login": ["patient_id"],
+            # 0061: the phone-code route takes the same path target, resolved in the caller's own organisation.
+            "start_patient_login_phone_verification": ["patient_id"],
             "set_patient_login_disabled": ["patient_login_id"],
+            # 0061: both correction routes take the CREDENTIAL as the path target, resolved in the caller's own org.
+            "correct_patient_login_contact": ["patient_login_id"],
+            "start_patient_login_contact_phone_verification": ["patient_login_id"],
         }, found
 
     def test_a_patient_cannot_name_another_patient_through_the_portal(self, client, seeded):
@@ -1212,12 +1227,18 @@ class TestNoPublicPatientSelfRegistration:
         # AUTH-15: the two first-enrolment routes are unauthenticated BY DESIGN too (a person with no factor has no session to present;
         # they need the password AND an Administrator-issued one-time enrolment code, and open a session only at the end).
         public = {
-            "/", "/auth/login", "/portal/login", "/healthz", "/readyz",
-            "/auth/enrol-second-factor/begin", "/auth/enrol-second-factor/complete",
+            "/",
+            "/auth/login",
+            "/portal/login",
+            "/healthz",
+            "/readyz",
+            "/auth/enrol-second-factor/begin",
+            "/auth/enrol-second-factor/complete",
             # migration 0051: the sign-in page asks whether this address may sign in at all; one boolean, no data
             "/auth/staff-network",
             # migration 0058: is this a registered computer (one boolean), and redeem an Administrator's one-time registration code
-            "/auth/computer", "/auth/computer/register",
+            "/auth/computer",
+            "/auth/computer/register",
         }
         unguarded = []
         seen = 0

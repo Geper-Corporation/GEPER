@@ -28,8 +28,11 @@ AUTH_METHODS = frozenset(
         "complete_second_factor_enrolment",
         "change_own_password",
         "change_own_patient_password",
-        # the patient's own "forgot my password" (an e-mailed code, then a new password): the credential plane, like the change above
+        # the patient's own "forgot my password" (a code, then a new password): the credential plane, like the change above
         "patient_reset_accounts",
+        # 0061: the same lookup by MOBILE NUMBER, for a patient who holds a login with a number and no address. Same
+        # plane, same reason: it reads a credential before anyone is signed in.
+        "patient_reset_accounts_by_phone",
         "reset_own_patient_password_by_code",
         "reset_user_password",
         "issue_mfa_enrolment_code",
@@ -179,9 +182,11 @@ _MINTED = (
 )
 MFA_EXEMPT_MODULES: dict[str, str] = {
     "test_w164_mfa": _FACTOR_ITSELF,
-    "test_closure_auth15_mandatory_mfa": "runs the production policy ON by itself (`_policy_on`) with deliberately unenrolled accounts; " + _FACTOR_ITSELF,
+    "test_closure_auth15_mandatory_mfa": "runs the production policy ON by itself (`_policy_on`) with deliberately unenrolled accounts; "
+    + _FACTOR_ITSELF,
     "test_stab_auth15_second_factor_switch": _FACTOR_ITSELF,
-    "test_onb52_enrolment_without_org": "runs the production policy ON by itself (`_policy_on`) with deliberately unenrolled accounts; " + _FACTOR_ITSELF,
+    "test_onb52_enrolment_without_org": "runs the production policy ON by itself (`_policy_on`) with deliberately unenrolled accounts; "
+    + _FACTOR_ITSELF,
 }
 MFA_EXEMPT_TESTS: dict[str, str] = {
     "test_identity.py::TestTotp": _FACTOR_ITSELF,

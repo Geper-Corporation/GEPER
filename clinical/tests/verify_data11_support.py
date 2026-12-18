@@ -148,16 +148,22 @@ def _value(ty: str) -> Any:
     if ty == "bytea":
         return uuid.uuid4().bytes * 2
     if ty == "uuid[]":
-        return "{" + str(uuid.uuid4()) + "}"  # MIGRATION 0036: patient_duplicate_decisions.matched_patient_ids (at least one matched patient)
+        return (
+            "{" + str(uuid.uuid4()) + "}"
+        )  # MIGRATION 0036: patient_duplicate_decisions.matched_patient_ids (at least one matched patient)
     if ty == "text[]":
         return "{}"  # MIGRATION 0029: guardian_consent_policy_versions.accepted_methods (an empty list: fail closed)
-    if ty == "cidr":  # MIGRATION 0051: staff_network_ranges.cidr (a distinct /24 per row; a /0 is refused by the table's CHECK)
+    if (
+        ty == "cidr"
+    ):  # MIGRATION 0051: staff_network_ranges.cidr (a distinct /24 per row; a /0 is refused by the table's CHECK)
         n = _Counter.next()
         return f"10.{(n // 256) % 256}.{n % 256}.0/24"
     if ty == "inet":
         n = _Counter.next()
         return f"10.{(n // 256) % 256}.{n % 256}.1"
-    if ty.startswith("vector("):  # MIGRATION 0047: knowledge_chunks.embedding (pgvector); a unit vector of the declared dimension
+    if ty.startswith(
+        "vector("
+    ):  # MIGRATION 0047: knowledge_chunks.embedding (pgvector); a unit vector of the declared dimension
         dim = int(ty[7:-1])
         return "[" + ",".join(["1"] + ["0"] * (dim - 1)) + "]"
     raise AssertionError(f"verify_data11_support cannot synthesise a value of type {ty}: extend _value()")
@@ -166,6 +172,12 @@ def _value(ty: str) -> Any:
 # Columns whose CHECK constraints relate several columns (role-for-event, content envelopes): a satisfying literal, per table.
 _OVERRIDES: dict[str, dict[str, Any]] = {
     "caller_approvals": {"actor_role": "Administrator"},
+    # 0061. This seeder fills only the columns that are NOT NULL without a default, and migration 0061 made
+    # `patient_logins.email` nullable so a patient with a mobile number and no address can hold a login. The column's
+    # NOT NULL was what used to make the seeder provide a contact; `patient_logins_has_a_contact` now requires one and
+    # nothing would supply it, so every seeded row was refused. An address is supplied here, unique per row because the
+    # partial unique index still forbids two logins sharing one.
+    "patient_logins": {"email": lambda: f"seeded-{uuid.uuid4().hex[:12]}@verify.test"},
     # MIGRATION 0024: an invitation row must satisfy the creator / purpose / address / expiry CHECKs, which the catalogue-derived seeding cannot guess
     # (a callable is evaluated per row so two seeded rows never share an address). The foreign key to the creating user is not enforced while the
     # world is seeded with session_replication_role = replica, like every other seeded row.
@@ -216,7 +228,10 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     "sample_qc_correction_requests": {"original_qc_status": "failed", "proposed_qc_status": "passed"},
     "sample_qc_correction_decisions": {"decision": "approved"},
     # MIGRATION 0036 (QA-BUG-002): a duplicate decision names at least one matched patient (an array column the generic seeding cannot synthesise)
-    "patient_duplicate_decisions": {"decision": "registered_anyway", "matched_patient_ids": lambda: "{" + str(uuid.uuid4()) + "}"},
+    "patient_duplicate_decisions": {
+        "decision": "registered_anyway",
+        "matched_patient_ids": lambda: "{" + str(uuid.uuid4()) + "}",
+    },
     "report_legal_hold_events": {"event": "released"},
     # MIGRATION 0046 (staff UI route 4): an analysis request's VCF path is absolute (the generated text is not)
     "analysis_requests": {"vcf_path": "/srv/synthetic/seed.vcf"},
@@ -227,7 +242,12 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     # columns the catalogue-derived seeding leaves NULL); the author's key is random, like every seeded foreign key
     # MIGRATION 0050: a ticket raised here names its raiser (`support_tickets_raiser_known`; only an imported ticket has none)
     "support_tickets": {"created_by": lambda: uuid.uuid4()},
-    "support_ticket_messages": {"kind": "reply", "body": "seed reply", "author_kind": "hospital", "author_user_id": lambda: uuid.uuid4()},
+    "support_ticket_messages": {
+        "kind": "reply",
+        "body": "seed reply",
+        "author_kind": "hospital",
+        "author_user_id": lambda: uuid.uuid4(),
+    },
     # a grant of support access expires after it is granted and within a day (`support_access_grants_window`)
     "support_access_grants": {"granted_at": "2026-08-01T12:00:00+00", "expires_at": "2026-08-01T16:00:00+00"},
     # MIGRATION 0050 (ask an Administrator): a thread entry is a reply with a body (the `kind_whole` CHECK relates columns the seeding leaves NULL)
@@ -239,7 +259,10 @@ _OVERRIDES: dict[str, dict[str, Any]] = {
     # MIGRATION 0057 (pipeline runs): the pipeline's sample name has a fixed shape
     "pipeline_runs": {"pipeline_sample_ref": "GEPER-seed"},
     # MIGRATION 0058 (hospital computers): a seeded computer is a WAITING one, with its 32-byte code hash (unique) and the code's expiry
-    "staff_computers": {"code_hash": lambda: hashlib.sha256(uuid.uuid4().bytes).digest(), "code_expires_at": "2026-08-01T12:15:00+00"},
+    "staff_computers": {
+        "code_hash": lambda: hashlib.sha256(uuid.uuid4().bytes).digest(),
+        "code_expires_at": "2026-08-01T12:15:00+00",
+    },
     # MIGRATION 0060 (India privacy): the contact's address has the shape of one; an erasure's deletion time is at least 48 hours after approval
     "data_contact_versions": {"email": "seed-contact@org.test"},
     # (a seeded erasure is SCHEDULED far ahead, so `POST /admin/erasures/run-due` never acts on a seeded row whose foreign keys are random)

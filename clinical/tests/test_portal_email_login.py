@@ -36,7 +36,14 @@ def orgs(bound_http, owner_conn):
         own = dao.create_patient(staff, f"Own {tag}", dt.date(1985, 5, 5), "M")
         dao.enrol_patient_login(staff, shared, SHARED, PASSWORD)
         dao.enrol_patient_login(staff, own, f"Own.{tag.upper()}@Portal.Example", PASSWORD)
-        out[tag] = {"org_id": org_id, "staff": staff, "test_id": test_id, "first_patient": shared, "own": own, "dao": dao}
+        out[tag] = {
+            "org_id": org_id,
+            "staff": staff,
+            "test_id": test_id,
+            "first_patient": shared,
+            "own": own,
+            "dao": dao,
+        }
     owner_conn.commit()
     return out
 
@@ -51,9 +58,7 @@ def _login(client, email, password=PASSWORD, org_id=None):
 
 def _failed_attempts(conn, email):
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT org_id, failed_login_attempts FROM patient_logins WHERE lower(email) = lower(%s)", (email,)
-        )
+        cur.execute("SELECT org_id, failed_login_attempts FROM patient_logins WHERE lower(email) = lower(%s)", (email,))
         rows = dict(cur.fetchall())
     conn.rollback()
     return rows
@@ -133,7 +138,11 @@ class TestEmailAndPasswordOnly:
 
     def test_a_malformed_request_does_not_echo_the_password(self, bound_http, orgs):
         response = bound_http.post("/portal/login", json={"password": "do-not-echo-this-password"})
-        assert response.status_code == 422
+        # 0061 changed this status from 422 to 400, and the change is deliberate. `email` became optional on the wire so
+        # that every client written against the e-mail-only shape keeps working when `phone` joined it, so a body naming
+        # NEITHER is no longer a pydantic shape error but the handler's own refusal. WHAT THIS TEST IS FOR -- that a
+        # malformed request never echoes the password and is never cached -- is asserted below and unchanged.
+        assert response.status_code == 400
         assert "do-not-echo-this-password" not in response.text
         assert response.headers["cache-control"] == "no-store"
 
@@ -182,7 +191,9 @@ class TestTheNewReadsAreSessionBound:
             "analysis_completed_at",
         }
         consents = bound_http.get("/portal/me/consents").json()
-        assert consents and all(set(c) == {"scope", "recorded_at", "withdrawn_at", "status", "notice_version"} for c in consents)  # notice_version: migration 0060
+        assert consents and all(
+            set(c) == {"scope", "recorded_at", "withdrawn_at", "status", "notice_version"} for c in consents
+        )  # notice_version: migration 0060
         account = bound_http.get("/portal/me/account").json()
         assert account["email"] == SHARED and account["organisation_name"] == "Hospital a"
 

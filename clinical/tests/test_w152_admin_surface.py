@@ -458,7 +458,17 @@ class TestTheSurfaceIsMounted:
             path == "/"
             or path.startswith(
                 (
-                    "/auth/", "/portal/", "/exceptions/", "/lab/", "/clinic/", "/review/", "/knowledge/", "/help/", "/alerts", "/healthz", "/readyz",
+                    "/auth/",
+                    "/portal/",
+                    "/exceptions/",
+                    "/lab/",
+                    "/clinic/",
+                    "/review/",
+                    "/knowledge/",
+                    "/help/",
+                    "/alerts",
+                    "/healthz",
+                    "/readyz",
                 )
             )
             for path in non_admin
@@ -771,7 +781,10 @@ class TestTheCrossOrganisationCallIsRefused:
     def test_a_real_user_in_the_other_organisation_cannot_be_given_a_role(self, client, seeded, reader):
         response = client.post(
             f"/admin/users/{seeded['target_b']}/roles",
-            json={"role": "Administrator", "totp_code": _code(seeded, "a")},  # WP9: every Administrator grant needs the caller's fresh code
+            json={
+                "role": "Administrator",
+                "totp_code": _code(seeded, "a"),
+            },  # WP9: every Administrator grant needs the caller's fresh code
             cookies={STAFF_COOKIE: seeded["admin_a_sid"]},
         )
         assert _pair(response) == NOT_FOUND, response.text
@@ -812,7 +825,10 @@ class TestTheCrossOrganisationCallIsRefused:
         assert (
             client.post(
                 f"/admin/users/{seeded['target_b']}/roles",
-                json={"role": "Administrator", "totp_code": _code(seeded, "b")},  # WP9: every Administrator grant needs the caller's fresh code
+                json={
+                    "role": "Administrator",
+                    "totp_code": _code(seeded, "b"),
+                },  # WP9: every Administrator grant needs the caller's fresh code
                 cookies={STAFF_COOKIE: seeded["admin_b_sid"]},
             ).status_code
             == 201
@@ -1079,8 +1095,13 @@ class TestNoCallerControlledOrganisationEscape:
             # HOSPITAL ONBOARDING (migration 0024, WP4): the profile edit's allow-listed body and the optional body of the role revocation (the D5
             # step-up code). Both declare `extra="forbid"` and neither names an organisation, so both sit inside this "no inbound organisation" scan.
             "OrganisationProfilePatch",
+            # 0061: the body of the contact-correction route. Constrains no value and names no organisation.
+            "PatientLoginContactCorrection",
             "PatientLoginEnrolmentRequest",
             # ONB-53 (option C): the retention PUT's body. `extra="forbid"`, no organisation, no artefact class, no actor.
+            # 0061: the body of the phone-code route. Constrains no value, for the reason PatientLoginEnrolmentRequest
+            # gives, and names no organisation: the patient is the path target and the org comes from the session.
+            "PatientLoginPhoneCodeRequest",
             "RetentionPolicyPut",
             "RetractionRequest",
             "RoleAssignmentRequest",
@@ -1185,7 +1206,10 @@ class TestTheAuditRowNamesTheRightActorOrganisationAndTarget:
         assert (
             client.post(
                 f"/admin/users/{seeded['target_b']}/roles",
-                json={"role": "Administrator", "totp_code": _code(seeded, "a")},  # WP9: every Administrator grant needs the caller's fresh code
+                json={
+                    "role": "Administrator",
+                    "totp_code": _code(seeded, "a"),
+                },  # WP9: every Administrator grant needs the caller's fresh code
                 cookies={STAFF_COOKIE: seeded["admin_a_sid"]},
             ).status_code
             == 404
@@ -1260,6 +1284,16 @@ class TestTheHandlersComposeNoDecoratedCalls:
             # a version that read the patient back to echo its name would
             # commit the enrolment's audit row and then fail.
             "enrol_patient_login",
+            # 0061. Sending the confirmation code to a mobile number about to be enrolled. ONE decorated call, like every
+            # other handler here: the code itself is confirmed by `phone_verify`, which is not a domain method, and the
+            # account key is built by `phone_verify.enrol_account` rather than hanging off the DAO -- precisely so this
+            # handler's census entry stays one name long.
+            "start_patient_login_phone_verification",
+            # 0061. Correcting a wrong contact, and the correction's own code route. A desk that mistyped the address
+            # could not revoke and re-enrol -- patient_logins_one_per_patient forbids a second own login -- so the row is
+            # updated and the credential's live sessions end. One decorated call each, like every handler here.
+            "correct_patient_login_contact",
+            "start_patient_login_contact_phone_verification",
             # Finding the patient for that credential by exact hospital number: one read-only decorated call, same-named as the domain
             # method, returning the patient id and the login only.
             "find_patient_by_mrn_for_login",
@@ -1344,7 +1378,10 @@ class TestTheFailedWriteLeavesNothing:
         assert (
             client.post(
                 f"/admin/users/{seeded['target_b']}/roles",
-                json={"role": "Administrator", "totp_code": _code(seeded, "a")},  # WP9: every Administrator grant needs the caller's fresh code
+                json={
+                    "role": "Administrator",
+                    "totp_code": _code(seeded, "a"),
+                },  # WP9: every Administrator grant needs the caller's fresh code
                 cookies={STAFF_COOKIE: seeded["admin_a_sid"]},
             ).status_code
             == 404

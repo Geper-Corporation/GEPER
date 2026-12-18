@@ -1834,7 +1834,8 @@ class TestTheRouteCensusGrewByExactlyTwo:
         # 240: + 13 for the India privacy defaults (migration 0060): portal reads, `privacy_endpoints.py`, the guardian login, breach notices.
         # 227: + the patient's "forgot my password" (`POST /portal/password-reset` and its `/complete`).
         # 241: + `POST /admin/patients/lookup` (an Administrator finds a patient by exact hospital number; patient id only).
-        assert len(served_routes(app)) == 241, served_routes(app)
+        # 244: + the three routes migration 0061 adds (enrolment phone code, contact correction, correction phone code).
+        assert len(served_routes(app)) == 244, served_routes(app)
         sites = {path for path, _ in _call_sites("_release_report")}
         assert sites & modules == set(), sites
         # The needle's single origin, proved rather than asserted.

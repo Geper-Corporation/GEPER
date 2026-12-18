@@ -307,7 +307,12 @@ class TestCookiePolicyLivesInExactlyOneModule:
                 # The Google / Microsoft sign-in's ten-minute state cookie is not a session and cannot be `strict`.
                 # So are the two of the e-mailed sign-in code (the waiting code, the trusted device).
                 # Migration 0058: a registered hospital computer's key must outlive every session, so it has a max_age and its own helper.
-                assert node.name in ("_set_session_cookie", "_set_sign_in_state_cookie", "_set_second_step_cookie", "_set_computer_cookie"), (
+                assert node.name in (
+                    "_set_session_cookie",
+                    "_set_sign_in_state_cookie",
+                    "_set_second_step_cookie",
+                    "_set_computer_cookie",
+                ), (
                     f"{node.name} sets a cookie directly instead of going through "
                     "_set_session_cookie -- that is how two cookie policies begin"
                 )
@@ -520,6 +525,14 @@ class TestTheRouteCensus:
             # back only the patient's id and their login, if any. Same shape: staff session, Administrator gate in the domain method, the
             # organisation from `Session.org_id`. Not a search, and nothing clinical comes back.
             ("/admin/patients/lookup", ("POST",)),
+            # 0061. THE THREE ROUTES MIGRATION 0061 ADDS, so a patient who has a mobile number and no e-mail address can
+            # hold a portal login and a mistyped contact can be put right: the enrolment code route, the correction, and
+            # the correction's own code route. All three are STAFF routes on the STAFF router behind
+            # `clinical.endpoints._get_session`, Administrator-gated inside their domain methods, and each takes its
+            # organisation from `Session.org_id`.
+            ("/admin/patient-logins/{patient_login_id}/contact", ("PATCH",)),
+            ("/admin/patient-logins/{patient_login_id}/contact/phone-code", ("POST",)),
+            ("/admin/patients/{patient_id}/logins/phone-code", ("POST",)),
             ("/admin/patient-logins/{patient_login_id}/disabled", ("POST",)),
             ("/admin/audit", ("GET",)),
             # Milestone 2, Phase A. THE STAFF DIRECTORY: three read-only, Administrator-only routes, each a single
@@ -665,18 +678,45 @@ class TestTheRouteCensus:
             ("/clinic/orders/{order_id}/reports", ("GET",)),  # the reports reached from one order (read-only)
             ("/lab/samples", ("GET",)),
             ("/lab/samples/{sample_id}", ("GET",)),
-            ("/lab/samples/{sample_id}/analysis-requests", ("POST",)),  # staff UI route 4: ask for a sample to be analysed (migration 0044)
-            ("/lab/samples/{sample_id}/analysis-requests", ("GET",)),  # staff UI route 4: a sample's analysis requests (read-only)
+            (
+                "/lab/samples/{sample_id}/analysis-requests",
+                ("POST",),
+            ),  # staff UI route 4: ask for a sample to be analysed (migration 0044)
+            (
+                "/lab/samples/{sample_id}/analysis-requests",
+                ("GET",),
+            ),  # staff UI route 4: a sample's analysis requests (read-only)
             ("/lab/analysis-requests/{request_id}", ("GET",)),  # staff UI route 4: one analysis request (read-only)
-            ("/lab/samples/{sample_id}/pipeline-runs", ("POST",)),  # migration 0057: Start analysis on a sample's FASTQ files
-            ("/lab/samples/{sample_id}/pipeline-runs", ("GET",)),  # migration 0057: a sample's pipeline runs (read-only)
-            ("/lab/samples/{sample_id}/fastq-sets", ("GET",)),  # migration 0057: the FASTQ files found for a sample, by name (read-only)
-            ("/auth/computer", ("GET",)),  # migration 0058: is this browser a registered hospital computer (before sign-in, one boolean)
-            ("/auth/computer/register", ("POST",)),  # migration 0058: register this browser with an Administrator's one-time code
+            (
+                "/lab/samples/{sample_id}/pipeline-runs",
+                ("POST",),
+            ),  # migration 0057: Start analysis on a sample's FASTQ files
+            (
+                "/lab/samples/{sample_id}/pipeline-runs",
+                ("GET",),
+            ),  # migration 0057: a sample's pipeline runs (read-only)
+            (
+                "/lab/samples/{sample_id}/fastq-sets",
+                ("GET",),
+            ),  # migration 0057: the FASTQ files found for a sample, by name (read-only)
+            (
+                "/auth/computer",
+                ("GET",),
+            ),  # migration 0058: is this browser a registered hospital computer (before sign-in, one boolean)
+            (
+                "/auth/computer/register",
+                ("POST",),
+            ),  # migration 0058: register this browser with an Administrator's one-time code
             ("/admin/computers", ("GET",)),  # migration 0058: the organisation's hospital computers (Administrator)
-            ("/admin/computers", ("POST",)),  # migration 0058: add a computer and issue its registration code (Administrator, step-up)
+            (
+                "/admin/computers",
+                ("POST",),
+            ),  # migration 0058: add a computer and issue its registration code (Administrator, step-up)
             ("/admin/computers/this", ("POST",)),  # migration 0058: register the Administrator's own computer (step-up)
-            ("/admin/computers/{computer_id}/remove", ("POST",)),  # migration 0058: withdraw a computer (Administrator, step-up)
+            (
+                "/admin/computers/{computer_id}/remove",
+                ("POST",),
+            ),  # migration 0058: withdraw a computer (Administrator, step-up)
             # QA-BUG-002. The clinician's two decisions after a possible-duplicate 409 (register anyway / use the existing patient).
             ("/clinic/patients/duplicate-registration", ("POST",)),
             ("/clinic/patients/duplicate-resolution", ("POST",)),
@@ -694,14 +734,20 @@ class TestTheRouteCensus:
             ("/review/reports/{report_id}/submission", ("POST",)),
             ("/review/reports/{report_id}/approval", ("POST",)),
             ("/review/reports/{report_id}/release", ("POST",)),
-            ("/review/reports/{report_id}/amendment", ("POST",)),  # a corrected report (opens a new draft; the original is never changed)
+            (
+                "/review/reports/{report_id}/amendment",
+                ("POST",),
+            ),  # a corrected report (opens a new draft; the original is never changed)
             # INDIA-READINESS / unified report integration (doc 07, U-1..U-4): what a renderer must ask first. Status only, no content.
             ("/review/reports/{report_id}/render-gate", ("GET",)),
             # Overnight sprint, founder decisions RPT-06 / RPT-21 / RPT-11 / RPT-01: the Approver's return, the
             # acknowledgement and resolution of an open disagreement, the tracked retraction-notification worklist and the
             # record of the artefacts presented at sign-off. Each is one domain call behind the staff session.
             ("/review/reports/{report_id}/return", ("POST",)),
-            ("/review/reports/{report_id}/document", ("GET",)),  # the stored document and claims a sign-off reads (staff UI route 3)
+            (
+                "/review/reports/{report_id}/document",
+                ("GET",),
+            ),  # the stored document and claims a sign-off reads (staff UI route 3)
             ("/review/reports/{report_id}/disagreements", ("GET",)),
             ("/review/reports/{report_id}/review-history", ("GET",)),
             ("/review/claims/{claim_id}/acknowledgement", ("POST",)),
@@ -709,7 +755,10 @@ class TestTheRouteCensus:
             # INDIA-READINESS / DPDP (migration 0027): staff record, list and close data-principal requests (Legal and Privacy closes).
             ("/review/data-principal-requests", ("GET",)),
             ("/review/data-principal-requests", ("POST",)),
-            ("/review/data-principal-requests/inbox", ("GET",)),  # the staff inbox of waiting requests (read-only; docs/india_readiness/53)
+            (
+                "/review/data-principal-requests/inbox",
+                ("GET",),
+            ),  # the staff inbox of waiting requests (read-only; docs/india_readiness/53)
             ("/review/data-principal-requests/{request_id}/events", ("POST",)),
             # INDIA COMPLIANCE ENGINEERING (migrations 0029-0031): guardian consent, per-kind request periods and the published timelines, the breach ledger.
             ("/clinic/guardian-authorisations/{authorisation_id}/verification", ("POST",)),
@@ -753,7 +802,10 @@ class TestTheRouteCensus:
             ("/review/reports/{report_id}/final-report", ("POST",)),
             ("/review/reports/{report_id}/final-report-record", ("GET",)),
             ("/review/reports/{report_id}/final-report/{kind}", ("GET",)),
-            ("/review/reports/{report_id}/retracted-final-report/{kind}", ("GET",)),  # RPT-13: AUDIT ONLY, retracted reports
+            (
+                "/review/reports/{report_id}/retracted-final-report/{kind}",
+                ("GET",),
+            ),  # RPT-13: AUDIT ONLY, retracted reports
             # D-07: the auditable legal-hold workflow on final signed artefacts and the artefact-store reconciliation.
             ("/review/reports/{report_id}/legal-holds", ("POST",)),
             ("/review/legal-holds/{hold_id}/release-request", ("POST",)),
@@ -769,7 +821,10 @@ class TestTheRouteCensus:
             # Interrupted-sign-off recovery, stage 1: the read-only state of a report's sign-off.
             ("/review/reports/{report_id}/signoff-state", ("GET",)),
             ("/auth/me", ("GET",)),
-            ("/auth/me/roles", ("GET",)),  # the caller's own roles and capabilities (read-only; the gates stay the authority)
+            (
+                "/auth/me/roles",
+                ("GET",),
+            ),  # the caller's own roles and capabilities (read-only; the gates stay the authority)
             ("/auth/me/signing-identity", ("GET",)),
             # w164. THE SECOND FACTOR. `enrol_totp` has been
             # Administrator-gated, audited and tenant-bound since Phase 1 and
@@ -884,19 +939,37 @@ class TestTheRouteCensus:
             ("/alerts/read-all", ("POST",)),
             ("/alerts/{alert_id}/read", ("POST",)),
             # Migration 0060 (INDIA PRIVACY, prototype defaults): the data contact, erasure on approval, breach notices, guardian logins.
-            ("/portal/me/data-contact", ("GET",)),  # Rule 9: who answers questions about the patient's data (no identifier)
+            (
+                "/portal/me/data-contact",
+                ("GET",),
+            ),  # Rule 9: who answers questions about the patient's data (no identifier)
             ("/portal/me/consent-notice", ("GET",)),  # the privacy notice consents are recorded under (no identifier)
-            ("/portal/me/erasure", ("GET",)),  # the patient's approved erasure, when, what is deleted and kept (no identifier)
+            (
+                "/portal/me/erasure",
+                ("GET",),
+            ),  # the patient's approved erasure, when, what is deleted and kept (no identifier)
             ("/portal/me/breach-notices", ("GET",)),  # Rule 7(1): breach notices given to the patient (no identifier)
-            ("/admin/data-contact", ("GET",)),  # the data contact and its history (Administrator, Legal and Privacy, Auditor)
+            (
+                "/admin/data-contact",
+                ("GET",),
+            ),  # the data contact and its history (Administrator, Legal and Privacy, Auditor)
             ("/admin/data-contact", ("PUT",)),  # publish a new version (Administrator)
-            ("/admin/data-principal-requests/{request_id}/erasure-approval", ("POST",)),  # restrict now, delete in 48 hours
+            (
+                "/admin/data-principal-requests/{request_id}/erasure-approval",
+                ("POST",),
+            ),  # restrict now, delete in 48 hours
             ("/admin/erasures", ("GET",)),  # every approved erasure and its state
             ("/admin/erasures/run-due", ("POST",)),  # carry out the erasures whose 48 hours have passed (Administrator)
             ("/admin/erasures/{erasure_id}/cancellation", ("POST",)),  # cancel before the time
-            ("/clinic/patients/{patient_id}/guardians/{guardian_id}/portal-login", ("POST",)),  # Rule 10: a verified guardian's login
+            (
+                "/clinic/patients/{patient_id}/guardians/{guardian_id}/portal-login",
+                ("POST",),
+            ),  # Rule 10: a verified guardian's login
             ("/review/breach-incidents/{incident_id}/draft", ("GET",)),  # a pre-filled report to edit (writes nothing)
-            ("/review/breach-reports/{report_id}/send-to-affected", ("POST",)),  # Rule 7(1): the approved notice to each patient, once
+            (
+                "/review/breach-reports/{report_id}/send-to-affected",
+                ("POST",),
+            ),  # Rule 7(1): the approved notice to each patient, once
         }
     )
 
@@ -966,7 +1039,8 @@ class TestTheRouteCensus:
         # draft and the send to affected patients).
         # 227: + the patient's "forgot my password" (`POST /portal/password-reset` and its `/complete`).
         # 241: 240 + 1 for `POST /admin/patients/lookup` (an Administrator finds a patient by exact hospital number; patient id only).
-        assert len(census) == 241, census
+        # 244: 241 + 3 for migration 0061 (the enrolment code route, the contact correction, the correction's code route).
+        assert len(census) == 244, census
         assert all(path and path.startswith("/") for path, _ in census), census
         assert all(methods for _, methods in census), census
 

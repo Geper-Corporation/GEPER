@@ -4441,6 +4441,57 @@
         "title": "PatientDetailsUpdated",
         "type": "object"
       },
+      "PatientLoginContactCorrection": {
+        "additionalProperties": false,
+        "description": "0061. The body of `PATCH /admin/patient-logins/{patient_login_id}/contact`.\n\nNot validated here, for the reason `PatientLoginEnrolmentRequest` states: the role gate is the domain method's and\nruns first, so a 422 chosen by this body's content would answer a caller whose authorisation was never evaluated.\nWhat may and may not be named together -- nothing at all, a contact both corrected and removed, or a correction that\nwould leave the login with no contact -- is decided by `correct_patient_login_contact` and answered as 400.\n\n`remove_email` and `remove_phone` exist because a patient who gains an address may want the number off the record,\nand the other way round; they are refused when they would remove the last contact.",
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "phone_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Code"
+          },
+          "remove_email": {
+            "default": false,
+            "title": "Remove Email",
+            "type": "boolean"
+          },
+          "remove_phone": {
+            "default": false,
+            "title": "Remove Phone",
+            "type": "boolean"
+          }
+        },
+        "title": "PatientLoginContactCorrection",
+        "type": "object"
+      },
       "PatientLoginEnrolled": {
         "description": "The credential's identifier, which is also the handle the revocation\nroute already takes (`POST /admin/patient-logins/{id}/disabled`). No\nemail, no patient name, no password — nothing the caller did not send or\nalready hold.",
         "properties": {
@@ -4457,26 +4508,83 @@
       },
       "PatientLoginEnrolmentRequest": {
         "additionalProperties": false,
-        "description": "w155 (WAVE 5). The body of `POST /admin/patients/{patient_id}/logins`.\n\nTHERE IS NO `patient_id` FIELD, NO `org_id` FIELD AND NO `enrolled_by`\nFIELD, and all three absences are the design. The patient is the PATH\nTARGET, resolved inside the caller's own organisation; the organisation\nis `Session.org_id`; the issuer is `session.user_id`, written to\n`patient_logins.enrolled_by` by `enrol_patient_login` itself. A\ncaller-supplied issuer would be a claim, and the rule this repository\nalready settled (`ResolutionRequest` in `clinical/endpoints.py`) is that\nthe field is REMOVED rather than validated.\n\nNEITHER FIELD IS VALIDATED HERE, AND THAT IS DELIBERATE AND\nLOAD-BEARING, not laziness. Pydantic runs BEFORE the handler and\ntherefore before the role gate inside the domain method. An `EmailStr`\nor a password `min_length` would be a 422 answered to a caller holding\nno Administrator role, so the refusal would vary with the CONTENT of the\nbody at a point where the caller's authorisation had not been evaluated\n— the same defect `_target` was rewritten not to have for the SHAPE of\nan identifier. The gate goes first; everything that could answer before\nit is a leak. `str` and `str`, and no constraint on either.\n\nTHE PASSWORD IS SUPPLIED BY THE ENROLLING ADMINISTRATOR rather than\ngenerated here, because that is what `enrol_patient_login` already\ntakes. Generating one server-side and returning it once would be a new\ndecision about a delivery channel nobody has ruled on, and would also\nmean this handler invented a credential policy the domain layer does\nnot have. It is never echoed back: `PatientLoginEnrolled` carries the\nidentifier and nothing else.",
+        "description": "w155 (WAVE 5). The body of `POST /admin/patients/{patient_id}/logins`.\n\nTHERE IS NO `patient_id` FIELD, NO `org_id` FIELD AND NO `enrolled_by`\nFIELD, and all three absences are the design. The patient is the PATH\nTARGET, resolved inside the caller's own organisation; the organisation\nis `Session.org_id`; the issuer is `session.user_id`, written to\n`patient_logins.enrolled_by` by `enrol_patient_login` itself. A\ncaller-supplied issuer would be a claim, and the rule this repository\nalready settled (`ResolutionRequest` in `clinical/endpoints.py`) is that\nthe field is REMOVED rather than validated.\n\nNEITHER FIELD IS VALIDATED HERE, AND THAT IS DELIBERATE AND\nLOAD-BEARING, not laziness. Pydantic runs BEFORE the handler and\ntherefore before the role gate inside the domain method. An `EmailStr`\nor a password `min_length` would be a 422 answered to a caller holding\nno Administrator role, so the refusal would vary with the CONTENT of the\nbody at a point where the caller's authorisation had not been evaluated\n— the same defect `_target` was rewritten not to have for the SHAPE of\nan identifier. The gate goes first; everything that could answer before\nit is a leak. `str` and `str`, and no constraint on either.\n\nTHE PASSWORD IS SUPPLIED BY THE ENROLLING ADMINISTRATOR rather than\ngenerated here, because that is what `enrol_patient_login` already\ntakes. Generating one server-side and returning it once would be a new\ndecision about a delivery channel nobody has ruled on, and would also\nmean this handler invented a credential policy the domain layer does\nnot have. It is never echoed back: `PatientLoginEnrolled` carries the\nidentifier and nothing else.\n\n0061: `email` IS NOW OPTIONAL and `phone`/`phone_code` join it, because in India a mobile number is what a patient\nhas and an e-mail address often is not. At least one contact is required, and that requirement is stated by\n`enrol_patient_login` and by `patient_logins_has_a_contact` -- NOT by a pydantic validator, for the reason the\nparagraphs above give: a 422 chosen by the body's content would answer a caller whose authorisation has not been\nevaluated. All three are therefore plain optional strings with no constraints. `phone_code` is the code sent by\n`POST /admin/patients/{patient_id}/logins/phone-code`; the handler enrols the number `phone_verify.confirm` RETURNS,\nnot the one repeated in this body.",
         "properties": {
           "email": {
-            "title": "Email",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           },
           "password": {
             "title": "Password",
             "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "phone_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone Code"
           }
         },
         "required": [
-          "email",
           "password"
         ],
         "title": "PatientLoginEnrolmentRequest",
         "type": "object"
       },
+      "PatientLoginPhoneCodeRequest": {
+        "additionalProperties": false,
+        "description": "0061. The body of `POST /admin/patients/{patient_id}/logins/phone-code`. Not validated here, for the reason\n`PatientLoginEnrolmentRequest` states: the role gate is in the domain method and runs first.",
+        "properties": {
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone"
+        ],
+        "title": "PatientLoginPhoneCodeRequest",
+        "type": "object"
+      },
+      "PatientLoginPhoneCodeSent": {
+        "description": "Where the code went, masked (`sms_gateway.hint`): never the whole number.",
+        "properties": {
+          "code_sent_to": {
+            "title": "Code Sent To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code_sent_to"
+        ],
+        "title": "PatientLoginPhoneCodeSent",
+        "type": "object"
+      },
       "PatientLoginRequest": {
-        "description": "No second factor, and its absence is declared rather than forgotten —\n`data_access.py`'s patient-authentication header explains why patient MFA\nis a ruling and not an omission, and this wave does not make it.",
+        "description": "A PATIENT SIGNS IN WITH AN E-MAIL ADDRESS OR A MOBILE NUMBER, and a password, and may then be asked for a\n`code_required` second factor.\n\nTHIS DOCSTRING USED TO SAY THERE WAS NO SECOND FACTOR. It read \"No second factor, and its absence is declared rather\nthan forgotten ... this wave does not make it\", while the handler below has called `_challenge_if_code_needed` since\nsign-in codes arrived and can answer 202 `code_required` with a challenge cookie. A reader who trusted this model\nlearnt the opposite of what the route does, so the claim is corrected here rather than left to be discovered.\n\n0061: EXACTLY ONE OF `email` AND `phone`. In India a mobile number is what a patient has and an e-mail address often\nis not, and migration 0061 lets a credential be held by either. The handler, not a validator here, refuses a body\nthat carries both or neither: both are optional on the wire so that every client written against the e-mail-only\nshape keeps working unchanged.",
         "properties": {
           "account_id": {
             "anyOf": [
@@ -4491,9 +4599,16 @@
             "title": "Account Id"
           },
           "email": {
-            "maxLength": 320,
-            "title": "Email",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
           },
           "org_id": {
             "anyOf": [
@@ -4511,10 +4626,21 @@
             "maxLength": 1024,
             "title": "Password",
             "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           }
         },
         "required": [
-          "email",
           "password"
         ],
         "title": "PatientLoginRequest",
@@ -4684,16 +4810,33 @@
         "additionalProperties": false,
         "properties": {
           "email": {
-            "maxLength": 320,
-            "minLength": 3,
-            "pattern": "^ *[^\\s@\\x00-\\x1f\\x7f]+@[^\\s@\\x00-\\x1f\\x7f]+ *$",
-            "title": "Email",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "minLength": 3,
+                "pattern": "^ *[^\\s@\\x00-\\x1f\\x7f]+@[^\\s@\\x00-\\x1f\\x7f]+ *$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 8,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
           }
         },
-        "required": [
-          "email"
-        ],
         "title": "PatientPasswordResetStartRequest",
         "type": "object"
       },
@@ -11695,6 +11838,245 @@
         ]
       }
     },
+    "/admin/patient-logins/{patient_login_id}/contact": {
+      "patch": {
+        "description": "`DataAccess.correct_patient_login_contact`, and nothing else. 0061.\n\nWHY THIS ROUTE EXISTS AT ALL. `patient_logins_one_per_patient` forbids a second own login for a patient, so a desk\nthat mistyped the address could not revoke and re-enrol: the credential stayed reachable only at an address its owner\ndoes not read, or that somebody else does. The domain method ends every live session on the credential for that\nsecond reason, in the same transaction as the change.\n\nTHE NUMBER IS CONFIRMED HERE, as it is for enrolment, and what is corrected onto the row is the number\n`phone_verify.confirm` RETURNS -- never the one repeated in the body.\n\n204, carrying nothing: the corrected contact is not echoed back to the caller.",
+        "operationId": "correct_patient_login_contact_admin_patient_logins__patient_login_id__contact_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_login_id",
+            "required": true,
+            "schema": {
+              "title": "Patient Login Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientLoginContactCorrection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The contact is corrected and the credential's live sessions have ended"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Nothing named, an unconfirmed number, or the last contact removed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Another patient's login already holds that contact"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Correct the e-mail address or mobile number on a credential in the CALLER'S OWN organisation",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/patient-logins/{patient_login_id}/contact/phone-code": {
+      "post": {
+        "description": "`DataAccess.start_patient_login_contact_phone_verification`, and nothing else. 0061.\n\nThe correction's own code route, keyed on the CREDENTIAL. A code sent to begin an enrolment must not confirm a\ncorrection, which is why `phone_verify.correction_account` is a different key from `phone_verify.enrol_account`.\nNothing is written here, so a correction abandoned after this call leaves the credential as it was.",
+        "operationId": "start_patient_login_contact_phone_verification_admin_patient_logins__patient_login_id__contact_phone_code_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_login_id",
+            "required": true,
+            "schema": {
+              "title": "Patient Login Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientLoginPhoneCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientLoginPhoneCodeSent"
+                }
+              }
+            },
+            "description": "A code was sent to the number"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "The number is not international"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "There is no way to send a code"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send a confirmation code to a mobile number about to be CORRECTED onto an existing credential",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
     "/admin/patient-logins/{patient_login_id}/disabled": {
       "post": {
         "description": "`DataAccess.set_patient_login_disabled`, and nothing else.\n\nTHE TARGET IS A CREDENTIAL, NOT A PATIENT. The path segment is a\n`patient_login_id`, which is what the domain method takes and what the\naudit row records, and it is deliberately not a `patient_id`: revocation\nwithdraws the thing that mints sessions, and every session that credential\nminted ends with it.\n\nTHIS IS A STAFF ROUTE ON THE STAFF ROUTER, authenticated by the STAFF\nsession dependency. It touches patient credentials and no patient\nprincipal can reach it: a patient session id presented here is refused by\n`_get_session` as the anonymous refusal, like any other non-staff\ncredential.\n\nISSUANCE IS WIRED AS OF w155, above; between w152 and w155 it was not,\nand the module docstring gives the citation and the asymmetry.\n\n\"REVOCATION INVALIDATES LIVE PATIENT SESSIONS\" — MEASURED AT 60c48d9, NOT\nASSUMED, because the answer decides whether anything had to be built here\nand the wrong answer builds a second mechanism.\n\n`patient_session_valid` reads ONE `patient_sessions` row by session id and\nchecks `terminated_at`, `expires_at` and the idle window. It does NOT join\n`patient_logins` and it does NOT read `disabled`. So patient session\nvalidation does NOT consult the credential's disabled state, and this is\nthe w133 `users.disabled` case rather than the w154 role case: the flag is\nread by nothing on the authenticated path, so writing it invalidates\nnothing by itself, and the termination MUST live in the domain method's\nbody. It already does — the `UPDATE patient_sessions SET terminated_at`\nkeyed on `patient_login_id`, inside the same `@transactional` body. NO\nSECOND MECHANISM WAS ADDED AT w155, because the first one is the only one\nand adding another could only disagree with it. What w155 added is the\nEND-TO-END PROOF the requirement actually asks for: a live patient cookie\nthat fetches `/portal/me` before this route is called and is refused by\nthe same cookie afterwards, in\n`test_w155_patient_administration.py::TestRevocationInvalidatesLivePatientSessions`.",
@@ -12239,6 +12621,129 @@
           }
         },
         "summary": "Issue a portal credential for a patient in the CALLER'S OWN organisation",
+        "tags": [
+          "administration"
+        ]
+      }
+    },
+    "/admin/patients/{patient_id}/logins/phone-code": {
+      "post": {
+        "description": "`DataAccess.start_patient_login_phone_verification`, and nothing else. 0061.\n\nTHE FIRST OF TWO CALLS. The patient reads the code off their phone at the desk and the Administrator quotes it back to\n`POST /patients/{patient_id}/logins`. Nothing is stored here, so an enrolment abandoned after this call leaves no row\nand no unverified number -- which is what `patient_logins_phone_verified_together` exists to guarantee.\n\nTHE GATE IS THE DOMAIN METHOD'S AND RUNS FIRST, as it does for enrolment: `_require_role(session, \"Administrator\")` is\nthat method's first statement, before the patient read, so the 403 is a function of the caller's roles alone and a\npatient in another tenant reads exactly like an invented one.\n\nWHAT COMES BACK IS MASKED. `sms_gateway.hint` gives `+91•••••••210`, enough for the Administrator to see the code went\nto the number they typed and not enough to be a disclosure.",
+        "operationId": "start_patient_login_phone_verification_admin_patients__patient_id__logins_phone_code_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "patient_id",
+            "required": true,
+            "schema": {
+              "title": "Patient Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "clinical_session",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Clinical Session",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientLoginPhoneCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientLoginPhoneCodeSent"
+                }
+              }
+            },
+            "description": "A code was sent to the number"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "The number is not international"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not permitted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/clinical__admin_endpoints__ErrorResponse"
+                }
+              }
+            },
+            "description": "There is no way to send a code"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send a confirmation code to a mobile number about to be enrolled, in the CALLER'S OWN organisation",
         "tags": [
           "administration"
         ]

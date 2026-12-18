@@ -65,6 +65,8 @@ from clinical import panel_scope as _panel_scope
 from clinical import patient_summary as _patient_summary
 from clinical import password_policy as _password_policy
 from clinical import request_context
+from clinical import phone_verify
+from clinical import sms_gateway
 from clinical import update_status as _update_status
 from clinical.password_policy import MAX_PASSWORD_BYTES, InvalidPasswordError
 from clinical.panel_scope import PanelNotRecordedError
@@ -1174,6 +1176,14 @@ class ReportIntegrityError(ValueError):
     RPT-07: an approved report's content no longer reproduces the hash sealed at approval, so it is not released. A ValueError
     subclass so the existing routes answer it as a refusal (400) without a new mapping; the message says "does not verify",
     never "tampered" (see `_classify_report_integrity`: a legacy form we do not recognise looks the same).
+    """
+
+
+class PatientLoginPhoneInUseError(Exception):
+    """
+    0061, and AUTH-10's counterpart for the number: another patient in this organisation already holds a portal credential under
+    this mobile number. A refusal to the STAFF principal enrolling (409), not a 500, for the same reason the address has one --
+    and like that one, the message deliberately does not repeat the number.
     """
 
 
@@ -5577,6 +5587,50 @@ class DataAccess:
     #
     # The code itself lives in `clinical/sign_in_code.py` (the same store, throttle and single use as the sign-in code); these two methods
     # are the credential side. Both run on the AUTHENTICATOR connection. Neither returns or logs a hash or a code.
+
+    @auditable(
+        action="patient_password_reset_code_requested",
+        resource_type="patient_login",
+        requires_session=False,
+        auditable=False,
+        reason="reads only; the route decides whether a code is sent and the completion writes the audit row",
+    )
+    def patient_reset_accounts_by_phone(self, phone: Any) -> List[Dict[str, Any]]:
+        """The same answer as `patient_reset_accounts`, found by MOBILE NUMBER: 0061 let a patient hold a login with a
+        number and no address, and without this they could not recover their own password at all. The number is matched
+        as stored, in E.164, because that is the only form the column holds; anything else is an empty list, which the
+        route answers identically to a number no login holds."""
+        self._require_authenticator("patient_reset_accounts_by_phone")
+        number = sms_gateway.normalise_phone(phone) if isinstance(phone, str) else None
+        if not number:
+            return []
+        rows = self._query(
+            "SELECT l.patient_login_id, l.org_id, l.email, o.name, l.phone "
+            "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
+            "WHERE l.phone = %s AND NOT l.disabled AND o.status = 'active' AND NOT o.disabled "
+            "ORDER BY l.org_id, l.patient_login_id LIMIT %s",
+            (number, LOGIN_RESOLUTION_BUDGET),
+        )
+        from clinical import india_privacy
+
+        now, out = self._clock.now(), []
+        for r in rows:
+            # INDIA PRIVACY (Rule 10): as on the address path, a guardian's login is labelled and an ended one is not offered
+            state = self._guardian_login_state(r[0], r[1], now)
+            if state is not None and not state[5]:
+                continue
+            label = india_privacy.guardian_label(state[3]) if state is not None else r[3]
+            out.append(
+                {
+                    "patient_login_id": r[0],
+                    "org_id": r[1],
+                    "email": r[2],
+                    "org_name": r[3],
+                    "label": label,
+                    "phone": r[4],
+                }
+            )
+        return out
 
     @auditable(
         action="patient_password_reset_code_requested",
@@ -12705,6 +12759,8 @@ class DataAccess:
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
         account_id: Optional[uuid.UUID] = None,
+        *,
+        by: str = "email",
     ) -> "PatientSession":
         """
         Authenticate a patient and open a server-side patient session.
@@ -12740,9 +12796,14 @@ class DataAccess:
         # unique only WITHIN an organisation -- patient_logins_org_email_unique
         # -- so a lookup keyed on the address alone would authenticate one
         # tenant's patient against another tenant's credential.
+        # 0061: `email` holds whichever identifier the patient signed in with, and `by` says which COLUMN it is. The column
+        # name comes from a two-value whitelist and never from the argument, so there is nothing here to inject into; the
+        # alternative, `(email = %s OR phone = %s)`, would let an address someone had stored as bare digits match another
+        # patient's number, which is not a risk an authentication path should carry however unlikely it is.
+        column = "phone" if by == "phone" else "email"
         sql = (
             "SELECT patient_login_id, patient_id, password_hash, failed_login_attempts, locked_until, disabled, guardian_id "
-            "FROM patient_logins WHERE org_id = %s AND email = %s"
+            f"FROM patient_logins WHERE org_id = %s AND {column} = %s"
         )
         params: List[Any] = [org_id, email]
         if account_id is not None:
@@ -12969,6 +13030,16 @@ class DataAccess:
             )
         if phone is not None and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise ValueError("The phone number must be international, like +919876543210.")
+        # 0061: THE NUMBER MUST NOT BE ANOTHER PATIENT'S. Until this migration nothing stopped two logins holding one
+        # number and a bare UPDATE was right; `patient_logins_org_phone_unique_idx` now makes it a constraint violation,
+        # which would leave the data layer as a raw UniqueViolation and reach the patient as a 500. The refusal is the
+        # same one the staff enrolment and correction paths give. Their OWN row is excluded, so re-confirming the number
+        # they already hold is not a clash.
+        if phone is not None and self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND phone = %s AND patient_login_id <> %s",
+            (patient_session.org_id, phone, patient_session.patient_login_id),
+        ):
+            raise PatientLoginPhoneInUseError("That mobile number is already used by another patient's portal login.")
         now = self._clock.now()
         self._execute(
             "UPDATE patient_logins SET phone = %s, phone_verified_at = %s, updated_at = %s "
@@ -13218,6 +13289,8 @@ class DataAccess:
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
         account_id: Optional[uuid.UUID] = None,
+        *,
+        by: str = "email",
     ) -> "PatientSession":
         """
         PATIENT LOGIN WITHOUT KNOWING THE ORGANISATION: the patient mirror of `login_resolving`. The address is matched
@@ -13239,9 +13312,20 @@ class DataAccess:
             address = ""
         pw = password if isinstance(password, str) else ""
 
+        # 0061: a MOBILE NUMBER is matched against `phone`, which holds E.164 only, so the typed number is normalised
+        # first and a number that is not international becomes the empty identifier -- the SAME generic refusal a number
+        # no login holds gets, never a different error that would tell the caller their number was merely malformed.
+        # The e-mail column keeps its case-insensitive, space-trimmed match; a phone needs neither.
+        column = "phone" if by == "phone" else "email"
+        if column == "phone":
+            address = sms_gateway.normalise_phone(address) or ""
+            match, qualified_match = "phone = %s", "l.phone = %s"
+        else:
+            match, qualified_match = "lower(btrim(email)) = lower(%s)", "lower(btrim(l.email)) = lower(%s)"
+
         if account_id is not None:
             chosen = self._query(
-                "SELECT email, org_id FROM patient_logins WHERE patient_login_id = %s AND lower(btrim(email)) = lower(%s)"
+                f"SELECT {column}, org_id FROM patient_logins WHERE patient_login_id = %s AND {match}"
                 + (" AND org_id = %s" if org_id is not None else "")
                 + " LIMIT 1",
                 (account_id, address, org_id) if org_id is not None else (account_id, address),
@@ -13250,24 +13334,26 @@ class DataAccess:
                 self._equalise_password_work(pw)
                 self.log_failed_login(address, org_id, ip_address, reason="unknown_patient_login")
                 raise AuthenticationError()
-            return self.patient_login(chosen[0][0], chosen[0][1], pw, ip_address, user_agent, account_id=account_id)
+            return self.patient_login(
+                chosen[0][0], chosen[0][1], pw, ip_address, user_agent, account_id=account_id, by=column
+            )
 
         if org_id is not None:
             spellings = self._query(
-                "SELECT DISTINCT email FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(%s) LIMIT 2",
+                f"SELECT DISTINCT {column} FROM patient_logins WHERE org_id = %s AND {match} LIMIT 2",
                 (org_id, address),
             )
             stored = spellings[0][0] if len(spellings) == 1 else address
-            return self.patient_login(stored, org_id, pw, ip_address, user_agent)
+            return self.patient_login(stored, org_id, pw, ip_address, user_agent, by=column)
 
         now = self._clock.now()
         candidates: List[tuple] = []
         if address:
             candidates = self._query(
                 "SELECT l.patient_login_id, l.org_id, l.password_hash, l.failed_login_attempts, l.locked_until, l.disabled, "
-                "       l.email, o.name, o.status, o.disabled, l.guardian_id "
+                f"       l.{column}, o.name, o.status, o.disabled, l.guardian_id "
                 "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
-                "WHERE lower(btrim(l.email)) = lower(%s) ORDER BY l.org_id, l.patient_login_id LIMIT %s",
+                f"WHERE {qualified_match} ORDER BY l.org_id, l.patient_login_id LIMIT %s",
                 (address, LOGIN_RESOLUTION_BUDGET + 1),
             )
         if len(candidates) > LOGIN_RESOLUTION_BUDGET:
@@ -13323,7 +13409,9 @@ class DataAccess:
                 # could make would separate them, so nobody is signed in and staff must correct the records
                 raise AuthenticationError()
             raise OrganisationChoiceRequiredError(self._patient_login_choices([(c[0], c[1]) for c in eligible], now))
-        return self.patient_login(eligible[0][6], eligible[0][1], pw, ip_address, user_agent, account_id=eligible[0][0])
+        return self.patient_login(
+            eligible[0][6], eligible[0][1], pw, ip_address, user_agent, account_id=eligible[0][0], by=column
+        )
 
     @auditable(
         action="patient_session_validated",
@@ -13523,6 +13611,41 @@ class DataAccess:
     # idle session windows. No second security policy was invented here.
 
     @auditable(
+        action="patient_login_enrolment_code_requested",
+        resource_type="patient_login",
+        requires_session=True,
+        auditable=False,
+        reason="sends a code and writes nothing; the enrolment that follows writes `patient_login_enrolled` in its own transaction",
+    )
+    def start_patient_login_phone_verification(self, session: Session, patient_id: uuid.UUID, phone: str) -> str:
+        """
+        0061. Send a confirmation code to a number an Administrator is about to enrol, and return the hint
+        (`sms_gateway.hint`, e.g. `+91•••••••210`) naming where it went.
+
+        ADMINISTRATOR ONLY, OWN ORGANISATION ONLY, AND THE GATE RUNS FIRST, exactly as `enrol_patient_login`'s does: the
+        patient read binds `org_id` from the session, so a real patient in another tenant reads like an invented one.
+
+        The code is held by `clinical/phone_verify.py` under an account key built from the organisation and the patient, so
+        two Administrators enrolling two patients at once do not overwrite each other's code, and a code asked for in one
+        hospital can never confirm a number in another. The number is NOT written here: nothing is stored until
+        `enrol_patient_login` is called with the code, so an abandoned enrolment leaves no row and no unverified number.
+        """
+        self._require_role(session, "Administrator")
+        _bound_text(phone, "phone", 32)
+
+        if not self._query_one(
+            "SELECT patient_id FROM patients WHERE patient_id = %s AND org_id = %s",
+            (patient_id, session.org_id),
+        ):
+            raise NotFoundError(PATIENT_NOT_FOUND)
+
+        number = sms_gateway.normalise_phone(phone)
+        if number is None:
+            raise ValueError("The phone number must be international, like +919876543210.")
+
+        return phone_verify.start(phone_verify.enrol_account(session.org_id, patient_id), number)
+
+    @auditable(
         action="patient_login_enrolled",
         resource_type="patient_login",
         resource_id_from_result=True,
@@ -13538,8 +13661,11 @@ class DataAccess:
         self,
         session: Session,
         patient_id: uuid.UUID,
-        email: str,
-        password: str,
+        email: Optional[str] = None,
+        password: Optional[str] = None,
+        *,
+        phone: Optional[str] = None,
+        phone_confirmed: bool = False,
     ) -> uuid.UUID:
         """
         Issue a portal credential for one patient. STAFF ENROLMENT: a staff
@@ -13578,8 +13704,30 @@ class DataAccess:
         """
         self._require_role(session, "Administrator")
         # AUTH-09 follow-up (after the role gate): bounded, NUL-free free text.
-        _bound_text(email, "email", 320)
+        if email is not None:
+            _bound_text(email, "email", 320)
         _bound_text(password, "password", 1024)
+
+        # 0061: a login must carry at least one way to reach its owner. The column's NOT NULL used to say this; since 0061 it is
+        # `patient_logins_has_a_contact`, and this refusal is the same rule in words a staff member can act on.
+        if email is None and phone is None:
+            raise ValueError("A portal login needs an e-mail address or a mobile number.")
+
+        # `password` keeps its position for every existing caller but now has a default, so a caller that forgets it is
+        # refused here rather than reaching the hasher with None.
+        if password is None:
+            raise ValueError("A portal login needs a password.")
+
+        # 0061: the NUMBER. Confirmation is the endpoint's job, exactly as it is for `set_own_patient_phone` -- the data layer is
+        # TOLD the number was confirmed and refuses one that is not, so a caller cannot store an unproved number by omission.
+        if phone is not None:
+            if not phone_confirmed:
+                raise ValueError("A mobile number must be confirmed with a code before it is stored.")
+            stored_phone = sms_gateway.normalise_phone(phone)
+            if stored_phone is None:
+                raise ValueError("The phone number must be international, like +919876543210.")
+        else:
+            stored_phone = None
 
         # The org predicate is bound from the session and never from an
         # argument. A real patient in another organisation reads exactly like
@@ -13605,7 +13753,15 @@ class DataAccess:
                 "patient is a proxy-access decision, not a re-enrolment."
             )
 
-        if self._query_one(
+        if stored_phone is not None and self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND phone = %s AND guardian_id IS NULL",
+            (session.org_id, stored_phone),
+        ):
+            # 0061: inside the same transaction as the insert, for the reason AUTH-10 gives below -- a clean refusal, and the
+            # number never reaches an exception text. A simultaneous enrolment of the same number still loses to the index.
+            raise PatientLoginPhoneInUseError("That mobile number is already used by another patient's portal login.")
+
+        if email is not None and self._query_one(
             "SELECT 1 FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(btrim(%s)) AND guardian_id IS NULL",
             (session.org_id, email),
         ):
@@ -13621,14 +13777,17 @@ class DataAccess:
         self._execute(
             # AUTH-14: a password an Administrator chose is a hand-over password; the patient must replace it
             # before anything else, exactly as create_staff_user and reset_patient_password already require.
-            "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, password_hash, "
+            "INSERT INTO patient_logins (patient_login_id, patient_id, org_id, email, phone, phone_verified_at, password_hash, "
             "                            password_changed_at, password_reset_required, enrolled_by, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s)",
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, TRUE, %s, %s, %s)",
             (
                 patient_login_id,
                 patient_id,
                 session.org_id,
                 email,
+                stored_phone,
+                # 0061: patient_logins_phone_verified_together -- the two are written together or not at all.
+                (now if stored_phone is not None else None),
                 # The same hasher that hashes staff passwords. Not a second
                 # credential format, and not a second cost parameter.
                 self._hash_new_password(password, org_id=session.org_id, email=email),  # AUTH-14
@@ -13802,6 +13961,162 @@ class DataAccess:
         if disabled and self._tenant_mode in _BOUND_TENANT_MODES:
             self._execute("SELECT public.tenant_patient_sessions_terminate_login(%s)", (target_patient_login_id,))
         elif disabled:
+            self._execute(
+                "UPDATE patient_sessions SET terminated_at = %s, terminated_by = %s "
+                "WHERE patient_login_id = %s AND org_id = %s AND terminated_at IS NULL",
+                (now, session.user_id, target_patient_login_id, session.org_id),
+            )
+
+    @auditable(
+        action="patient_login_contact_code_requested",
+        resource_type="patient_login",
+        requires_session=True,
+        auditable=False,
+        reason="sends a code and writes nothing; the correction that follows writes `patient_login_contact_corrected`",
+    )
+    def start_patient_login_contact_phone_verification(
+        self, session: Session, patient_login_id: uuid.UUID, phone: str
+    ) -> str:
+        """
+        0061. Send a confirmation code to a number an Administrator is about to CORRECT onto an existing credential, and
+        return the masked hint saying where it went. Administrator only, own organisation only, gate first -- the same
+        shape as `start_patient_login_phone_verification`, keyed on the credential instead of the patient.
+
+        Nothing is written here. The number reaches the row only when `correct_patient_login_contact` is called with the
+        code, so an abandoned correction leaves the credential exactly as it was.
+        """
+        self._require_role(session, "Administrator")
+        _bound_text(phone, "phone", 32)
+
+        if not self._query_one(
+            "SELECT patient_login_id FROM patient_logins WHERE patient_login_id = %s AND org_id = %s",
+            (patient_login_id, session.org_id),
+        ):
+            raise NotFoundError(PATIENT_NOT_FOUND)
+
+        number = sms_gateway.normalise_phone(phone)
+        if number is None:
+            raise ValueError("The phone number must be international, like +919876543210.")
+
+        return phone_verify.start(phone_verify.correction_account(session.org_id, patient_login_id), number)
+
+    @auditable(
+        action="patient_login_contact_corrected",
+        resource_type="patient_login",
+        # -> the parameter, never the return value: the w120 defect, refused outright by test_w120_audit_resource_id.py.
+        resource_id_param="target_patient_login_id",
+        requires_session=True,
+        # `params.get`, not attribute access: the builder runs on the DENIED and ERRORED paths too. IT RECORDS WHICH
+        # CONTACT CHANGED AND NEVER WHAT TO: an audit row that carried the address would put a patient's contact details
+        # in the log, which is what `audit_payload_exposure_report.py` exists to keep out of it.
+        details_builder=lambda params, result: {
+            "target_patient_login_id": str(params.get("target_patient_login_id")),
+            "email_corrected": params.get("email") is not None or bool(params.get("remove_email")),
+            "phone_corrected": params.get("phone") is not None or bool(params.get("remove_phone")),
+        },
+    )
+    @transactional
+    def correct_patient_login_contact(
+        self,
+        session: Session,
+        target_patient_login_id: uuid.UUID,
+        *,
+        email: Optional[str] = None,
+        phone: Optional[str] = None,
+        phone_confirmed: bool = False,
+        remove_email: bool = False,
+        remove_phone: bool = False,
+    ) -> None:
+        """
+        0061: PUT A WRONG CONTACT RIGHT ON AN EXISTING PORTAL CREDENTIAL. Administrator only, own organisation only.
+
+        THE ROW IS UPDATED, NOT REPLACED, AND THAT IS NOT A PREFERENCE. `patient_logins_one_per_patient` is
+        UNIQUE NULLS NOT DISTINCT (org_id, patient_id, guardian_id): the patient cannot hold a second own login, so there is
+        no revoke-and-re-enrol path to fall back on. Before this method a desk that mistyped the address had no way at all
+        to correct it, and the credential was reachable only at an address its owner does not read -- or that somebody else
+        does.
+
+        EVERY LIVE SESSION ON THE CREDENTIAL ENDS, for that second reason. A contact typed wrongly may belong to another
+        person, who may have used a password reset to reach this credential; a correction that left their session running
+        would change where the codes go and leave the intruder signed in. The session UPDATE is in the same
+        @transactional body as the contact UPDATE, so they land together or neither lands.
+
+        A LOGIN MUST KEEP A WAY TO REACH ITS OWNER. Removing the last contact is refused here in words, as
+        `patient_logins_has_a_contact` refuses it in the schema.
+
+        CONFIRMATION IS THE CALLER'S, exactly as in `enrol_patient_login`: a number is stored only when the caller says it
+        was confirmed with a code, and `phone_verified_at` is written with it because
+        `patient_logins_phone_verified_together` will not hold one without the other.
+        """
+        self._require_role(session, "Administrator")
+        if email is not None:
+            _bound_text(email, "email", 320)
+        if phone is not None:
+            _bound_text(phone, "phone", 32)
+
+        if email is None and phone is None and not remove_email and not remove_phone:
+            raise ValueError("Name the e-mail address or the mobile number to correct.")
+        if (email is not None and remove_email) or (phone is not None and remove_phone):
+            raise ValueError("A contact is either corrected or removed, not both at once.")
+
+        now = self._clock.now()
+        existing = self._query_one(
+            "SELECT email, phone FROM patient_logins WHERE patient_login_id = %s AND org_id = %s",
+            (target_patient_login_id, session.org_id),
+        )
+        if existing is None:
+            # The org predicate is bound from the session: a credential in another tenant reads like an invented one.
+            # The SAME generic message `set_patient_login_disabled` gives for a missing credential, deliberately: a
+            # distinct "credential not found" would separate a real credential elsewhere from an invented one.
+            raise NotFoundError(PATIENT_NOT_FOUND)
+
+        stored_phone: Optional[str] = None
+        if phone is not None:
+            if not phone_confirmed:
+                raise ValueError("A mobile number must be confirmed with a code before it is stored.")
+            stored_phone = sms_gateway.normalise_phone(phone)
+            if stored_phone is None:
+                raise ValueError("The phone number must be international, like +919876543210.")
+
+        # What the row will hold once this runs, so the last-contact rule is checked against the RESULT and not the input.
+        new_email = None if remove_email else (email if email is not None else existing[0])
+        new_phone = None if remove_phone else (stored_phone if stored_phone is not None else existing[1])
+        if new_email is None and new_phone is None:
+            raise ValueError("A portal login needs an e-mail address or a mobile number.")
+
+        if email is not None and self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND lower(btrim(email)) = lower(btrim(%s)) "
+            "AND guardian_id IS NULL AND patient_login_id <> %s",
+            (session.org_id, email, target_patient_login_id),
+        ):
+            raise PatientLoginEmailInUseError("That e-mail address is already used by another patient's portal login.")
+
+        if stored_phone is not None and self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND phone = %s AND guardian_id IS NULL "
+            "AND patient_login_id <> %s",
+            (session.org_id, stored_phone, target_patient_login_id),
+        ):
+            raise PatientLoginPhoneInUseError("That mobile number is already used by another patient's portal login.")
+
+        self._execute(
+            "UPDATE patient_logins SET email = %s, phone = %s, phone_verified_at = %s, updated_at = %s "
+            "WHERE patient_login_id = %s AND org_id = %s",
+            (
+                new_email,
+                new_phone,
+                # Written with the number, never apart from it: patient_logins_phone_verified_together.
+                (now if new_phone is not None else None),
+                now,
+                target_patient_login_id,
+                session.org_id,
+            ),
+        )
+
+        # The same two branches `set_patient_login_disabled` uses, for the same reason: under a bound tenant role the
+        # termination goes through the tenant function.
+        if self._tenant_mode in _BOUND_TENANT_MODES:
+            self._execute("SELECT public.tenant_patient_sessions_terminate_login(%s)", (target_patient_login_id,))
+        else:
             self._execute(
                 "UPDATE patient_sessions SET terminated_at = %s, terminated_by = %s "
                 "WHERE patient_login_id = %s AND org_id = %s AND terminated_at IS NULL",

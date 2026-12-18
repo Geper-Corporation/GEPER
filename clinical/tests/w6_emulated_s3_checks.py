@@ -55,7 +55,9 @@ def _aws_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
-    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-south-1")  # India: not failing today (nothing here imports
+    # `clinical.app`, so the residency guard never runs), but the emulator client hardcodes its own region, so
+    # matching the platform's posture costs nothing and removes the trap for whoever next imports the app here.
     monkeypatch.delenv("AWS_CA_BUNDLE", raising=False)
     with moto.mock_aws():
         yield
@@ -99,7 +101,9 @@ class FaultClient:
 
 
 def client_error(code, op="PutObject", status=400):
-    return ClientError({"Error": {"Code": code, "Message": "injected"}, "ResponseMetadata": {"HTTPStatusCode": status}}, op)
+    return ClientError(
+        {"Error": {"Code": code, "Message": "injected"}, "ResponseMetadata": {"HTTPStatusCode": status}}, op
+    )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -172,7 +176,9 @@ class TestObjectImmutabilityAndRetention:
         assert st.head("k/a", o.version_id).retain_until == FARTHER
         # EMULATOR DIFFERENCE, stated: a raw shortening is ACCEPTED by moto (real S3 refuses it in COMPLIANCE, and in GOVERNANCE without the
         # bypass permission). This is why the client-side guard and the missing s3:BypassGovernanceRetention grant are both load-bearing.
-        raw_client().put_object_retention(Bucket=b, Key="k/a", VersionId=o.version_id, Retention={"Mode": mode, "RetainUntilDate": FAR})
+        raw_client().put_object_retention(
+            Bucket=b, Key="k/a", VersionId=o.version_id, Retention={"Mode": mode, "RetainUntilDate": FAR}
+        )
         assert st.head("k/a", o.version_id).retain_until == FAR
 
     def test_an_overwrite_is_a_new_version_and_an_unversioned_delete_leaves_every_version_readable(self, mode):
@@ -189,13 +195,18 @@ class TestObjectImmutabilityAndRetention:
             with pytest.raises(ArtifactStoreUnavailable):
                 st.put_immutable("k/a", BODY, sha256_hex(BODY), FAR)
 
-    def test_the_production_configuration_path_reaches_the_emulator_only_through_the_explicit_override(self, mode, monkeypatch):
+    def test_the_production_configuration_path_reaches_the_emulator_only_through_the_explicit_override(
+        self, mode, monkeypatch
+    ):
         """VF-11: the V3 version of this test relied on the ambient AWS_ENDPOINT_URL. Now: the explicit, pinned override (loopback) or nothing.
         In-process moto intercepts the real endpoint, so the explicit override is exercised in `run_emulated_s3_checks.sh` against a server."""
         b = new_bucket()
         env = {
-            "CLINICAL_ARTIFACT_STORE": "s3", "CLINICAL_ARTIFACT_S3_BUCKET": b, "CLINICAL_ARTIFACT_S3_REGION": "us-east-1",
-            "CLINICAL_ARTIFACT_LOCK_MODE": mode, "CLINICAL_ARTIFACT_STAGING_RETENTION_DAYS": "30",
+            "CLINICAL_ARTIFACT_STORE": "s3",
+            "CLINICAL_ARTIFACT_S3_BUCKET": b,
+            "CLINICAL_ARTIFACT_S3_REGION": "us-east-1",
+            "CLINICAL_ARTIFACT_LOCK_MODE": mode,
+            "CLINICAL_ARTIFACT_STAGING_RETENTION_DAYS": "30",
         }
         settings = astore.settings_from_environment(env)
         o = verified_put(settings.store, "k/env", BODY, FAR)
@@ -218,7 +229,9 @@ class TestErrorInjectionOnEveryCodePath:
             st.put_immutable("k/a", BODY, sha256_hex(b"other"), FAR)
         assert fc.calls == []
 
-    def test_the_servers_own_checksum_refusal_surfaces_as_unavailable_and_verified_put_stores_nothing_referenced(self, mode):
+    def test_the_servers_own_checksum_refusal_surfaces_as_unavailable_and_verified_put_stores_nothing_referenced(
+        self, mode
+    ):
         def bad_digest(real, **kw):
             raise client_error("BadDigest")  # what real S3 answers; moto cannot
 
@@ -237,11 +250,15 @@ class TestErrorInjectionOnEveryCodePath:
 
         b, fc, st = self.inject(mode, put_object=spy)
         verified_put(st, "k/a", BODY, FAR)
-        assert seen["ChecksumAlgorithm"] == "SHA256" and base64.b64decode(seen["ChecksumSHA256"]) == hashlib.sha256(BODY).digest()
+        assert (
+            seen["ChecksumAlgorithm"] == "SHA256"
+            and base64.b64decode(seen["ChecksumSHA256"]) == hashlib.sha256(BODY).digest()
+        )
         assert seen["ObjectLockMode"] == mode and seen["ObjectLockRetainUntilDate"] == FAR
 
     def test_a_missing_or_null_version_id_is_refused(self, mode):
         for vid in (None, "null"):
+
             def put_without_version(real, _vid=vid, **kw):
                 response = dict(real(**kw))
                 if _vid is None:
@@ -265,7 +282,10 @@ class TestErrorInjectionOnEveryCodePath:
             response["VersionId"] = decoy.version_id
             return response
 
-        fc = FaultClient(raw_client(), {"put_object": wrong_version, "get_object": lambda real, **kw: real(**{**kw, "Key": "k/decoy"})})
+        fc = FaultClient(
+            raw_client(),
+            {"put_object": wrong_version, "get_object": lambda real, **kw: real(**{**kw, "Key": "k/decoy"})},
+        )
         st = S3ObjectStore(b, mode, client=fc)
         with pytest.raises(ArtifactObjectCorrupt):
             verified_put(st, "k/a", BODY, FAR)
@@ -310,7 +330,9 @@ class TestErrorInjectionOnEveryCodePath:
             with pytest.raises(ArtifactObjectCorrupt):
                 verified_put(st, "k/b", BODY, FAR)
 
-    @pytest.mark.parametrize("code", ["SlowDown", "InternalError", "RequestTimeout", "AccessDenied", "ServiceUnavailable"])
+    @pytest.mark.parametrize(
+        "code", ["SlowDown", "InternalError", "RequestTimeout", "AccessDenied", "ServiceUnavailable"]
+    )
     def test_every_service_failure_is_a_loud_unavailable_that_leaks_nothing(self, mode, code):
         def boom(real, **kw):
             raise client_error(code, status=503)
@@ -339,7 +361,9 @@ class TestErrorInjectionOnEveryCodePath:
         with pytest.raises(ArtifactRetentionError):
             st.extend_retention("k/a", o.version_id, FAR)  # shorter: refused before any request
         with pytest.raises(ArtifactStoreUnavailable):
-            st.extend_retention("k/a", o.version_id, FARTHER + dt.timedelta(days=1))  # the bypass-less principal's real-world failure
+            st.extend_retention(
+                "k/a", o.version_id, FARTHER + dt.timedelta(days=1)
+            )  # the bypass-less principal's real-world failure
         assert plain.head("k/a", o.version_id).retain_until == FARTHER
 
     def test_listing_follows_pagination_and_a_failure_mid_listing_is_loud(self, mode):
@@ -366,7 +390,9 @@ class TestTheShippedPoliciesValidateInMotoIam:
     def test_identity_policies_are_accepted_by_moto_iam(self):
         import importlib.util
 
-        spec = importlib.util.spec_from_file_location("w6_policy_calls", ROOT / "clinical" / "tests" / "test_w6_s3_policy_and_calls.py")
+        spec = importlib.util.spec_from_file_location(
+            "w6_policy_calls", ROOT / "clinical" / "tests" / "test_w6_s3_policy_and_calls.py"
+        )
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         iam = boto3.client("iam", region_name="us-east-1")
@@ -380,7 +406,15 @@ class TestTheShippedPoliciesValidateInMotoIam:
     def test_a_syntactically_broken_policy_is_rejected_by_moto(self):
         iam = boto3.client("iam", region_name="us-east-1")
         with pytest.raises(ClientError):
-            iam.create_policy(PolicyName="bad", PolicyDocument=json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Maybe", "Action": "s3:GetObject", "Resource": "*"}]}))
+            iam.create_policy(
+                PolicyName="bad",
+                PolicyDocument=json.dumps(
+                    {
+                        "Version": "2012-10-17",
+                        "Statement": [{"Effect": "Maybe", "Action": "s3:GetObject", "Resource": "*"}],
+                    }
+                ),
+            )
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -392,23 +426,50 @@ def apply_shipped_configuration(bucket):
     """What the infrastructure owner does with docs/review/s3/: applied to a moto bucket so the doctor can be shown a clean pass."""
     import importlib.util
 
-    spec = importlib.util.spec_from_file_location("w6_policy_calls", ROOT / "clinical" / "tests" / "test_w6_s3_policy_and_calls.py")
+    spec = importlib.util.spec_from_file_location(
+        "w6_policy_calls", ROOT / "clinical" / "tests" / "test_w6_s3_policy_and_calls.py"
+    )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     s3 = raw_client()
     kms = boto3.client("kms", region_name="us-east-1")
     key_arn = kms.create_key()["KeyMetadata"]["Arn"]
-    s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration={k: True for k in ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")})
-    s3.put_bucket_ownership_controls(Bucket=bucket, OwnershipControls={"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]})
-    s3.put_bucket_encryption(Bucket=bucket, ServerSideEncryptionConfiguration={"Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "aws:kms", "KMSMasterKeyID": key_arn}, "BucketKeyEnabled": True}]})
+    s3.put_public_access_block(
+        Bucket=bucket,
+        PublicAccessBlockConfiguration={
+            k: True for k in ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")
+        },
+    )
+    s3.put_bucket_ownership_controls(
+        Bucket=bucket, OwnershipControls={"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]}
+    )
+    s3.put_bucket_encryption(
+        Bucket=bucket,
+        ServerSideEncryptionConfiguration={
+            "Rules": [
+                {
+                    "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "aws:kms", "KMSMasterKeyID": key_arn},
+                    "BucketKeyEnabled": True,
+                }
+            ]
+        },
+    )
     # (before the policy: moto's logging setter reads the target bucket's policy and chokes on a string Principal)
     log_bucket = "w6-logs-" + uuid.uuid4().hex[:10]
     s3.create_bucket(Bucket=log_bucket)
     s3.put_bucket_acl(Bucket=log_bucket, ACL="log-delivery-write")
-    s3.put_bucket_logging(Bucket=bucket, BucketLoggingStatus={"LoggingEnabled": {"TargetBucket": log_bucket, "TargetPrefix": "logs/"}})
+    s3.put_bucket_logging(
+        Bucket=bucket, BucketLoggingStatus={"LoggingEnabled": {"TargetBucket": log_bucket, "TargetPrefix": "logs/"}}
+    )
     policy = json.dumps(mod.load("bucket_policy.json")).replace(mod.BUCKET, bucket)
     s3.put_bucket_policy(Bucket=bucket, Policy=policy)
-    s3.put_object_lock_configuration(Bucket=bucket, ObjectLockConfiguration={"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {"Mode": "GOVERNANCE", "Days": 7}}})
+    s3.put_object_lock_configuration(
+        Bucket=bucket,
+        ObjectLockConfiguration={
+            "ObjectLockEnabled": "Enabled",
+            "Rule": {"DefaultRetention": {"Mode": "GOVERNANCE", "Days": 7}},
+        },
+    )
     return key_arn
 
 
@@ -419,7 +480,13 @@ class TestTheDoctor:
 
         runner = importlib.import_module("run_artifact_store_contract")
         s3 = raw_client()
-        return runner.run_doctor(s3, bucket, sts=boto3.client("sts", region_name="us-east-1"), kms=boto3.client("kms", region_name="us-east-1"), **kw), runner
+        return runner.run_doctor(
+            s3,
+            bucket,
+            sts=boto3.client("sts", region_name="us-east-1"),
+            kms=boto3.client("kms", region_name="us-east-1"),
+            **kw,
+        ), runner
 
     def test_a_bare_bucket_fails_exactly_where_the_checklist_says(self):
         checks, runner = self.run(new_bucket(), lock_mode="GOVERNANCE", staging_days=7)
@@ -447,8 +514,19 @@ class TestTheDoctor:
     def test_a_mismatched_default_retention_and_a_lifecycle_expiry_are_failures(self):
         b = new_bucket()
         apply_shipped_configuration(b)
-        raw_client().put_object_lock_configuration(Bucket=b, ObjectLockConfiguration={"ObjectLockEnabled": "Enabled", "Rule": {"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 1}}})
-        raw_client().put_bucket_lifecycle_configuration(Bucket=b, LifecycleConfiguration={"Rules": [{"ID": "expire", "Status": "Enabled", "Filter": {"Prefix": ""}, "Expiration": {"Days": 30}}]})
+        raw_client().put_object_lock_configuration(
+            Bucket=b,
+            ObjectLockConfiguration={
+                "ObjectLockEnabled": "Enabled",
+                "Rule": {"DefaultRetention": {"Mode": "COMPLIANCE", "Days": 1}},
+            },
+        )
+        raw_client().put_bucket_lifecycle_configuration(
+            Bucket=b,
+            LifecycleConfiguration={
+                "Rules": [{"ID": "expire", "Status": "Enabled", "Filter": {"Prefix": ""}, "Expiration": {"Days": 30}}]
+            },
+        )
         checks, _ = self.run(b, lock_mode="GOVERNANCE", staging_days=7)
         by = {c.ident: c.status for c in checks}
         assert by["bucket.object_lock.default_retention"] == "FAIL" and by["bucket.lifecycle"] == "FAIL"
@@ -456,7 +534,18 @@ class TestTheDoctor:
     def test_a_bucket_policy_without_the_denies_fails(self):
         b = new_bucket()
         apply_shipped_configuration(b)
-        weak = {"Version": "2012-10-17", "Statement": [{"Sid": "x", "Effect": "Deny", "Principal": "*", "Action": "s3:DeleteBucket", "Resource": f"arn:aws:s3:::{b}"}]}
+        weak = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Sid": "x",
+                    "Effect": "Deny",
+                    "Principal": "*",
+                    "Action": "s3:DeleteBucket",
+                    "Resource": f"arn:aws:s3:::{b}",
+                }
+            ],
+        }
         raw_client().put_bucket_policy(Bucket=b, Policy=json.dumps(weak))
         checks, _ = self.run(b)
         by = {c.ident: c.status for c in checks}
@@ -484,17 +573,43 @@ class TestTheRunnerRefusals:
 
         e = {k: v for k, v in os.environ.items() if k not in ("AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3")}
         e.update({"PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1", **(env or {})})
-        return subprocess.run([sys.executable, str(ROOT / "scripts" / "run_artifact_store_contract.py"), *args], capture_output=True, text=True, env=e, timeout=120)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "run_artifact_store_contract.py"), *args],
+            capture_output=True,
+            text=True,
+            env=e,
+            timeout=120,
+        )
 
     def test_an_ambient_endpoint_is_refused(self):
         done = self.run_cli("doctor", "--bucket", "x", env={"AWS_ENDPOINT_URL": "http://evil.example:9"})
         assert done.returncode == 2 and "REFUSED" in done.stderr and "AWS_ENDPOINT_URL" in done.stderr
 
     def test_contract_needs_the_confirmation_and_refuses_compliance_without_the_irreversible_flag(self):
-        assert self.run_cli("contract", "--bucket", "x", "--lock-mode", "GOVERNANCE", "--confirm-disposable-bucket", "y").returncode == 2
-        done = self.run_cli("contract", "--bucket", "x", "--lock-mode", "COMPLIANCE", "--confirm-disposable-bucket", "x")
+        assert (
+            self.run_cli(
+                "contract", "--bucket", "x", "--lock-mode", "GOVERNANCE", "--confirm-disposable-bucket", "y"
+            ).returncode
+            == 2
+        )
+        done = self.run_cli(
+            "contract", "--bucket", "x", "--lock-mode", "COMPLIANCE", "--confirm-disposable-bucket", "x"
+        )
         assert done.returncode == 2 and "irreversible" in done.stderr
-        assert self.run_cli("contract", "--bucket", "x", "--lock-mode", "GOVERNANCE", "--confirm-disposable-bucket", "x", "--retention-days", "400").returncode == 2
+        assert (
+            self.run_cli(
+                "contract",
+                "--bucket",
+                "x",
+                "--lock-mode",
+                "GOVERNANCE",
+                "--confirm-disposable-bucket",
+                "x",
+                "--retention-days",
+                "400",
+            ).returncode
+            == 2
+        )
 
     def test_a_non_loopback_emulated_endpoint_is_refused(self):
         done = self.run_cli("doctor", "--bucket", "x", "--emulated-endpoint", "http://s3.amazonaws.com")

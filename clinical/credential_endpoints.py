@@ -49,6 +49,7 @@ from clinical.admin_endpoints import ErrorResponse, _forbidden, _not_found, _tar
 from clinical import shared_throttle as _shared_throttle
 from clinical.auth_endpoints import _InProcessLoginThrottle, _client_ip, _int_env
 from clinical.data_access import (
+    PatientLoginPhoneInUseError,
     AuthenticationError,
     AuthorizationError,
     DataAccess,
@@ -86,7 +87,9 @@ _PASSWORD_WINDOW_SECONDS = _int_env("CLINICAL_PASSWORD_WINDOW_SECONDS", 60)
 # BE-008: shared across workers like login (clinical/shared_throttle.py). The key is the account, hashed before it is stored.
 _PASSWORD_THROTTLE = _shared_throttle.SharedThrottle(
     "password",
-    _InProcessLoginThrottle(_PASSWORD_MAX_ATTEMPTS, _PASSWORD_WINDOW_SECONDS, _int_env("CLINICAL_PASSWORD_MAX_TRACKED_ACCOUNTS", 4096)),
+    _InProcessLoginThrottle(
+        _PASSWORD_MAX_ATTEMPTS, _PASSWORD_WINDOW_SECONDS, _int_env("CLINICAL_PASSWORD_MAX_TRACKED_ACCOUNTS", 4096)
+    ),
     max_attempts=_PASSWORD_MAX_ATTEMPTS,
     window_seconds=_PASSWORD_WINDOW_SECONDS,
     role="auth",
@@ -242,7 +245,9 @@ def change_own_password(
 def change_own_portal_password(
     payload: PasswordChangeRequest,
     request: Request,
-    patient_session: PatientSession = Depends(_get_patient_session_password_change_allowed),  # AUTH-14: reachable while required
+    patient_session: PatientSession = Depends(
+        _get_patient_session_password_change_allowed
+    ),  # AUTH-14: reachable while required
     _throttle_check: None = Depends(_rate_limit_patient_password_change),
     web: DataAccess = Depends(_get_data_access),
     auth: DataAccess = Depends(_get_auth_data_access),
@@ -305,7 +310,9 @@ def _permission_required() -> HTTPException:
     return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="current_contact_code_required")
 
 
-@_portal_phone_router.get("/portal/phone", summary="Whether a number is saved for sign-in codes, and where a code is waiting")
+@_portal_phone_router.get(
+    "/portal/phone", summary="Whether a number is saved for sign-in codes, and where a code is waiting"
+)
 def portal_phone_status(
     patient_session: PatientSession = Depends(_get_patient_session),
     auth: DataAccess = Depends(_get_auth_data_access),
@@ -326,7 +333,10 @@ def portal_phone_status(
     status_code=status.HTTP_202_ACCEPTED,
     summary="Sends a code to the account's CURRENT number or e-mail address: its return allows the sign-in number to be changed",
     responses={
-        409: {"model": ErrorResponse, "description": "`no_way_to_send_code`: no confirmed number or e-mail address a code can reach"},
+        409: {
+            "model": ErrorResponse,
+            "description": "`no_way_to_send_code`: no confirmed number or e-mail address a code can reach",
+        },
         429: {"description": "Too many codes asked for"},
         503: {"description": "The code could not be sent"},
     },
@@ -431,7 +441,12 @@ def portal_phone_confirm(
         channel = phone_verify.spend_permission(account, session_key)
     except phone_verify.NotAuthorised:
         raise _permission_required()
-    auth.set_own_patient_phone(patient_session, phone, authorised_by=channel)
+    try:
+        auth.set_own_patient_phone(patient_session, phone, authorised_by=channel)
+    except PatientLoginPhoneInUseError:
+        # 0061: the number belongs to another patient's login. 409, as the staff paths answer it, and the fixed text
+        # never repeats the number -- the patient typed it, but the reply must not confirm whose it is.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="number_already_in_use")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -653,7 +668,9 @@ def _custody_arguments(body: Optional[RecoveryCustodyRequest]) -> tuple:
     """(IdentityVerification or None, totp_code or None) from an optional body. An absent body is a refusal made by the domain."""
     if body is None:
         return None, None
-    verification = IdentityVerification(method=body.method or "", reference=body.reference or "", verified_by=body.verified_by or "")
+    verification = IdentityVerification(
+        method=body.method or "", reference=body.reference or "", verified_by=body.verified_by or ""
+    )
     return verification, body.totp_code
 
 
@@ -703,9 +720,15 @@ def issue_mfa_enrolment_code(
     responses={
         204: {"description": "Recorded; nothing changes for the account until a DIFFERENT Administrator approves"},
         401: {"model": ErrorResponse, "description": "Not authenticated"},
-        403: {"model": ErrorResponse, "description": "Not permitted, or no valid fresh second-factor code of the caller's own (D-09)"},
+        403: {
+            "model": ErrorResponse,
+            "description": "Not permitted, or no valid fresh second-factor code of the caller's own (D-09)",
+        },
         404: {"model": ErrorResponse, "description": "Not found"},
-        409: {"model": ErrorResponse, "description": "Own account, no second factor to recover, or no identity verification (D-09)"},
+        409: {
+            "model": ErrorResponse,
+            "description": "Own account, no second factor to recover, or no identity verification (D-09)",
+        },
     },
 )
 def request_mfa_recovery(
@@ -735,9 +758,15 @@ def request_mfa_recovery(
     responses={
         201: {"description": "Factor cleared, sessions ended, new enrolment code (shown once)"},
         401: {"model": ErrorResponse, "description": "Not authenticated"},
-        403: {"model": ErrorResponse, "description": "Not permitted, or no valid fresh second-factor code of the caller's own (D-09)"},
+        403: {
+            "model": ErrorResponse,
+            "description": "Not permitted, or no valid fresh second-factor code of the caller's own (D-09)",
+        },
         404: {"model": ErrorResponse, "description": "Not found"},
-        409: {"model": ErrorResponse, "description": "Same person twice, no pending or an expired request, or no identity verification (D-09)"},
+        409: {
+            "model": ErrorResponse,
+            "description": "Same person twice, no pending or an expired request, or no identity verification (D-09)",
+        },
     },
 )
 def approve_mfa_recovery(

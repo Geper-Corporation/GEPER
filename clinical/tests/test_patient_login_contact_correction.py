@@ -165,6 +165,40 @@ class TestWhatACorrectionMayNotDo:
             dao.correct_patient_login_contact(orderer, login_id, email=RIGHT_ADDRESS)
 
 
+class TestThePatientsOwnNumberMeetsTheSameRule:
+    """
+    FOUND REVIEWING THIS BRANCH. `set_own_patient_phone` -- the patient changing their OWN sign-in number from the portal
+    -- wrote the number with a bare UPDATE and no uniqueness read, which was correct while nothing stopped two logins
+    sharing a number. Migration 0061 adds `patient_logins_org_phone_unique_idx`, so that UPDATE could now raise a bare
+    constraint violation out of the data layer: the patient would get a 500 where they should get a refusal they can act
+    on. The number is theirs to set, so the refusal has to be the same one the staff paths give.
+    """
+
+    def test_a_patient_cannot_take_a_number_another_login_already_holds(self, conn, dao, world, people, admin):
+        holder = _enrolled(dao, admin, email="holder.of.number@mail.test", name="Number Holder")
+        dao.correct_patient_login_contact(admin, holder, phone=NUMBER, phone_confirmed=True)
+
+        _enrolled(dao, admin, email="wants.the.number@mail.test", name="Wants The Number")
+        patient = dao.patient_login_resolving("wants.the.number@mail.test", GOOD2, world["a"])
+
+        with pytest.raises(PatientLoginPhoneInUseError):
+            dao.set_own_patient_phone(patient, NUMBER, authorised_by="email")
+
+    def test_a_patient_may_still_set_a_number_nobody_holds(self, conn, dao, world, people, admin):
+        login_id = _enrolled(dao, admin, email="free.number@mail.test", name="Free Number")
+        patient = dao.patient_login_resolving("free.number@mail.test", GOOD2, world["a"])
+        dao.set_own_patient_phone(patient, "+919000000123", authorised_by="email")
+        assert _contact(conn, login_id)[1] == "+919000000123"
+
+    def test_a_patient_may_re_confirm_the_number_they_already_hold(self, conn, dao, world, people, admin):
+        """Their own row must not count as somebody else's."""
+        login_id = _enrolled(dao, admin, email="same.number@mail.test", name="Same Number")
+        patient = dao.patient_login_resolving("same.number@mail.test", GOOD2, world["a"])
+        dao.set_own_patient_phone(patient, NUMBER, authorised_by="email")
+        dao.set_own_patient_phone(patient, NUMBER, authorised_by="email")
+        assert _contact(conn, login_id)[1] == NUMBER
+
+
 class TestTheAuditRow:
     def test_it_names_the_credential_and_says_which_contact_changed_without_the_values(
         self, conn, dao, world, people, admin

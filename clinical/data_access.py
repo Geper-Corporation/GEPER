@@ -12986,6 +12986,16 @@ class DataAccess:
             )
         if phone is not None and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
             raise ValueError("The phone number must be international, like +919876543210.")
+        # 0061: THE NUMBER MUST NOT BE ANOTHER PATIENT'S. Until this migration nothing stopped two logins holding one
+        # number and a bare UPDATE was right; `patient_logins_org_phone_unique_idx` now makes it a constraint violation,
+        # which would leave the data layer as a raw UniqueViolation and reach the patient as a 500. The refusal is the
+        # same one the staff enrolment and correction paths give. Their OWN row is excluded, so re-confirming the number
+        # they already hold is not a clash.
+        if phone is not None and self._query_one(
+            "SELECT 1 FROM patient_logins WHERE org_id = %s AND phone = %s AND patient_login_id <> %s",
+            (patient_session.org_id, phone, patient_session.patient_login_id),
+        ):
+            raise PatientLoginPhoneInUseError("That mobile number is already used by another patient's portal login.")
         now = self._clock.now()
         self._execute(
             "UPDATE patient_logins SET phone = %s, phone_verified_at = %s, updated_at = %s "

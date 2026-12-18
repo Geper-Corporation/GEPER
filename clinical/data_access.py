@@ -5595,6 +5595,43 @@ class DataAccess:
         auditable=False,
         reason="reads only; the route decides whether a code is sent and the completion writes the audit row",
     )
+    def patient_reset_accounts_by_phone(self, phone: Any) -> List[Dict[str, Any]]:
+        """The same answer as `patient_reset_accounts`, found by MOBILE NUMBER: 0061 let a patient hold a login with a
+        number and no address, and without this they could not recover their own password at all. The number is matched
+        as stored, in E.164, because that is the only form the column holds; anything else is an empty list, which the
+        route answers identically to a number no login holds."""
+        self._require_authenticator("patient_reset_accounts_by_phone")
+        number = sms_gateway.normalise_phone(phone) if isinstance(phone, str) else None
+        if not number:
+            return []
+        rows = self._query(
+            "SELECT l.patient_login_id, l.org_id, l.email, o.name, l.phone "
+            "FROM patient_logins l JOIN organisations o ON o.org_id = l.org_id "
+            "WHERE l.phone = %s AND NOT l.disabled AND o.status = 'active' AND NOT o.disabled "
+            "ORDER BY l.org_id, l.patient_login_id LIMIT %s",
+            (number, LOGIN_RESOLUTION_BUDGET),
+        )
+        from clinical import india_privacy
+
+        now, out = self._clock.now(), []
+        for r in rows:
+            # INDIA PRIVACY (Rule 10): as on the address path, a guardian's login is labelled and an ended one is not offered
+            state = self._guardian_login_state(r[0], r[1], now)
+            if state is not None and not state[5]:
+                continue
+            label = india_privacy.guardian_label(state[3]) if state is not None else r[3]
+            out.append(
+                {
+                    "patient_login_id": r[0],
+                    "org_id": r[1],
+                    "email": r[2],
+                    "org_name": r[3],
+                    "label": label,
+                    "phone": r[4],
+                }
+            )
+        return out
+
     def patient_reset_accounts(self, email: Any) -> List[Dict[str, Any]]:
         """The usable patient credentials with this address (case and surrounding space ignored), in active organisations, at most
         LOGIN_RESOLUTION_BUDGET. An unusable address is an empty list. The route answers the same whatever this returns."""

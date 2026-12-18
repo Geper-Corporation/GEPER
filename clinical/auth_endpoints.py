@@ -73,7 +73,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from clinical import federated_login, sign_in_code, staff_computers, staff_network
+from clinical import federated_login, sign_in_code, sms_gateway, staff_computers, staff_network
 from clinical import shared_throttle as _shared_throttle
 from clinical.data_access import (
     AuthenticationError,
@@ -1052,7 +1052,12 @@ class PatientPasswordResetStartRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     # one address-shaped string: no spaces or control characters (a NUL or junk is a 422 before anything else happens)
-    email: str = Field(min_length=3, max_length=320, pattern=r"^ *[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+ *$")
+    email: Optional[str] = Field(
+        default=None, min_length=3, max_length=320, pattern=r"^ *[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+ *$"
+    )
+    # 0061: a patient may hold a login with a number and no address. Exactly one of the two is named, and WHICH is a
+    # 400 from the handler rather than a validator, so the shape of the refusal does not depend on the body's content.
+    phone: Optional[str] = Field(default=None, min_length=8, max_length=32)
 
 
 class PatientPasswordResetCompleteRequest(BaseModel):
@@ -1081,14 +1086,40 @@ def start_patient_password_reset(
     _throttle: None = Depends(_rate_limit_login),
     dao: DataAccess = Depends(_get_auth_data_access),
 ) -> Response:
-    if not sign_in_code.mail_enabled():
+    if (payload.email is None) == (payload.phone is None):
+        # both or neither. Refused on the shape of the request, before any lookup, so it tells the asker nothing.
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={"detail": "send either an e-mail address or a mobile number"},
+        )
+    by_text = payload.phone is not None
+    if not (sms_gateway.enabled() if by_text else sign_in_code.mail_enabled()):
+        # 0061: the mail fallback inside `hold` cannot reach a patient who has no address, so the TEXT path needs the
+        # gateway itself. Unavailable is answered per channel, not per service.
         return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": "reset_not_available"})
-    address = payload.email.strip().lower()
-    accounts = dao.patient_reset_accounts(address)
+    if by_text:
+        address = (payload.phone or "").strip()
+        accounts = dao.patient_reset_accounts_by_phone(address)
+    else:
+        address = (payload.email or "").strip().lower()
+        accounts = dao.patient_reset_accounts(address)
     challenge = secrets.token_urlsafe(32)  # a decoy unless a code is really sent: the cookie is set either way
     if accounts:
         try:
-            challenge = sign_in_code.hold(address, f"reset:{address}", accounts[0]["email"], purpose="password_reset")
+            # `reset-sms:` and `reset:` are different prefixes of each other's keys in neither direction, so the
+            # completion can read the channel off the key instead of guessing it from the address's shape -- an
+            # address may legitimately begin "phone:" and must not be looked up as a number.
+            challenge = (
+                sign_in_code.hold(
+                    accounts[0]["phone"],
+                    f"reset-sms:{accounts[0]['phone']}",
+                    accounts[0]["email"] or "",
+                    phone=accounts[0]["phone"],
+                    purpose="password_reset",
+                )
+                if by_text
+                else sign_in_code.hold(address, f"reset:{address}", accounts[0]["email"], purpose="password_reset")
+            )
         except sign_in_code.CodeNotSent:
             pass  # throttled or not sendable: the answer is the same, and no code arrives
     response = JSONResponse(status_code=status.HTTP_202_ACCEPTED, content={"detail": "code_sent_if_account"})
@@ -1123,9 +1154,14 @@ def complete_patient_password_reset(
         return JSONResponse(status_code=status.HTTP_401_UNAUTHORIZED, content={"detail": "wrong_code"})
     except sign_in_code.CodeSpent:
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": "code_expired"})
-    if not account.startswith("reset:"):  # a sign-in code is never a reset code
+    if not account.startswith(("reset:", "reset-sms:")):  # a sign-in code is never a reset code
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"detail": "code_expired"})
-    accounts = dao.patient_reset_accounts(address)
+    # 0061: the key says which channel proved the person, so the account is looked up the same way it was found.
+    accounts = (
+        dao.patient_reset_accounts_by_phone(address)
+        if account.startswith("reset-sms:")
+        else dao.patient_reset_accounts(address)
+    )
     if payload.org_id is not None:
         accounts = [a for a in accounts if a["org_id"] == payload.org_id]
     if payload.account_id is not None:

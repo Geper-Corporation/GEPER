@@ -104,6 +104,15 @@ def enrol_account(org_id, patient_id) -> str:
     return f"enrol-patient-login:{org_id}:{patient_id}"
 
 
+def correction_account(org_id, patient_login_id) -> str:
+    """
+    0061. The account key for CORRECTING the number on a credential that already exists, keyed on the credential rather
+    than on the patient. Distinct from `enrol_account` on purpose: a code sent to begin an enrolment must not confirm a
+    correction on an existing credential, or the reverse.
+    """
+    return f"correct-patient-login:{org_id}:{patient_login_id}"
+
+
 def start(account: str, number: str) -> str:
     """Texts a code to `number`. Returns the number in its stored form (+919876543210)."""
     phone = sms_gateway.normalise_phone(number)

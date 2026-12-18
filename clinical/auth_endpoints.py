@@ -144,11 +144,24 @@ class StaffLoginRequest(BaseModel):
 
 
 class PatientLoginRequest(BaseModel):
-    """No second factor, and its absence is declared rather than forgotten —
-    `data_access.py`'s patient-authentication header explains why patient MFA
-    is a ruling and not an omission, and this wave does not make it."""
+    """
+    A PATIENT SIGNS IN WITH AN E-MAIL ADDRESS OR A MOBILE NUMBER, and a password, and may then be asked for a
+    `code_required` second factor.
 
-    email: str = Field(max_length=320)  # AUTH-06
+    THIS DOCSTRING USED TO SAY THERE WAS NO SECOND FACTOR. It read "No second factor, and its absence is declared rather
+    than forgotten ... this wave does not make it", while the handler below has called `_challenge_if_code_needed` since
+    sign-in codes arrived and can answer 202 `code_required` with a challenge cookie. A reader who trusted this model
+    learnt the opposite of what the route does, so the claim is corrected here rather than left to be discovered.
+
+    0061: EXACTLY ONE OF `email` AND `phone`. In India a mobile number is what a patient has and an e-mail address often
+    is not, and migration 0061 lets a credential be held by either. The handler, not a validator here, refuses a body
+    that carries both or neither: both are optional on the wire so that every client written against the e-mail-only
+    shape keeps working unchanged.
+    """
+
+    email: Optional[str] = Field(default=None, max_length=320)  # AUTH-06
+    # 0061: the mobile number, as the patient types it off their own phone. Matched after normalisation to E.164.
+    phone: Optional[str] = Field(default=None, max_length=32)
     # OPTIONAL: a patient signs in with e-mail and password. It is sent only to answer 409 `organisation_choice_required`, with one of the
     # organisations that answer named, and is never trusted without the password proof.
     org_id: Optional[uuid.UUID] = None
@@ -595,7 +608,7 @@ class StaffNetworkAnswer(BaseModel):
     "/auth/staff-network",
     response_model=StaffNetworkAnswer,
     summary="Whether staff sign-in is available from the caller's network (nothing else is disclosed)",
-    responses={200: {"description": "`{\"allowed\": true|false}` and nothing else"}},
+    responses={200: {"description": '`{"allowed": true|false}` and nothing else'}},
 )
 def staff_network_status(verdict: Optional[str] = Depends(_staff_network_verdict)) -> Response:
     """
@@ -630,7 +643,10 @@ class ComputerRegistered(BaseModel):
     "/auth/computer",
     response_model=StaffComputerAnswer,
     summary="Whether this browser is a registered hospital computer (nothing else is disclosed)",
-    responses={200: {"description": "`{\"required\": bool, \"registered\": bool}` and nothing else"}, 403: {"description": "Outside the hospital network"}},
+    responses={
+        200: {"description": '`{"required": bool, "registered": bool}` and nothing else'},
+        403: {"description": "Outside the hospital network"},
+    },
 )
 def staff_computer_status(
     request: Request,
@@ -686,7 +702,9 @@ def register_staff_computer(
     responses={
         204: {"description": "Authenticated; the session cookie is set"},
         401: {"description": "Authentication failed (any reason: one generic answer)"},
-        403: {"description": "`second_factor_enrolment_required`: the password was right but the account has no second factor"},
+        403: {
+            "description": "`second_factor_enrolment_required`: the password was right but the account has no second factor"
+        },
         409: {
             "description": "`organisation_choice_required` (body also carries `organisations`): the SAME password opened accounts in "
             "several organisations; send `org_id` of one of them. Raised only after the password was proven"
@@ -883,12 +901,20 @@ def patient_login(
     nowhere is — same status, same body — and a handler that fell back to
     `login()` would answer differently, in time if not in text.
     """
+    # 0061: exactly one identifier. This is a malformed REQUEST, not a failed attempt, and it tells a caller nothing
+    # about any credential: the answer does not vary with whether either value names a login.
+    if (payload.email is None) == (payload.phone is None):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="send either an e-mail address or a mobile number"
+        )
+
     try:
         session = _refuse_uniformly(
             lambda: dao.patient_login_resolving(
-                payload.email,
+                payload.phone if payload.phone is not None else payload.email,
                 payload.password,
                 payload.org_id,
+                by="phone" if payload.phone is not None else "email",
                 ip_address=_client_ip(request),
                 user_agent=request.headers.get("user-agent"),
                 account_id=payload.account_id,
@@ -900,13 +926,18 @@ def patient_login(
             content={
                 "detail": "organisation_choice_required",
                 "organisations": [
-                    {"org_id": str(o["org_id"]), "name": o["name"], "account_id": str(o["account_id"]), "label": o["label"]}
+                    {
+                        "org_id": str(o["org_id"]),
+                        "name": o["name"],
+                        "account_id": str(o["account_id"]),
+                        "label": o["label"],
+                    }
                     for o in choice.organisations
                 ],
             },
         )
     try:
-        challenge = _challenge_if_code_needed(request, session, payload.email, dao)
+        challenge = _challenge_if_code_needed(request, session, payload.email, dao)  # may be None: see that helper
     except sign_in_code.CodeNotSent:
         return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"detail": "code_not_sent"})
     if challenge is not None:
@@ -931,18 +962,32 @@ def _set_second_step_cookie(response: Response, name: str, value: str, samesite:
     The two cookies of the e-mailed code. Neither is a session. The one naming the waiting code is `strict`. The trusted
     device note must be `lax`, or it would be withheld when Google or Microsoft sends the browser back.
     """
-    response.set_cookie(key=name, value=value, httponly=True, secure=True, samesite=samesite, path="/portal", max_age=max_age)
+    response.set_cookie(
+        key=name, value=value, httponly=True, secure=True, samesite=samesite, path="/portal", max_age=max_age
+    )
 
 
-def _challenge_if_code_needed(request: Request, session, email: str, dao: Optional[DataAccess] = None) -> Optional[str]:
+def _challenge_if_code_needed(
+    request: Request, session, email: Optional[str], dao: Optional[DataAccess] = None
+) -> Optional[str]:
     """None if the session may be handed over now; otherwise a code has been sent and the session is held for it."""
     account = str(session.patient_login_id)
-    if not sign_in_code.enabled() or sign_in_code.made_up_address(email):
+    if not sign_in_code.enabled():
         return None
     if sign_in_code.trusts(request.cookies.get(_DEVICE_COOKIE, ""), account):
         return None
     # A confirmed mobile number gets the code as a text message; anyone without one gets it by e-mail, as before.
-    phone = dao.patient_login_phone(session.patient_login_id, session.org_id) if dao is not None and sign_in_code.sms_enabled() else None
+    phone = (
+        dao.patient_login_phone(session.patient_login_id, session.org_id)
+        if dao is not None and sign_in_code.sms_enabled()
+        else None
+    )
+    # 0061: THE ADDRESS CHECK MOVED BELOW THE NUMBER LOOKUP, and that order is the point. A patient enrolled with a phone
+    # and no e-mail address has `email` None here, which `made_up_address` treats as an address no code could reach -- so
+    # while this check ran first, such a patient was handed a session with NO second factor at all. A missing or unusable
+    # address now excuses the code only when there is also no confirmed number to text.
+    if phone is None and sign_in_code.made_up_address(email):
+        return None
     if phone is None and not sign_in_code.mail_enabled():
         return None  # only texts are set up, and this patient has no confirmed number: no code can be sent, so none is asked for
     return sign_in_code.hold(str(session.token or session.session_id), account, email, phone)
@@ -986,7 +1031,9 @@ def submit_sign_in_code(
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _set_session_cookie(response, _PATIENT_SESSION_COOKIE, session_value, path="/portal")
     if payload.trust_device:
-        _set_second_step_cookie(response, _DEVICE_COOKIE, sign_in_code.trust_note(account), "lax", sign_in_code.TRUST_SECONDS)
+        _set_second_step_cookie(
+            response, _DEVICE_COOKIE, sign_in_code.trust_note(account), "lax", sign_in_code.TRUST_SECONDS
+        )
     return response
 
 
@@ -1023,7 +1070,10 @@ class PatientPasswordResetCompleteRequest(BaseModel):
     "/portal/password-reset",
     status_code=status.HTTP_202_ACCEPTED,
     summary="A patient who forgot their password asks for a code (the same answer whether or not the address has an account)",
-    responses={503: {"description": "`reset_not_available`: e-mail is not set up here"}, 429: {"description": "Too many attempts"}},
+    responses={
+        503: {"description": "`reset_not_available`: e-mail is not set up here"},
+        429: {"description": "Too many attempts"},
+    },
 )
 def start_patient_password_reset(
     payload: PatientPasswordResetStartRequest,
@@ -1054,7 +1104,9 @@ def start_patient_password_reset(
         204: {"description": "Changed; sign in with the new password"},
         400: {"description": "`code_expired` (ask for a new code), or the new password is refused (the reason)"},
         401: {"description": "`wrong_code`"},
-        409: {"description": "`organisation_choice_required` (with `organisations`): the address has accounts at several hospitals"},
+        409: {
+            "description": "`organisation_choice_required` (with `organisations`): the address has accounts at several hospitals"
+        },
         429: {"description": "Too many attempts"},
     },
 )
@@ -1088,7 +1140,12 @@ def complete_patient_password_reset(
             content={
                 "detail": "organisation_choice_required",
                 "organisations": [
-                    {"org_id": str(a["org_id"]), "name": a["org_name"], "account_id": str(a["patient_login_id"]), "label": a["label"]}
+                    {
+                        "org_id": str(a["org_id"]),
+                        "name": a["org_name"],
+                        "account_id": str(a["patient_login_id"]),
+                        "label": a["label"],
+                    }
                     for a in accounts
                 ],
             },
@@ -1196,7 +1253,9 @@ def finish_provider_sign_in(
         else:
             if challenge is None:
                 response = RedirectResponse(_SIGNED_IN_PAGE, status_code=status.HTTP_303_SEE_OTHER)
-                _set_session_cookie(response, _PATIENT_SESSION_COOKIE, session.token or session.session_id, path="/portal")
+                _set_session_cookie(
+                    response, _PATIENT_SESSION_COOKIE, session.token or session.session_id, path="/portal"
+                )
             else:
                 response = RedirectResponse(_CODE_PAGE, status_code=status.HTTP_303_SEE_OTHER)
                 _set_second_step_cookie(response, _CHALLENGE_COOKIE, challenge, "strict", sign_in_code.CODE_SECONDS)
@@ -1205,7 +1264,6 @@ def finish_provider_sign_in(
 
 
 router.include_router(_portal_login_router)
-
 
 
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -1231,7 +1289,9 @@ router.include_router(_portal_login_router)
 #     of a malformed request is built WITHOUT the pydantic `input` echo (`clinical.route_classes.NoEchoRoute`), because that echo includes the whole body.
 # ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 
-_MAX_TOKEN_CHARS = 256  # a token is 43 characters; the bound only keeps a hostile body from being a large write or a large echo
+_MAX_TOKEN_CHARS = (
+    256  # a token is 43 characters; the bound only keeps a hostile body from being a large write or a large echo
+)
 _MAX_TICKET_CHARS = 8192  # the data layer's own ceiling for a sealed ticket
 _NO_STORE = {"Cache-Control": "no-store"}
 
@@ -1289,7 +1349,9 @@ def _activation_refusal(exc: Exception) -> JSONResponse:
     if isinstance(exc, ConfigurationError):
         # No cipher / verifier: a deployment problem, answered the same for every token (the data layer checks it before the token), and
         # reported precisely by /readyz. NOT a 500 with a stack and NOT the "invalid invitation" that would send a person with a good token away.
-        return JSONResponse(status_code=503, content={"detail": "service_unavailable"}, headers={"Retry-After": "30", **_NO_STORE})
+        return JSONResponse(
+            status_code=503, content={"detail": "service_unavailable"}, headers={"Retry-After": "30", **_NO_STORE}
+        )
     if isinstance(exc, ValueError):
         return JSONResponse(status_code=422, content={"detail": "invalid_input"}, headers=_NO_STORE)
     raise exc
@@ -1349,7 +1411,9 @@ class PasswordResetCompleteRequest(ActivationInspectRequest):
     summary="Look at an invitation before activating it (the token is the credential)",
     responses={
         200: {"description": "Organisation name, address, purpose, proposed roles and expiry of a live invitation"},
-        400: {"description": "`invalid_or_expired_invitation`: unknown, used, revoked, expired, malformed or unusable (one answer)"},
+        400: {
+            "description": "`invalid_or_expired_invitation`: unknown, used, revoked, expired, malformed or unusable (one answer)"
+        },
         422: {"description": "The request body is malformed (no value is echoed)"},
         429: {"description": "Too many attempts from this source"},
     },
@@ -1380,7 +1444,9 @@ def inspect_activation(
     response_model=ActivationBeginResponse,
     summary="Activation step 1: the person's chosen password is checked and the authenticator secret is generated (nothing is stored)",
     responses={
-        200: {"description": "Secret, provisioning URI, eight backup codes and a sealed ticket; shown once; `Cache-Control: no-store`"},
+        200: {
+            "description": "Secret, provisioning URI, eight backup codes and a sealed ticket; shown once; `Cache-Control: no-store`"
+        },
         400: {"description": "`invalid_or_expired_invitation` (one answer for every token cause)"},
         422: {"description": "`password_policy_refused` (with the rule that was broken) or a malformed request"},
         429: {"description": "Too many attempts from this source"},
@@ -1418,8 +1484,12 @@ def begin_activation(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Activation step 2: the first authenticator code is verified, the account is created and a session is opened",
     responses={
-        204: {"description": "Account, second factor and roles exist, the invitation is consumed; the session cookie is set"},
-        400: {"description": "`invalid_or_expired_invitation` (unknown, used, revoked, expired, bad ticket, wrong first code: one answer)"},
+        204: {
+            "description": "Account, second factor and roles exist, the invitation is consumed; the session cookie is set"
+        },
+        400: {
+            "description": "`invalid_or_expired_invitation` (unknown, used, revoked, expired, bad ticket, wrong first code: one answer)"
+        },
         409: {"description": "`user_email_in_use`: the address became an account of this organisation meanwhile"},
         422: {"description": "`password_policy_refused` or a malformed request"},
         429: {"description": "Too many attempts from this source"},
@@ -1447,7 +1517,13 @@ def complete_activation(
                 ip_address=_client_ip(request),
                 user_agent=request.headers.get("user-agent"),
             )
-    except (InvalidInvitationError, OnboardingConflictError, InvalidPasswordError, ConfigurationError, ValueError) as exc:
+    except (
+        InvalidInvitationError,
+        OnboardingConflictError,
+        InvalidPasswordError,
+        ConfigurationError,
+        ValueError,
+    ) as exc:
         return _activation_refusal(exc)
     response = Response(status_code=status.HTTP_204_NO_CONTENT, headers=_NO_STORE)
     _set_session_cookie(response, _SESSION_COOKIE, result.session.token or result.session.session_id, path="/")
@@ -1459,7 +1535,9 @@ def complete_activation(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Set a new password with the one-time reset token an Administrator issued (every session of the person ends)",
     responses={
-        204: {"description": "The password is set and the reset token is consumed; no session is opened (sign in with the new password)"},
+        204: {
+            "description": "The password is set and the reset token is consumed; no session is opened (sign in with the new password)"
+        },
         400: {"description": "`invalid_or_expired_invitation` (one answer for every token cause)"},
         422: {"description": "`password_policy_refused` or a malformed request"},
         429: {"description": "Too many attempts from this source"},

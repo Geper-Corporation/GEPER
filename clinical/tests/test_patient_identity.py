@@ -970,7 +970,10 @@ class TestTheGuardRailsCoverTheNewTables:
         credential.
         """
         source = (pathlib.Path(__file__).resolve().parent.parent / "data_access.py").read_text(encoding="utf-8")
-        assert "FROM patient_logins WHERE org_id = %s AND email = %s" in " ".join(source.split())
+        # 0061: the lookup now chooses its column -- `email` or `phone` -- because a credential may be held by either.
+        # WHAT THIS GUARD IS FOR IS UNCHANGED AND STILL PINNED: the predicate binds org_id, and the column name comes
+        # from a two-value whitelist in `patient_login`, never from an argument, so there is nothing to inject.
+        assert "FROM patient_logins WHERE org_id = %s AND {column} = %s" in " ".join(source.split())
 
     def test_no_new_system_session_call_site_was_added(self):
         """

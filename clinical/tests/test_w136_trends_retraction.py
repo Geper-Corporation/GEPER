@@ -226,7 +226,9 @@ def _catalogue_test(conn, org_id):
             "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
             (test_id, org_id, "Panel", "GRCh38", "active", T0),
         )
-    record_panel(conn, org_id, test_id, org_user(conn, org_id), (FIXTURE_PANEL_GENE,))  # owner rule: a report is limited to the ordered panel
+    record_panel(
+        conn, org_id, test_id, org_user(conn, org_id), (FIXTURE_PANEL_GENE,)
+    )  # owner rule: a report is limited to the ordered panel
     conn.commit()
     return test_id
 
@@ -551,6 +553,12 @@ class TestTheHeldTrendsWorkIsNotServedHere:
         assert all(path.startswith("/") for path, _ in leaves), leaves
 
         exempt = {
+            # 0061: the three routes migration 0061 adds. Each is exempt on the SAME property as the two below and on no
+            # other: a STAFF route on the STAFF router that no patient session can reach, taking its organisation from
+            # `Session.org_id`. The loop below proves that for each of them rather than trusting this comment.
+            "/admin/patients/{patient_id}/logins/phone-code",
+            "/admin/patient-logins/{patient_login_id}/contact",
+            "/admin/patient-logins/{patient_login_id}/contact/phone-code",
             "/admin/patient-logins/{patient_login_id}/disabled",
             # w155 (WAVE 5). The SECOND exemption, and it is the harder one to
             # justify because it names a PATIENT rather than a credential. It

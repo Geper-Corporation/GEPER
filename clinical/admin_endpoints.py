@@ -616,6 +616,28 @@ class PatientLoginPhoneCodeSent(BaseModel):
     code_sent_to: str
 
 
+class PatientLoginContactCorrection(BaseModel):
+    """
+    0061. The body of `PATCH /admin/patient-logins/{patient_login_id}/contact`.
+
+    Not validated here, for the reason `PatientLoginEnrolmentRequest` states: the role gate is the domain method's and
+    runs first, so a 422 chosen by this body's content would answer a caller whose authorisation was never evaluated.
+    What may and may not be named together -- nothing at all, a contact both corrected and removed, or a correction that
+    would leave the login with no contact -- is decided by `correct_patient_login_contact` and answered as 400.
+
+    `remove_email` and `remove_phone` exist because a patient who gains an address may want the number off the record,
+    and the other way round; they are refused when they would remove the last contact.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    phone_code: Optional[str] = None
+    remove_email: bool = False
+    remove_phone: bool = False
+
+
 class PatientLoginEnrolled(BaseModel):
     """The credential's identifier, which is also the handle the revocation
     route already takes (`POST /admin/patient-logins/{id}/disabled`). No
@@ -1303,6 +1325,125 @@ def set_patient_login_disabled(
         raise _forbidden()
     except NotFoundError:
         raise _not_found()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/patient-logins/{patient_login_id}/contact/phone-code",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=PatientLoginPhoneCodeSent,
+    summary="Send a confirmation code to a mobile number about to be CORRECTED onto an existing credential",
+    responses={
+        202: {"description": "A code was sent to the number"},
+        400: {"model": ErrorResponse, "description": "The number is not international"},
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found"},
+        409: {"model": ErrorResponse, "description": "There is no way to send a code"},
+    },
+)
+def start_patient_login_contact_phone_verification(
+    patient_login_id: str,
+    body: PatientLoginPhoneCodeRequest,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> PatientLoginPhoneCodeSent:
+    """
+    `DataAccess.start_patient_login_contact_phone_verification`, and nothing else. 0061.
+
+    The correction's own code route, keyed on the CREDENTIAL. A code sent to begin an enrolment must not confirm a
+    correction, which is why `phone_verify.correction_account` is a different key from `phone_verify.enrol_account`.
+    Nothing is written here, so a correction abandoned after this call leaves the credential as it was.
+    """
+    target = _target(patient_login_id)
+    try:
+        hint = dao.start_patient_login_contact_phone_verification(session, target, body.phone)
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except phone_verify.NowhereToSend:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="no_way_to_send_code")
+    except phone_verify.PhoneNotSent:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="code_not_sent")
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return PatientLoginPhoneCodeSent(code_sent_to=hint)
+
+
+@router.patch(
+    "/patient-logins/{patient_login_id}/contact",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Correct the e-mail address or mobile number on a credential in the CALLER'S OWN organisation",
+    responses={
+        204: {"description": "The contact is corrected and the credential's live sessions have ended"},
+        400: {
+            "model": ErrorResponse,
+            "description": "Nothing named, an unconfirmed number, or the last contact removed",
+        },
+        401: {"model": ErrorResponse, "description": "Not authenticated"},
+        403: {"model": ErrorResponse, "description": "Not permitted"},
+        404: {"model": ErrorResponse, "description": "Not found"},
+        409: {"model": ErrorResponse, "description": "Another patient's login already holds that contact"},
+    },
+)
+def correct_patient_login_contact(
+    patient_login_id: str,
+    body: PatientLoginContactCorrection,
+    session: Session = Depends(_get_session),
+    dao: DataAccess = Depends(_get_data_access),
+) -> Response:
+    """
+    `DataAccess.correct_patient_login_contact`, and nothing else. 0061.
+
+    WHY THIS ROUTE EXISTS AT ALL. `patient_logins_one_per_patient` forbids a second own login for a patient, so a desk
+    that mistyped the address could not revoke and re-enrol: the credential stayed reachable only at an address its owner
+    does not read, or that somebody else does. The domain method ends every live session on the credential for that
+    second reason, in the same transaction as the change.
+
+    THE NUMBER IS CONFIRMED HERE, as it is for enrolment, and what is corrected onto the row is the number
+    `phone_verify.confirm` RETURNS -- never the one repeated in the body.
+
+    204, carrying nothing: the corrected contact is not echoed back to the caller.
+    """
+    target = _target(patient_login_id)
+
+    confirmed_phone: Optional[str] = None
+    if body.phone is not None:
+        if body.phone_code is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="phone_code_required")
+        try:
+            confirmed_phone = phone_verify.confirm(
+                phone_verify.correction_account(session.org_id, target), body.phone_code
+            )
+        except phone_verify.PhoneCodeWrong:
+            # 400, not 401: this Administrator is authenticated. The same ruling the enrolment route states.
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="wrong_code")
+        except phone_verify.PhoneCodeSpent:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="code_expired")
+
+    try:
+        dao.correct_patient_login_contact(
+            session,
+            target,
+            email=body.email,
+            phone=confirmed_phone,
+            phone_confirmed=confirmed_phone is not None,
+            remove_email=body.remove_email,
+            remove_phone=body.remove_phone,
+        )
+    except AuthorizationError:
+        raise _forbidden()
+    except NotFoundError:
+        raise _not_found()
+    except PatientLoginEmailInUseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except PatientLoginPhoneInUseError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except ValueError as exc:
+        # Nothing named, an unconfirmed number, a number that is not E.164, or a correction that would leave the login
+        # with no contact at all. Fixed text; never echoes the value.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

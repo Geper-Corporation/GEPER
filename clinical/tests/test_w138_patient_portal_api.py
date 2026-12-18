@@ -880,6 +880,12 @@ class TestThePatientSurfaceIsSixRoutesAndAcceptsNoPatientIdentifier:
         served = {path for path, _ in leaves}
 
         exempt = {
+            # 0061: the three routes migration 0061 adds. Each is exempt on the SAME property as the two below and on no
+            # other: a STAFF route on the STAFF router that no patient session can reach, taking its organisation from
+            # `Session.org_id`. The loop below proves that for each of them rather than trusting this comment.
+            "/admin/patients/{patient_id}/logins/phone-code",
+            "/admin/patient-logins/{patient_login_id}/contact",
+            "/admin/patient-logins/{patient_login_id}/contact/phone-code",
             "/admin/patient-logins/{patient_login_id}/disabled",
             # w155 (WAVE 5). The second exemption. It names a PATIENT, not a
             # credential, and it is exempt on exactly the property this

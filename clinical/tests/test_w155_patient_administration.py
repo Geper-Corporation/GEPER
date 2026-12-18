@@ -1112,6 +1112,9 @@ class TestThePatientIdentifierIsNeverAnAuthorityClaim:
             # 0061: the phone-code route takes the same path target, resolved in the caller's own organisation.
             "start_patient_login_phone_verification": ["patient_id"],
             "set_patient_login_disabled": ["patient_login_id"],
+            # 0061: both correction routes take the CREDENTIAL as the path target, resolved in the caller's own org.
+            "correct_patient_login_contact": ["patient_login_id"],
+            "start_patient_login_contact_phone_verification": ["patient_login_id"],
         }, found
 
     def test_a_patient_cannot_name_another_patient_through_the_portal(self, client, seeded):

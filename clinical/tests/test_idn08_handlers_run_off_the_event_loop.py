@@ -148,7 +148,10 @@ class TestStructure:
         # `clinic_endpoints.py`, the breach draft and the send to affected patients on `review_endpoints.py`, and the six handlers of the new
         # `privacy_endpoints.py` (on `router`).
         # 197: 196 + an Administrator finding a patient by exact hospital number for a portal login (`find_patient_by_mrn_for_login`).
-        assert count == 197, f"the census of route handlers changed: {count} (was 197)"
+        # 200: 197 + the three handlers migration 0061 adds (the enrolment phone code, the contact correction and the
+        # correction's phone code). All three are plain `def`, as this class requires: they do blocking database work,
+        # so on the event loop they would block it.
+        assert count == 200, f"the census of route handlers changed: {count} (was 200)"
 
 
 class TestTheHandlerReallyRunsOffTheLoop:

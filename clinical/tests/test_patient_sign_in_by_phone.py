@@ -127,3 +127,57 @@ class TestTheDocumentedSecondFactor:
         # never be made as a claim, so if it appears at all it appears after the words introducing the quotation.
         denial = doc.find("No second factor")
         assert denial == -1 or "It read" in doc[:denial], doc
+
+
+class TestAMobileOnlyPatientIsNotLockedOutWhenOnlyMailIsConfigured:
+    """
+    THE HOLE 0061 LEFT, found from the patient portal and reproduced here. `_challenge_if_code_needed` looks a confirmed
+    number up ONLY while a gateway is configured, so on a deployment with SMTP and no SMS gateway a patient who has a
+    number and no address gets `phone = None`, falls through to `hold(..., email="", phone=None)`, and `hold` refuses an
+    empty address with `CodeNotSent` -- a 503 at the route. The patient cannot sign in AT ALL.
+
+    It is the exact mirror of a case the helper already guards three lines above ("only texts are set up, and this
+    patient has no confirmed number"), and no SMS gateway is configured in any deployment today, so this is the state of
+    every mobile-only patient rather than an edge case.
+
+    These tests set the two channels directly. The suite otherwise runs with BOTH off, which is why nothing caught this:
+    `sign_in_code.enabled()` is then false and the helper returns before any of it.
+    """
+
+    @staticmethod
+    def _only_mail(monkeypatch):
+        from clinical import sign_in_code
+
+        monkeypatch.setattr(sign_in_code, "mail_enabled", lambda: True)
+        monkeypatch.setattr(sign_in_code, "sms_enabled", lambda: False)
+
+    def test_a_patient_with_a_number_and_no_address_is_let_in_when_no_code_can_reach_them(
+        self, conn, dao, legacy_http, world, people, admin, monkeypatch
+    ):
+        """Nothing can carry a code to them, so none is asked for -- the answer the mirror case already gives."""
+        self._only_mail(monkeypatch)
+        _enrolled_by_phone(dao, admin)
+        r = legacy_http.post("/portal/login", json={"phone": NUMBER, "org_id": str(world["a"]), "password": GOOD2})
+        assert r.status_code == 204, r.text
+
+    def test_a_patient_who_has_both_still_gets_a_code_at_their_own_address(
+        self, conn, dao, legacy_http, world, people, admin, monkeypatch
+    ):
+        """
+        THE PART A BLANKET `return None` WOULD GET WRONG. This patient signed in by NUMBER, so nothing in the request
+        names a mailbox -- but their login holds one, and a code can be sent there. They must still be challenged;
+        otherwise the second factor would depend on which of their own two contacts they happened to type.
+        """
+        self._only_mail(monkeypatch)
+        patient = dao.create_patient(admin, "Both Contacts", dt.date(1991, 2, 2), "F")
+        login_id = dao.enrol_patient_login(
+            admin, patient, "both.contacts@mail.test", GOOD, phone="+919876500002", phone_confirmed=True
+        )
+        dao.reset_patient_password(admin, login_id, GOOD2)
+        r = legacy_http.post(
+            "/portal/login", json={"phone": "+919876500002", "org_id": str(world["a"]), "password": GOOD2}
+        )
+        # 202 `code_required` (the code goes to their mailbox) or 503 if this test environment cannot send mail --
+        # never 204, which would mean the second factor was silently dropped for a patient who has one available.
+        assert r.status_code in (202, 503), r.text
+        assert r.status_code != 204

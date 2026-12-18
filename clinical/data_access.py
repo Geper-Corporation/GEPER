@@ -5632,6 +5632,13 @@ class DataAccess:
             )
         return out
 
+    @auditable(
+        action="patient_password_reset_code_requested",
+        resource_type="patient_login",
+        requires_session=False,
+        auditable=False,
+        reason="reads only; the route decides whether a code is sent and the completion writes the audit row",
+    )
     def patient_reset_accounts(self, email: Any) -> List[Dict[str, Any]]:
         """The usable patient credentials with this address (case and surrounding space ignored), in active organisations, at most
         LOGIN_RESOLUTION_BUDGET. An unusable address is an empty list. The route answers the same whatever this returns."""
@@ -13603,6 +13610,13 @@ class DataAccess:
     # lockout constants, the same GENERIC_AUTH_ERROR, the same absolute and
     # idle session windows. No second security policy was invented here.
 
+    @auditable(
+        action="patient_login_enrolment_code_requested",
+        resource_type="patient_login",
+        requires_session=True,
+        auditable=False,
+        reason="sends a code and writes nothing; the enrolment that follows writes `patient_login_enrolled` in its own transaction",
+    )
     def start_patient_login_phone_verification(self, session: Session, patient_id: uuid.UUID, phone: str) -> str:
         """
         0061. Send a confirmation code to a number an Administrator is about to enrol, and return the hint
@@ -13953,6 +13967,13 @@ class DataAccess:
                 (now, session.user_id, target_patient_login_id, session.org_id),
             )
 
+    @auditable(
+        action="patient_login_contact_code_requested",
+        resource_type="patient_login",
+        requires_session=True,
+        auditable=False,
+        reason="sends a code and writes nothing; the correction that follows writes `patient_login_contact_corrected`",
+    )
     def start_patient_login_contact_phone_verification(
         self, session: Session, patient_login_id: uuid.UUID, phone: str
     ) -> str:

@@ -14,12 +14,17 @@ Each test builds its own scratch database (clinical/tests/migration_db.py).
 from __future__ import annotations
 
 import datetime as _dt
+import pathlib
 import uuid
 
 import pytest
 
 from clinical import migrate
 from clinical.tests.migration_db import connect, require_psycopg, scratch_database
+
+# Anchored on this file, not the working directory: the CI shards do not all run pytest from the repository root, and a
+# relative path passes locally and fails there -- which is how this was found.
+_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 T = _dt.datetime(2026, 12, 18, tzinfo=_dt.timezone.utc)
 
@@ -187,9 +192,8 @@ def test_the_migration_keeps_the_one_login_per_patient_rule(world):
 
 def test_the_rollback_restores_the_not_null(world):
     """The rollback only succeeds when no phone-only login exists; its header says so."""
-    import pathlib
 
-    sql = pathlib.Path("clinical/migrations_rollback/0061_patient_login_mobile_first.rollback.sql").read_text(
+    sql = (_ROOT / "clinical" / "migrations_rollback" / "0061_patient_login_mobile_first.rollback.sql").read_text(
         encoding="utf-8"
     )
     with connect(world) as c, c.cursor() as cur:

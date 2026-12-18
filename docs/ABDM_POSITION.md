@@ -89,6 +89,9 @@ unverified).
 
 ## Recommendation
 
+**For the engineer:** what this decision means in the code -- what is already there, what needs no
+migration, and the trigger for starting -- is in [`ABHA_DEVELOPER_NOTE.md`](ABHA_DEVELOPER_NOTE.md).
+
 1. Build the password change now. It is correct under any of these paths and needs no channel.
 2. Do not build email OTP yet. Decide the ABDM direction first, or build SMS.
 3. When a hospital customer needs it, wire `external_identifiers` for both MRN and ABHA. Optional always.

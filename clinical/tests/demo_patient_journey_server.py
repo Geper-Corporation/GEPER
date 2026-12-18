@@ -89,7 +89,14 @@ class _DemoPipeline:
     """DEMO ONLY: answers like kim_pipeline's API, moving one stage per poll, and writes a synthetic VCF when it finishes."""
 
     STAGES = ("fastq_validation", "qc", "alignment", "variant_calling", "annotation", "reporting")
-    PCT = {"fastq_validation": 10.0, "qc": 20.0, "alignment": 50.0, "variant_calling": 70.0, "annotation": 85.0, "reporting": 95.0}
+    PCT = {
+        "fastq_validation": 10.0,
+        "qc": 20.0,
+        "alignment": 50.0,
+        "variant_calling": 70.0,
+        "annotation": 85.0,
+        "reporting": 95.0,
+    }
 
     def __init__(self, out_dir, vcf_text):
         self.runs, self.out, self.vcf_text = {}, out_dir, vcf_text
@@ -116,8 +123,12 @@ class _DemoPipeline:
             else:
                 run["status"] = "running"
         stage = self.STAGES[min(max(run["i"], 0), len(self.STAGES) - 1)]
-        answer = {"run_id": run_id, "status": run["status"], "stage": stage,
-                  "progress_pct": 100.0 if run["status"] == "completed" else self.PCT[stage]}
+        answer = {
+            "run_id": run_id,
+            "status": run["status"],
+            "stage": stage,
+            "progress_pct": 100.0 if run["status"] == "completed" else self.PCT[stage],
+        }
         if run.get("vcf_path"):
             answer["vcf_path"] = run["vcf_path"]
         return 200, answer
@@ -139,16 +150,26 @@ def _start_demo_pipeline(dsn, org_id, work, vcf_text, vcf_path, vcf_hash, run_do
     (work / "pipeline-out").mkdir(exist_ok=True)
     (work / "vcf").mkdir(exist_ok=True)
     starter = PipelineRunStarter(
-        wdao, "http://demo-pipeline.invalid", "demo", {"GRCh38": str(work / "GRCh38.fa"), "GRCh37": str(work / "GRCh37.fa")},
-        work / "vcf", transport=_DemoPipeline(work / "pipeline-out", vcf_text),
+        wdao,
+        "http://demo-pipeline.invalid",
+        "demo",
+        {"GRCh38": str(work / "GRCh38.fa"), "GRCh37": str(work / "GRCh37.fa")},
+        work / "vcf",
+        transport=_DemoPipeline(work / "pipeline-out", vcf_text),
     )
 
     def interpret_waiting():
         system = wdao._create_system_session(org_id)
         for request in wdao.claim_due_analysis_requests(system):
-            result = wdao.record_pipeline_result(system, request["sample_id"], str(vcf_path), vcf_hash, run_document("pathogenic"))
-            wdao.record_analysis_request_outcome(system, request["request_id"], "dispatched", submission_id=f"demo-{request['request_id']}")
-            wdao.record_analysis_request_outcome(system, request["request_id"], "completed", interpretation_id=result.interpretation_id)
+            result = wdao.record_pipeline_result(
+                system, request["sample_id"], str(vcf_path), vcf_hash, run_document("pathogenic")
+            )
+            wdao.record_analysis_request_outcome(
+                system, request["request_id"], "dispatched", submission_id=f"demo-{request['request_id']}"
+            )
+            wdao.record_analysis_request_outcome(
+                system, request["request_id"], "completed", interpretation_id=result.interpretation_id
+            )
         wconn.commit()
 
     def loop():
@@ -175,10 +196,15 @@ def main() -> int:
     args = ap.parse_args()
     dsn = os.getenv("CLINICAL_TEST_DSN")
     if not dsn or os.getenv("CLINICAL_TEST_DB_DISPOSABLE") != "1":
-        print("Set CLINICAL_TEST_DSN to a SCRATCH database and CLINICAL_TEST_DB_DISPOSABLE=1 (its public schema is dropped).", file=sys.stderr)
+        print(
+            "Set CLINICAL_TEST_DSN to a SCRATCH database and CLINICAL_TEST_DB_DISPOSABLE=1 (its public schema is dropped).",
+            file=sys.stderr,
+        )
         return 2
     if args.host not in ("127.0.0.1", "localhost"):
-        print("Refusing to listen on anything but the loopback address: demo accounts, demo passwords.", file=sys.stderr)
+        print(
+            "Refusing to listen on anything but the loopback address: demo accounts, demo passwords.", file=sys.stderr
+        )
         return 2
     console = pathlib.Path(args.console).resolve()
     if not (console / "index.html").is_file():
@@ -200,7 +226,9 @@ def main() -> int:
     from clinical.tests import test_w136_trends_retraction as w136
     from clinical.tests.panel_fixture import record_panel
 
-    os.environ.update(AWS_ACCESS_KEY_ID="demo", AWS_SECRET_ACCESS_KEY="demo", AWS_DEFAULT_REGION="us-east-1")
+    # India: the guard in clinical/data_residency.py refuses a region outside India at start-up, and this
+    # process goes on to import the app. The region is incidental here; the emulator client sets its own.
+    os.environ.update(AWS_ACCESS_KEY_ID="demo", AWS_SECRET_ACCESS_KEY="demo", AWS_DEFAULT_REGION="ap-south-1")
     for name in ("AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_PROFILE", "AWS_CA_BUNDLE"):
         os.environ.pop(name, None)
 
@@ -218,7 +246,9 @@ def main() -> int:
     if os.environ.get("DEMO_REGISTERED_COMPUTERS") != "1":
         import clinical.staff_computers as staff_computers_module
 
-        staff_computers_module.STAFF_COMPUTER_GATE_ENFORCED = False  # DEMO ONLY: the registered-computer gate (DEMO_REGISTERED_COMPUTERS=1 keeps it on)
+        staff_computers_module.STAFF_COMPUTER_GATE_ENFORCED = (
+            False  # DEMO ONLY: the registered-computer gate (DEMO_REGISTERED_COMPUTERS=1 keeps it on)
+        )
 
     dao = DataAccess(conn, password_hasher=BcryptHasher(rounds=4))
     org_id = dao.create_organisation(HOSPITAL)
@@ -247,15 +277,28 @@ def main() -> int:
         with conn.cursor() as cur:
             cur.execute(
                 "INSERT INTO staff_computers (org_id, computer_id, name, code_hash, code_expires_at, added_by, added_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                (org_id, uuid.uuid4(), "Demo workstation", _sc.code_hash(DEMO_COMPUTER_CODE), t0 + dt.timedelta(hours=8), users["admin"]["user_id"], t0),
+                (
+                    org_id,
+                    uuid.uuid4(),
+                    "Demo workstation",
+                    _sc.code_hash(DEMO_COMPUTER_CODE),
+                    t0 + dt.timedelta(hours=8),
+                    users["admin"]["user_id"],
+                    t0,
+                ),
             )
         conn.commit()
-        print(f"  registered-computer gate ON; registration code for the demo workstation: {DEMO_COMPUTER_CODE} (valid 8 hours)", flush=True)
+        print(
+            f"  registered-computer gate ON; registration code for the demo workstation: {DEMO_COMPUTER_CODE} (valid 8 hours)",
+            flush=True,
+        )
 
     test_id = uuid.uuid4()
     with conn.cursor() as cur:
-        cur.execute("INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
-                    (test_id, org_id, PANEL_TEST, "GRCh38", "active", t0))
+        cur.execute(
+            "INSERT INTO tests (test_id, org_id, name, assembly, status, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
+            (test_id, org_id, PANEL_TEST, "GRCh38", "active", t0),
+        )
     record_panel(conn, org_id, test_id, users["admin"]["user_id"], PANEL_GENES)
     for key, name, _roles, reg in STAFF:
         if reg:  # a signed report prints the signer's name, registration number and hospital
@@ -273,7 +316,9 @@ def main() -> int:
         conn.commit()
         if kind == "negative":
             ids = {"sample_id": sample_id, "interpretation_id": result.interpretation_id}
-            summary_tests._docs(dao, conn, {"org_id": org_id}, ids)  # the layer documents a patient summary is written from
+            summary_tests._docs(
+                dao, conn, {"org_id": org_id}, ids
+            )  # the layer documents a patient summary is written from
         return result
 
     order_of_stops = ["consented", "placed", "sample", "qc_passed", "draft", "under_review", "approved", "released"]
@@ -293,9 +338,15 @@ def main() -> int:
             entry = {"name": name, "mrn": mrn, "stop": stop, "patient_id": str(patient_id)}
             conn.commit()
             if reach >= 1:
-                order_id = dao.create_order(sess["orderer"], patient_id=patient_id, test_id=test_id, required_scope="testing",
-                                            consent_id=consent_id, priority="routine",
-                                            clinical_indication="Family history of breast cancer (demo)")
+                order_id = dao.create_order(
+                    sess["orderer"],
+                    patient_id=patient_id,
+                    test_id=test_id,
+                    required_scope="testing",
+                    consent_id=consent_id,
+                    priority="routine",
+                    clinical_indication="Family history of breast cancer (demo)",
+                )
                 dao.place_order(sess["orderer"], order_id)
                 entry["order_id"] = str(order_id)
                 conn.commit()
@@ -309,16 +360,26 @@ def main() -> int:
                 # the sequencer's files, as the FASTQ scanner would record them (no file is read: the pipeline is a stand-in)
                 fastq = work / "fastq" / str(org_id) / "incoming"
                 r1 = fastq / f"{sample_id}_L001_R1_001.fastq.gz"
-                dao.record_fastq_set(dao._create_system_session(org_id), sample_id, str(r1), str(r1).replace("_R1_", "_R2_"),
-                                     hashlib.sha256(f"r1{sample_id}".encode()).hexdigest(),
-                                     hashlib.sha256(f"r2{sample_id}".encode()).hexdigest(), t0)
+                dao.record_fastq_set(
+                    dao._create_system_session(org_id),
+                    sample_id,
+                    str(r1),
+                    str(r1).replace("_R1_", "_R2_"),
+                    hashlib.sha256(f"r1{sample_id}".encode()).hexdigest(),
+                    hashlib.sha256(f"r2{sample_id}".encode()).hexdigest(),
+                    t0,
+                )
                 conn.commit()
             if reach >= 4:
                 result = record_result(sample_id, result_kind)
                 entry["report_id"] = str(result.report_id)
             if reach >= 5:
-                dao.record_sole_signatory_claim(sess["interpreter"], interpretation_id=result.interpretation_id,
-                                                report_id=result.report_id, reason="Reviewed the panel result; agree with it.")
+                dao.record_sole_signatory_claim(
+                    sess["interpreter"],
+                    interpretation_id=result.interpretation_id,
+                    report_id=result.report_id,
+                    reason="Reviewed the panel result; agree with it.",
+                )
                 dao.submit_for_review(sess["interpreter"], result.report_id)
                 conn.commit()
             if reach >= 6:
@@ -359,16 +420,23 @@ def main() -> int:
         outer.mount("/staff", StaticFiles(directory=str(console), html=True))
         outer.mount("/", clinical_app)
 
-        accounts = {"hospital": HOSPITAL, "org_id": str(org_id), "password": PASSWORD,
-                    "staff": [{"email": u["email"], "name": u["name"], "roles": u["roles"]} for u in users.values()],
-                    "patients": seeded}
+        accounts = {
+            "hospital": HOSPITAL,
+            "org_id": str(org_id),
+            "password": PASSWORD,
+            "staff": [{"email": u["email"], "name": u["name"], "roles": u["roles"]} for u in users.values()],
+            "patients": seeded,
+        }
         out = pathlib.Path(args.out)
         out.write_text(json.dumps(accounts, indent=2), encoding="utf-8")
         os.chmod(out, 0o600)
-        print(f"\nDEMO ready (synthetic data only). Open http://{args.host}:{args.port}/staff/\n"
-              f"  Organisation id: {org_id}\n  Password for every account: {PASSWORD}\n"
-              + "".join(f"  {', '.join(u['roles']):<18} {u['email']}  ({u['name']})\n" for u in users.values())
-              + f"  Sign-in details also in {out}\n  Ctrl+C to stop.\n", flush=True)
+        print(
+            f"\nDEMO ready (synthetic data only). Open http://{args.host}:{args.port}/staff/\n"
+            f"  Organisation id: {org_id}\n  Password for every account: {PASSWORD}\n"
+            + "".join(f"  {', '.join(u['roles']):<18} {u['email']}  ({u['name']})\n" for u in users.values())
+            + f"  Sign-in details also in {out}\n  Ctrl+C to stop.\n",
+            flush=True,
+        )
         uvicorn.run(outer, host=args.host, port=args.port, log_level="warning")
     return 0
 

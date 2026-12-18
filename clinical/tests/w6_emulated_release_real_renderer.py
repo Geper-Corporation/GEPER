@@ -41,7 +41,9 @@ def moto_store(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
-    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-south-1")  # India: not failing today (nothing here imports
+    # `clinical.app`, so the residency guard never runs), but the emulator client hardcodes its own region, so
+    # matching the platform's posture costs nothing and removes the trap for whoever next imports the app here.
     with moto.mock_aws():
         bucket = "release-e2e-bucket"
         boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=bucket, ObjectLockEnabledForBucket=True)
@@ -78,7 +80,9 @@ RUN_DOCUMENTS = {
 
 
 @pytest.mark.parametrize("run_document", RUN_DOCUMENTS.values(), ids=RUN_DOCUMENTS.keys())
-def test_real_renderer_and_a_locked_bucket_then_the_patient_sees_the_report(client, dao, conn, world, vcf, moto_store, monkeypatch, run_document):
+def test_real_renderer_and_a_locked_bucket_then_the_patient_sees_the_report(
+    client, dao, conn, world, vcf, moto_store, monkeypatch, run_document
+):
     from clinical import final_report
 
     assert final_report.renderer_available(), "the repository's report renderer is not where the service looks for it"

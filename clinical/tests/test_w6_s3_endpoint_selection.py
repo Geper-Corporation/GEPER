@@ -36,7 +36,11 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 BASE = {
     "CLINICAL_ARTIFACT_STORE": "s3",
     "CLINICAL_ARTIFACT_S3_BUCKET": "bkt",
-    "CLINICAL_ARTIFACT_S3_REGION": "eu-west-2",
+    # ap-south-1 because this BASE is handed to a subprocess that really imports `clinical.app`, and the India
+    # residency guard refuses a region outside India at start-up. Nothing in this file is about WHICH region:
+    # the one test that cares names it on the object itself (`S3ObjectStore(..., region="eu-west-2")`), which
+    # the guard never reads.
+    "CLINICAL_ARTIFACT_S3_REGION": "ap-south-1",
     "CLINICAL_ARTIFACT_LOCK_MODE": "GOVERNANCE",
     "CLINICAL_ARTIFACT_STAGING_RETENTION_DAYS": "7",
 }
@@ -53,11 +57,15 @@ class TestTheProductionDefaultIsExplicitAndCannotBeSwitchedByTheEnvironment:
 
         tree = ast.parse((ROOT / "clinical" / "artifact_store.py").read_text(encoding="utf-8"))
         # (1) the pin's name is never used as an environment-variable NAME (a string literal equal to it)
-        assert not [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value == "TEST_ENDPOINT_OVERRIDE_ENABLED"]
+        assert not [
+            n for n in ast.walk(tree) if isinstance(n, ast.Constant) and n.value == "TEST_ENDPOINT_OVERRIDE_ENABLED"
+        ]
         # (2) the module assigns it exactly once, to the literal False (every other read is a plain global lookup)
         assigns = [
-            n for n in ast.walk(tree)
-            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TEST_ENDPOINT_OVERRIDE_ENABLED" for t in n.targets)
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id == "TEST_ENDPOINT_OVERRIDE_ENABLED" for t in n.targets)
         ]
         assert len(assigns) == 1 and isinstance(assigns[0].value, ast.Constant) and assigns[0].value.value is False
 
@@ -73,7 +81,9 @@ class TestTheProductionDefaultIsExplicitAndCannotBeSwitchedByTheEnvironment:
             "geper/api/tests/conftest.py",
         }
         offenders = []
-        for path in list(ROOT.glob("clinical/**/*.py")) + list(ROOT.glob("geper/**/*.py")) + list(ROOT.glob("scripts/**/*.py")):
+        for path in (
+            list(ROOT.glob("clinical/**/*.py")) + list(ROOT.glob("geper/**/*.py")) + list(ROOT.glob("scripts/**/*.py"))
+        ):
             rel = path.relative_to(ROOT).as_posix()
             if "/venv" in rel or rel in allowed:
                 continue
@@ -136,7 +146,9 @@ class TestTheExplicitTestOnlyOverride:
     URL = "http://127.0.0.1:5999"
 
     def test_it_is_refused_without_the_pin(self):
-        assert astore.TEST_ENDPOINT_OVERRIDE_ENABLED is False  # the conftest pin is opt-in, so here it is the production default
+        assert (
+            astore.TEST_ENDPOINT_OVERRIDE_ENABLED is False
+        )  # the conftest pin is opt-in, so here it is the production default
         with pytest.raises(ArtifactStoreNotConfigured):
             settings_from_environment({**BASE, astore.TEST_ENDPOINT_ENV: self.URL})
         assert "test harness" in (configuration_problem({**BASE, astore.TEST_ENDPOINT_ENV: self.URL}) or "")
@@ -144,7 +156,9 @@ class TestTheExplicitTestOnlyOverride:
         with pytest.raises(ArtifactStoreNotConfigured):
             require_no_endpoint_override({**BASE, astore.TEST_ENDPOINT_ENV: self.URL})
 
-    def test_it_works_under_the_pin_points_at_the_loopback_endpoint_and_marks_the_store(self, emulated_s3_endpoint_pin, monkeypatch):
+    def test_it_works_under_the_pin_points_at_the_loopback_endpoint_and_marks_the_store(
+        self, emulated_s3_endpoint_pin, monkeypatch
+    ):
         monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
         monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
         settings = settings_from_environment({**BASE, astore.TEST_ENDPOINT_ENV: self.URL})
@@ -154,11 +168,20 @@ class TestTheExplicitTestOnlyOverride:
 
     def test_under_the_pin_an_ambient_variable_is_still_refused(self, emulated_s3_endpoint_pin):
         with pytest.raises(ArtifactStoreNotConfigured):
-            settings_from_environment({**BASE, astore.TEST_ENDPOINT_ENV: self.URL, "AWS_ENDPOINT_URL": "http://127.0.0.1:1"})
+            settings_from_environment(
+                {**BASE, astore.TEST_ENDPOINT_ENV: self.URL, "AWS_ENDPOINT_URL": "http://127.0.0.1:1"}
+            )
 
     @pytest.mark.parametrize(
         "url",
-        ["http://evil.example:9", "https://s3.amazonaws.com", "http://10.0.0.5:9000", "http://127.0.0.1.evil.example", "ftp://127.0.0.1", "127.0.0.1:9000"],
+        [
+            "http://evil.example:9",
+            "https://s3.amazonaws.com",
+            "http://10.0.0.5:9000",
+            "http://127.0.0.1.evil.example",
+            "ftp://127.0.0.1",
+            "127.0.0.1:9000",
+        ],
     )
     def test_a_non_loopback_target_is_refused_even_under_the_pin(self, emulated_s3_endpoint_pin, url):
         with pytest.raises(ArtifactStoreNotConfigured):
@@ -203,9 +226,18 @@ class TestReadyzAndStartup:
         import sys
 
         code = f"import sys; sys.path.insert(0, {str(ROOT)!r}); import clinical.app"
-        env = {"PATH": "/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1", **BASE, "AWS_ENDPOINT_URL": "http://evil.example:9"}
-        done = subprocess.run([sys.executable, "-I", "-c", code], cwd="/", env=env, capture_output=True, text=True, timeout=120)
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            **BASE,
+            "AWS_ENDPOINT_URL": "http://evil.example:9",
+        }
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", code], cwd="/", env=env, capture_output=True, text=True, timeout=120
+        )
         assert done.returncode != 0 and "AWS_ENDPOINT_URL" in done.stderr
         env2 = {k: v for k, v in env.items() if k != "AWS_ENDPOINT_URL"}
-        ok = subprocess.run([sys.executable, "-I", "-c", code], cwd="/", env=env2, capture_output=True, text=True, timeout=120)
+        ok = subprocess.run(
+            [sys.executable, "-I", "-c", code], cwd="/", env=env2, capture_output=True, text=True, timeout=120
+        )
         assert ok.returncode == 0, ok.stderr[-400:]

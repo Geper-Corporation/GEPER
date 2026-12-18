@@ -55,7 +55,9 @@ def _emulated_aws(monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
-    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-south-1")  # India: not failing today (nothing here imports
+    # `clinical.app`, so the residency guard never runs), but the emulator client hardcodes its own region, so
+    # matching the platform's posture costs nothing and removes the trap for whoever next imports the app here.
     with moto.mock_aws():
         yield
 
@@ -114,7 +116,10 @@ def owner_dsn(conn):
 
 def final_row(conn, report):
     with conn.cursor() as cur:
-        cur.execute("SELECT results_json_version_id, full_pdf_version_id, short_pdf_version_id, store_id FROM report_final_artifacts WHERE report_id = %s", (report,))
+        cur.execute(
+            "SELECT results_json_version_id, full_pdf_version_id, short_pdf_version_id, store_id FROM report_final_artifacts WHERE report_id = %s",
+            (report,),
+        )
         row = cur.fetchone()
     conn.commit()
     return row
@@ -142,7 +147,9 @@ class TestVerifyAgainstTheOriginalBucket:
     def test_a_consistent_pair_verifies_clean_in_both_directions(self, conn, released, source):
         report = run_verify(conn, source)
         assert report["consistent"] is True
-        assert report["counts"]["rows"] == 1 and report["counts"]["objects_checked"] == 3 and report["counts"]["OK"] == 3
+        assert (
+            report["counts"]["rows"] == 1 and report["counts"]["objects_checked"] == 3 and report["counts"]["OK"] == 3
+        )
         assert report["counts"]["orphans"] == 0
 
     def test_a_corrupted_a_missing_and_an_unlocked_object_are_each_named(self, conn, released, source):
@@ -161,7 +168,9 @@ class TestVerifyAgainstTheOriginalBucket:
         ghost = f"final/{uuid.uuid4()}/{uuid.uuid4()}/full-pdf/{'a' * 64}"
         orphan = astore.verified_put(source, ghost, b"orphan bytes", dt.datetime(2040, 1, 1, tzinfo=dt.timezone.utc))
         known_report_orphan = f"final/{uuid.uuid4()}/{released}/full-pdf/{'b' * 64}"
-        astore.verified_put(source, known_report_orphan, b"another version", dt.datetime(2040, 1, 1, tzinfo=dt.timezone.utc))
+        astore.verified_put(
+            source, known_report_orphan, b"another version", dt.datetime(2040, 1, 1, tzinfo=dt.timezone.utc)
+        )
         report = run_verify(conn, source)
         classes = {o["key"]: o["class"] for o in report["orphans"]}
         assert classes[ghost] == "report_unknown_to_restored_database"
@@ -170,7 +179,11 @@ class TestVerifyAgainstTheOriginalBucket:
         assert report["consistent"] is True  # orphans alone are informational
 
     def test_a_hold_mismatch_and_a_short_retention_are_flagged(self, conn, released, source):
-        _k, vid, _s = source.list_versions("final/")[0] if isinstance(source.list_versions("final/"), list) else list(source.list_versions("final/"))[0]
+        _k, vid, _s = (
+            source.list_versions("final/")[0]
+            if isinstance(source.list_versions("final/"), list)
+            else list(source.list_versions("final/"))[0]
+        )
         key = [t for t in source.list_versions("final/")][0][0]
         source.set_legal_hold(key, vid, True)  # the database records no hold
         report = run_verify(conn, source)
@@ -179,7 +192,9 @@ class TestVerifyAgainstTheOriginalBucket:
     def test_a_connection_that_cannot_see_all_rows_is_refused(self, conn, released):
         with conn.cursor() as cur:
             cur.execute("ALTER TABLE report_final_artifacts ENABLE ROW LEVEL SECURITY")
-            cur.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'w6_plain') THEN CREATE ROLE w6_plain LOGIN PASSWORD 'w6pw'; END IF; END $$")
+            cur.execute(
+                "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'w6_plain') THEN CREATE ROLE w6_plain LOGIN PASSWORD 'w6pw'; END IF; END $$"
+            )
             cur.execute("GRANT USAGE ON SCHEMA public TO w6_plain")
             cur.execute("GRANT SELECT ON report_final_artifacts TO w6_plain")
         conn.commit()
@@ -195,7 +210,9 @@ class TestRestoredDatabaseWithACopiedBucket:
         report = run_verify(conn, dst)
         assert report["consistent"] is False and report["counts"]["MISSING"] == 3 and report["counts"]["orphans"] == 3
 
-    def test_dry_run_changes_nothing_apply_re_points_and_the_application_serves_the_bytes(self, dao, conn, world, released, source, monkeypatch, tmp_path):
+    def test_dry_run_changes_nothing_apply_re_points_and_the_application_serves_the_bytes(
+        self, dao, conn, world, released, source, monkeypatch, tmp_path
+    ):
         before = final_row(conn, released)
         dst = copy_bucket(source)
         c = psycopg.connect(owner_dsn(conn), prepare_threshold=None)
@@ -210,14 +227,26 @@ class TestRestoredDatabaseWithACopiedBucket:
         after = final_row(conn, released)
         assert after[:3] != before[:3] and after[3] == dst.store_id and len(record["applied"]) == 1
         details = audit_rows(conn)
-        assert len(details) == 1 and details[0]["operator"] == "ops-1" and details[0]["plan_fingerprint"] == plan["fingerprint"]
+        assert (
+            len(details) == 1
+            and details[0]["operator"] == "ops-1"
+            and details[0]["plan_fingerprint"] == plan["fingerprint"]
+        )
         assert {k for k in details[0]["kinds"]} == {"results-json", "full-pdf", "short-pdf"}
         # the application, pointed at the copy, serves exactly the stored bytes and the chain verifies
         monkeypatch.setattr(DataAccess, "_artifact_settings", lambda self: (dst, 7))
         data, digest = dao.get_final_report_artifact(world["approver"], released, "full-pdf")
         assert hashlib.sha256(data).hexdigest() == digest
         assert dao.verify_report_integrity(world["approver"], released) is True
-        assert dao.reconcile_final_artifacts(world["admin"]) == {"checked": 1, "missing": [], "corrupt": [], "unavailable": [], "orphans": [], "hold_mismatch": [], "retention_short": []}
+        assert dao.reconcile_final_artifacts(world["admin"]) == {
+            "checked": 1,
+            "missing": [],
+            "corrupt": [],
+            "unavailable": [],
+            "orphans": [],
+            "hold_mismatch": [],
+            "retention_short": [],
+        }
         assert run_verify(conn, dst)["consistent"] is True
 
     def test_a_copy_whose_bytes_differ_is_never_adopted(self, dao, conn, world, released, source):
@@ -225,7 +254,11 @@ class TestRestoredDatabaseWithACopiedBucket:
         c = psycopg.connect(owner_dsn(conn), prepare_threshold=None)
         plan = dr.plan_remap(dr.load_rows(c), dst)
         c.close()
-        assert plan["remap"] == [] and len(plan["skipped"]) == 1 and "hashes to the recorded SHA-256" in plan["skipped"][0]["reasons"][0]
+        assert (
+            plan["remap"] == []
+            and len(plan["skipped"]) == 1
+            and "hashes to the recorded SHA-256" in plan["skipped"][0]["reasons"][0]
+        )
 
     def test_an_unlocked_copy_is_not_adopted(self, dao, conn, world, released, source):
         dst = copy_bucket(source, lock=False)
@@ -234,13 +267,23 @@ class TestRestoredDatabaseWithACopiedBucket:
         c.close()
         assert plan["remap"] == [] and "NO Object Lock" in " ".join(plan["skipped"][0]["reasons"])
 
-    def test_a_short_retention_in_the_copy_blocks_unless_extension_is_asked_for(self, dao, conn, world, released, source):
+    def test_a_short_retention_in_the_copy_blocks_unless_extension_is_asked_for(
+        self, dao, conn, world, released, source
+    ):
         src_head = source.head(*[t for t in source.list_versions("final/")][0][:2])
         dst = copy_bucket(source)
         # shorten the copies' lock to nearly nothing (moto accepts it) so they are below first release + retention days
         client = boto3.client("s3", region_name="us-east-1")
         for key, vid, _s in dst.list_versions("final/"):
-            client.put_object_retention(Bucket=dst.bucket, Key=key, VersionId=vid, Retention={"Mode": "GOVERNANCE", "RetainUntilDate": dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=2)})
+            client.put_object_retention(
+                Bucket=dst.bucket,
+                Key=key,
+                VersionId=vid,
+                Retention={
+                    "Mode": "GOVERNANCE",
+                    "RetainUntilDate": dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=2),
+                },
+            )
         c = psycopg.connect(owner_dsn(conn), prepare_threshold=None)
         rows = dr.load_rows(c)
         blocked = dr.plan_remap(rows, dst)
@@ -253,7 +296,9 @@ class TestRestoredDatabaseWithACopiedBucket:
         assert all(dst.head(k, v).retain_until >= need for k, v, _s in dst.list_versions("final/"))
         del src_head
 
-    def test_apply_refuses_a_tampered_plan_a_wrong_target_and_a_changed_row_and_changes_nothing(self, dao, conn, world, released, source):
+    def test_apply_refuses_a_tampered_plan_a_wrong_target_and_a_changed_row_and_changes_nothing(
+        self, dao, conn, world, released, source
+    ):
         dst = copy_bucket(source)
         other = copy_bucket(source)
         before = final_row(conn, released)
@@ -266,7 +311,10 @@ class TestRestoredDatabaseWithACopiedBucket:
         with pytest.raises(dr.RemapRefused, match="target store"):
             dr.apply_plan(c, plan, other, operator="x")
         # the row changes between plan and apply (a compare-and-set failure)
-        c.execute("UPDATE report_final_artifacts SET full_pdf_version_id = 'moved-by-someone' WHERE report_id = %s", (released,))
+        c.execute(
+            "UPDATE report_final_artifacts SET full_pdf_version_id = 'moved-by-someone' WHERE report_id = %s",
+            (released,),
+        )
         c.commit()
         with pytest.raises(dr.RemapRefused, match="compare-and-set"):
             dr.apply_plan(c, plan, dst, operator="x")
@@ -283,13 +331,19 @@ class TestRestoredDatabaseWithACopiedBucket:
         forged["fingerprint"] = dr.fingerprint(forged)
         return forged
 
-    def test_a_self_consistent_forged_plan_naming_a_version_with_other_bytes_is_refused_at_apply(self, dao, conn, world, released, source):
+    def test_a_self_consistent_forged_plan_naming_a_version_with_other_bytes_is_refused_at_apply(
+        self, dao, conn, world, released, source
+    ):
         dst = copy_bucket(source)
         c = psycopg.connect(owner_dsn(conn), prepare_threshold=None)
         plan = dr.plan_remap(dr.load_rows(c), dst)
         key = plan["remap"][0]["kinds"]["full-pdf"]["key"]
         other = boto3.client("s3", region_name="us-east-1").put_object(
-            Bucket=dst.bucket, Key=key, Body=b"different bytes", ObjectLockMode="GOVERNANCE", ObjectLockRetainUntilDate=dt.datetime(2040, 1, 1, tzinfo=dt.timezone.utc)
+            Bucket=dst.bucket,
+            Key=key,
+            Body=b"different bytes",
+            ObjectLockMode="GOVERNANCE",
+            ObjectLockRetainUntilDate=dt.datetime(2040, 1, 1, tzinfo=dt.timezone.utc),
         )["VersionId"]
         before = final_row(conn, released)
         with pytest.raises(dr.RemapRefused, match="do not match the recorded hash"):
@@ -298,13 +352,17 @@ class TestRestoredDatabaseWithACopiedBucket:
         c.close()
         assert final_row(conn, released) == before and audit_rows(conn) == []
 
-    def test_a_self_consistent_forged_plan_naming_an_unlocked_version_is_refused_at_apply(self, dao, conn, world, released, source):
+    def test_a_self_consistent_forged_plan_naming_an_unlocked_version_is_refused_at_apply(
+        self, dao, conn, world, released, source
+    ):
         dst = copy_bucket(source)
         c = psycopg.connect(owner_dsn(conn), prepare_threshold=None)
         plan = dr.plan_remap(dr.load_rows(c), dst)
         key = plan["remap"][0]["kinds"]["full-pdf"]["key"]
         good_bytes = source.read(key, final_row(conn, released)[1])
-        unlocked = boto3.client("s3", region_name="us-east-1").put_object(Bucket=dst.bucket, Key=key, Body=good_bytes)["VersionId"]  # same bytes, NO lock
+        unlocked = boto3.client("s3", region_name="us-east-1").put_object(Bucket=dst.bucket, Key=key, Body=good_bytes)[
+            "VersionId"
+        ]  # same bytes, NO lock
         before = final_row(conn, released)
         with pytest.raises(dr.RemapRefused, match="no Object Lock"):
             dr.apply_plan(c, self._forge(plan, "full-pdf", unlocked), dst, operator="x")
@@ -312,13 +370,17 @@ class TestRestoredDatabaseWithACopiedBucket:
         c.close()
         assert final_row(conn, released) == before and audit_rows(conn) == []
 
-    def test_a_proposed_object_altered_after_the_plan_is_caught_by_the_reverification(self, dao, conn, world, released, source):
+    def test_a_proposed_object_altered_after_the_plan_is_caught_by_the_reverification(
+        self, dao, conn, world, released, source
+    ):
         dst = copy_bucket(source)
         c = psycopg.connect(owner_dsn(conn), prepare_threshold=None)
         plan = dr.plan_remap(dr.load_rows(c), dst)
         # between plan and apply the proposed version disappears (GOVERNANCE bypass by a rogue operator)
         p = plan["remap"][0]["kinds"]["short-pdf"]
-        boto3.client("s3", region_name="us-east-1").delete_object(Bucket=dst.bucket, Key=p["key"], VersionId=p["new_version_id"], BypassGovernanceRetention=True)
+        boto3.client("s3", region_name="us-east-1").delete_object(
+            Bucket=dst.bucket, Key=p["key"], VersionId=p["new_version_id"], BypassGovernanceRetention=True
+        )
         before = final_row(conn, released)
         with pytest.raises(dr.RemapRefused, match="cannot be read now"):
             dr.apply_plan(c, plan, dst, operator="x")
@@ -329,11 +391,15 @@ class TestRestoredDatabaseWithACopiedBucket:
     def test_the_application_role_cannot_do_what_the_remap_does(self, dao, conn, world, released):
         """The privilege design is what makes this a DBA act: clinical_app holds SELECT and INSERT only on the table."""
         with conn.cursor() as cur:
-            cur.execute("SELECT has_table_privilege('clinical_app', 'report_final_artifacts', 'UPDATE'), has_table_privilege('clinical_app', 'report_final_artifacts', 'DELETE')")
+            cur.execute(
+                "SELECT has_table_privilege('clinical_app', 'report_final_artifacts', 'UPDATE'), has_table_privilege('clinical_app', 'report_final_artifacts', 'DELETE')"
+            )
             assert cur.fetchone() == (False, False)
         conn.commit()
 
-    def test_without_the_remap_the_application_fails_closed_against_the_copy(self, dao, conn, world, released, source, monkeypatch):
+    def test_without_the_remap_the_application_fails_closed_against_the_copy(
+        self, dao, conn, world, released, source, monkeypatch
+    ):
         dst = copy_bucket(source)
         monkeypatch.setattr(DataAccess, "_artifact_settings", lambda self: (dst, 7))
         with pytest.raises(FinalReportIntegrityError):
@@ -356,18 +422,27 @@ class TestTheDatabaseChainAfterARestore:
 
     def test_each_break_in_the_chain_is_named(self, conn, released, source):
         with conn.cursor() as cur:
-            cur.execute("SET session_replication_role = replica")  # a DBA-level edit: the way a restore from the wrong point or a tampering would look
-            cur.execute("UPDATE report_final_artifacts SET content_hash = %s WHERE report_id = %s", ("e" * 64, released))
+            cur.execute(
+                "SET session_replication_role = replica"
+            )  # a DBA-level edit: the way a restore from the wrong point or a tampering would look
+            cur.execute(
+                "UPDATE report_final_artifacts SET content_hash = %s WHERE report_id = %s", ("e" * 64, released)
+            )
             cur.execute("SET session_replication_role = DEFAULT")
         conn.commit()
         problems = self.run_chain(conn)["problems"]
         assert [p["problem"] for p in problems] == ["final record seal differs from reports.content_hash"]
         with conn.cursor() as cur:
             cur.execute("SET session_replication_role = replica")
-            cur.execute("UPDATE report_final_artifacts SET content_hash = (SELECT content_hash FROM reports WHERE id = %s), document_sha256 = %s WHERE report_id = %s", (released, "f" * 64, released))
+            cur.execute(
+                "UPDATE report_final_artifacts SET content_hash = (SELECT content_hash FROM reports WHERE id = %s), document_sha256 = %s WHERE report_id = %s",
+                (released, "f" * 64, released),
+            )
             cur.execute("SET session_replication_role = DEFAULT")
         conn.commit()
-        assert [p["problem"] for p in self.run_chain(conn)["problems"]] == ["document_sha256 differs from the canonical hash of the stored run document"]
+        assert [p["problem"] for p in self.run_chain(conn)["problems"]] == [
+            "document_sha256 differs from the canonical hash of the stored run document"
+        ]
 
 
 def test_seed_for_drill(dao, conn, world):

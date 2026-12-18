@@ -28,10 +28,16 @@ def main() -> int:
     args = ap.parse_args()
     dsn = os.getenv("CLINICAL_TEST_DSN")
     if not dsn or os.getenv("CLINICAL_TEST_DB_DISPOSABLE") != "1":
-        print("Set CLINICAL_TEST_DSN to a SCRATCH database and CLINICAL_TEST_DB_DISPOSABLE=1 (its public schema is dropped).", file=sys.stderr)
+        print(
+            "Set CLINICAL_TEST_DSN to a SCRATCH database and CLINICAL_TEST_DB_DISPOSABLE=1 (its public schema is dropped).",
+            file=sys.stderr,
+        )
         return 2
     if args.host not in ("127.0.0.1", "localhost"):
-        print("Refusing to listen on anything but the loopback address: this is a prototype with test credentials.", file=sys.stderr)
+        print(
+            "Refusing to listen on anything but the loopback address: this is a prototype with test credentials.",
+            file=sys.stderr,
+        )
         return 2
 
     import boto3
@@ -48,7 +54,9 @@ def main() -> int:
     from clinical.tests import test_w136_trends_retraction as w136
     from clinical.tests.test_release_to_patient_end_to_end import _prepare
 
-    os.environ.update(AWS_ACCESS_KEY_ID="testing", AWS_SECRET_ACCESS_KEY="testing", AWS_DEFAULT_REGION="us-east-1")
+    # India: the guard in clinical/data_residency.py refuses a region outside India at start-up, and this
+    # process goes on to import the app. The region is incidental here; the emulator client sets its own.
+    os.environ.update(AWS_ACCESS_KEY_ID="testing", AWS_SECRET_ACCESS_KEY="testing", AWS_DEFAULT_REGION="ap-south-1")
     for name in ("AWS_ENDPOINT_URL", "AWS_ENDPOINT_URL_S3", "AWS_PROFILE", "AWS_CA_BUNDLE"):
         os.environ.pop(name, None)
 
@@ -94,7 +102,10 @@ def main() -> int:
         bucket = "prototype-final-artefacts"
         boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=bucket, ObjectLockEnabledForBucket=True)
         store = astore.S3ObjectStore(bucket=bucket, lock_mode="GOVERNANCE", prefix="", region="us-east-1")
-        DataAccess._artifact_settings = lambda self: (store, 1)  # the emulated store; same injection as the opt-in release checks
+        DataAccess._artifact_settings = lambda self: (
+            store,
+            1,
+        )  # the emulated store; same injection as the opt-in release checks
 
         ids, approver = _prepare(dao, conn, org, vcf)  # patient one: order -> sample -> analysis -> approved report
         rid = ids["report_id"]
@@ -109,7 +120,9 @@ def main() -> int:
         email_three = "patient.three@prototype.invalid"
         dao.enrol_patient_login(staff, third, email_three, w134.PASSWORD)
         order_three = w134._advance(dao, org, third, "placed")
-        dao.submit_my_order_cancellation_request(dao.patient_login(email_three, org_id, w134.PASSWORD), order_three, "Prototype: I changed my mind.")
+        dao.submit_my_order_cancellation_request(
+            dao.patient_login(email_three, org_id, w134.PASSWORD), order_three, "Prototype: I changed my mind."
+        )
         conn.commit()
 
         static = pathlib.Path(tempfile.mkdtemp(prefix="geper-proto-static-"))
@@ -136,10 +149,13 @@ def main() -> int:
         outer = FastAPI()
         outer.mount("/prototype", StaticFiles(directory=str(static), html=True))
         outer.mount("/", clinical_app)
-        print(f"\nPROTOTYPE ready (synthetic data; wording not clinically approved).\n  Open http://{args.host}:{args.port}/prototype/\n"
-              f"  Staff page:  http://{args.host}:{args.port}/prototype/staff.html\n"
-              f"  Patient one:   {email_one}   (released report + summary)\n  Patient two:   {email_two}   (report approved; staff release it)\n"
-              f"  Patient three: {email_three}   (placed order with a cancel request)\n  Password for all: {w134.PASSWORD}\n  Ctrl+C to stop.\n", flush=True)
+        print(
+            f"\nPROTOTYPE ready (synthetic data; wording not clinically approved).\n  Open http://{args.host}:{args.port}/prototype/\n"
+            f"  Staff page:  http://{args.host}:{args.port}/prototype/staff.html\n"
+            f"  Patient one:   {email_one}   (released report + summary)\n  Patient two:   {email_two}   (report approved; staff release it)\n"
+            f"  Patient three: {email_three}   (placed order with a cancel request)\n  Password for all: {w134.PASSWORD}\n  Ctrl+C to stop.\n",
+            flush=True,
+        )
         uvicorn.run(outer, host=args.host, port=args.port, log_level="warning")
     return 0
 

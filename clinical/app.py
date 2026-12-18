@@ -214,6 +214,12 @@ _key_custody_startup.require_valid_configuration()
 from clinical import kms as _kms_startup  # noqa: E402
 
 _kms_startup.require_valid_configuration()
+# 0061 / INDIA DATA RESIDENCY: a region outside India, or an SMS gateway that does not say where it keeps a patient's
+# number and one-time code, REFUSES TO START. A wrong region is otherwise invisible -- the service works and the data is
+# simply in the wrong country. Nothing configured is nothing to refuse, so development and the tests are unaffected.
+from clinical import data_residency as _data_residency_startup  # noqa: E402
+
+_data_residency_startup.require_india()
 
 app = FastAPI(
     title="GEPER Clinical API",
